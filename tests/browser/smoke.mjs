@@ -70,6 +70,35 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
       },
     })
   })
+  // Collect a bounded timeline in the worker. A surface lock and a
+  // transport failure look identical once the recovery overlay disappears.
+  await media.evaluate(() => {
+    const post = MessagePort.prototype.postMessage
+    const log = self.streamLog = []
+    let drawnAt, longestGap = 0
+    const draw = OffscreenCanvasRenderingContext2D.prototype.drawImage
+    OffscreenCanvasRenderingContext2D.prototype.drawImage = function(frame, ...args) {
+      const result = draw.call(this, frame, ...args)
+      if (frame instanceof VideoFrame) {
+        const now = performance.now()
+        if (drawnAt != null) longestGap = Math.max(longestGap, now - drawnAt)
+        drawnAt = now
+      }
+      return result
+    }
+    MessagePort.prototype.postMessage = function(msg, ...args) {
+      if (['stats','target','locked','failed'].includes(msg?.op)) {
+        const now = performance.now()
+        const state = msg.op === 'stats'
+          ? [msg.metrics.received, msg.metrics.decoded, msg.metrics.frames, msg.metrics.repairs, msg.value.rtt]
+          : [msg.color ?? msg.value ?? msg.reason]
+        log.push([Math.round(now), msg.op, ...state, Math.round(now - drawnAt), Math.round(longestGap)])
+        if (msg.op === 'stats') longestGap = 0
+        if (log.length > 18) log.shift()
+      }
+      return post.call(this, msg, ...args)
+    }
+  })
   const loc = query => page.locator(query)
   const click = query => loc(query).click()
   const tap = query => loc(query).tap()
@@ -388,6 +417,7 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
       // Separate single taps as a person following the color prompt would.
       // Every physical tap must be counted on the first attempt.
       await page.waitForTimeout(250)
+      assert(await loc('#touchTrial').isVisible(), 'touch trial stopped before tap')
       await tap('#display')
       await page.waitForFunction(n => document.querySelector('#touchTrial').hidden ||
         document.querySelector('#touchBar').value === n, i, {timeout:3500})
@@ -399,10 +429,15 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
         prompt: document.querySelector('#touchPrompt').textContent,
         notice: document.querySelector('#responseDialog').open ? document.querySelector('#testNotice').innerText : null,
         transitions: window.trialEvents.slice(-12),
+        recovery: document.querySelector('#recoverLabel').textContent,
         trial: !document.querySelector('#touchTrial').hidden,
         recovering: document.body.classList.contains('recovering'),
       }))
-      console.error('Touch trial', {i, ...state, errors, delivered:read('events').split('touch 0').length-initialTouches})
+      const events = read('events')
+      console.error('Touch trial', {i, ...state, errors, delivered:events.split('touch 0').length-initialTouches})
+      console.error('Host', events.trim().split('\n').slice(-8))
+      console.error('Time, event, values, draw age and largest gap in ms. Stats show received, decoded, drawn, repairs and RTT.')
+      console.error(JSON.stringify(await media.evaluate(() => self.streamLog)))
       throw error
     }
   }
