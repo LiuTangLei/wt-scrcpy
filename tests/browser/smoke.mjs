@@ -6,18 +6,20 @@ import { run } from './fixture.mjs'
 function generateColors({generate, encoder, format}) {
   // The four registration marks and the blue/pink center of the Android
   // response pad must survive a real encode, worker draw and DOM commit.
+  // Match Android's max-bframes=0. A decoder waiting for reordering would
+  // leave the last color buffered indefinitely on an idle screen.
   const marks = [16,48,112,144].map(x => {
     const color = x === 16 || x === 144 ? '0x008979' : '0xefa62a'
     return 'drawbox=x=' + (x-6) + ':y=154:w=12:h=12:color=' + color + ':t=fill'
   }).join(',')
   for (const [name,color] of [['sky','0x246be3'],['pink','0xe83768']]) {
     generate('-i', 'color=c=' + color + ':size=160x320,' + marks,
-      '-frames:v','1','-c:v',encoder,'-pix_fmt','yuv420p','-threads','2','-f',format,'160-'+name)
+      '-frames:v','1','-c:v',encoder,'-bf','0','-pix_fmt','yuv420p','-threads','2','-f',format,'160-'+name)
   }
   for (const [w,h] of [[160,320], [320,160]]) {
     for (const color of ['blue', 'green']) {
       generate('-i', 'color=c=' + (color === 'green' ? 'lime' : 'blue') + ':size=' + w + 'x' + h,
-        '-frames:v', '1', '-c:v', encoder, '-pix_fmt', 'yuv420p', '-threads', '2',
+        '-frames:v', '1', '-c:v', encoder, '-bf', '0', '-pix_fmt', 'yuv420p', '-threads', '2',
         '-f', format, w + '-' + color)
     }
   }
@@ -418,11 +420,13 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
         // Lose video while the control channel stays healthy. Keep the pad
         // guard active across the lock, with no delivery or replay behind it.
         await media.evaluate(() => { self.holdVideo = true })
+        writeFileSync(join(dir,'animate-pad'), '')
         await loc('#recovery').waitFor()
         assert(await loc('#viewport').evaluate(el => el.inert))
         await page.touchscreen.tap(pad.x + pad.width/2, pad.y + pad.height/2 - 32)
         await media.evaluate(() => { self.holdVideo = false })
         await wait(() => !document.body.classList.contains('recovering'))
+        rmSync(join(dir,'animate-pad'))
         assert.equal(await loc('#touchBar').evaluate(el => el.value), i-1)
         assert.equal(read('events').split('touch 0').length, initialTouches+i-1)
       }
@@ -534,14 +538,32 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
   await tap('#tune [name=quality][value=detail]')
   // The selection is still a draft. This line describes the active stream.
   assert.match(await loc('#tuneLive').textContent(), /1024 px/)
+  // This assertion exercises an immediate, healthy-link upgrade. A rate
+  // cut during the earlier video stalls deliberately survives a preset
+  // change (TestPresetRespectsPressure). Wait for actual encoder recovery.
+  const fastRate = Number(read('events').match(/^start \w+ \d+ true 1024 (\d+)$/m)[1])
+  const currentRate = () => Number([...read('events').matchAll(/^limits (\d+) \d+$/gm)].at(-1)?.[1] ?? fastRate)
+  const recoveryDeadline = Date.now() + 20000
+  while (currentRate() < fastRate && Date.now() < recoveryDeadline) await page.waitForTimeout(100)
+  assert.equal(currentRate(), fastRate, 'encoder did not recover to the fast preset')
   await tap('#applyTune')
   await showControls()
   await tap('#fps')
   await tap('#motionTab')
-  await wait(() => document.querySelector('#changeReason').textContent ===
-    (document.documentElement.lang.startsWith('zh') ? '手动调整画质' : 'Manual preset'))
-  assert(await loc('#changeReason').isVisible())
-  assert.equal(await loc('#motionEdges').textContent(), '2160 / 320 px')
+  try {
+    await wait(() => document.querySelector('#changeReason').textContent ===
+      (document.documentElement.lang.startsWith('zh') ? '手动调整画质' : 'Manual preset'))
+    assert(await loc('#changeReason').isVisible())
+    assert.equal(await loc('#motionEdges').textContent(), '2160 / 320 px')
+  } catch (error) {
+    console.error('Live quality', {
+      reason:await loc('#changeReason').textContent(),
+      edges:await loc('#motionEdges').textContent(),
+      rates:await loc('#targetActual').textContent(),
+      updates:read('events').match(/limits \d+ \d+/g),
+    })
+    throw error
+  }
   await tap('#infoDialog .close')
   await showControls()
   await tap('#moreButton')

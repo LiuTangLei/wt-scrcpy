@@ -11,7 +11,7 @@ function pictures({generate}) {
     ['h264', 'libx264', 'h264'],
     first === 'h265' ? ['h265', 'libx265', 'hevc'] : ['av1', 'libsvtav1', 'obu'],
   ]) {
-    generate('-i', 'color=c=blue:size=160x320', '-frames:v', '1', '-c:v', encoder,
+    generate('-i', 'color=c=blue:size=160x320', '-frames:v', '1', '-c:v', encoder, '-bf', '0',
       '-pix_fmt', 'yuv420p', '-threads', '2', '-f', format, name)
   }
 }

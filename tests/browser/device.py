@@ -126,6 +126,8 @@ def mirror(port, opts):
             packet(video, 1 << 62, b"\x81\x08\x0c\x00")
     taps = set()
     pad = root / "test-pad"
+    animate_pad = root / "animate-pad"
+    previous_pad = None
     still = (root / "still").exists()
     pink = False
     landscape = False
@@ -180,6 +182,7 @@ def mirror(port, opts):
                         limit = edge
                     print("limits", rate, edge, file=log)
                 elif kind == 17:
+                    previous_pad = None
                     if wait_for_reset:
                         wait_for_reset = False
                         last = None
@@ -221,12 +224,15 @@ def mirror(port, opts):
                         wait_for_reset = True
                 last = landscape
                 if not wait_for_reset:
-                    color = "green" if taps else "blue"
-                    if w == 160 and pad.exists():
-                        color = "pink" if pink else "sky"
-                    source = codec if stage else f"{w}-{color}"
-                    picture = (root / source).read_bytes()
-                    packet(video, (1 << 61) | (video_index * 1000000 // fps), picture)
+                    # ResponseActivity redraws on press. Repeating the last
+                    # frame would hide a decoder buffering a static target.
+                    target = ("pink" if pink else "sky") if w == 160 and pad.exists() else None
+                    if not target or target != previous_pad or animate_pad.exists():
+                        color = target or ("green" if taps else "blue")
+                        source = codec if stage else f"{w}-{color}"
+                        picture = (root / source).read_bytes()
+                        packet(video, (1 << 61) | (video_index * 1000000 // fps), picture)
+                    previous_pad = target
                 video_index += 1
             if sound and elapsed >= audio_index * 1024 / 48000:
                 # Android's codec can flag audio buffers as sync frames.
