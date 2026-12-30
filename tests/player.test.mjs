@@ -1,0 +1,141 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { availableDecoders, decoderOffers } from '../web/codecs.js'
+import { Player } from '../web/media.js'
+
+test('the decoder probe requests hardware first and excludes unsupported formats', async () => {
+  const probes = []
+  globalThis.VideoDecoder = {
+    async isConfigSupported(config) {
+      const {codec, hardwareAcceleration} = config
+      probes.push([codec.split('.')[0], hardwareAcceleration])
+      assert.equal(config.optimizeForLatency, true)
+      return {supported: codec.startsWith('hvc1') ||
+        (codec.startsWith('avc1') && hardwareAcceleration === 'no-preference')}
+    },
+  }
+  const offers = await decoderOffers('auto', 'fast', 120)
+  assert.deepEqual(offers.map(o => [o.codec, o.preferHardware]), [['h265', true], ['h264', false]])
+  const tried = id => probes.filter(item => item[0] === id).map(item => item[1])
+  assert.deepEqual(tried('hvc1'), ['prefer-hardware'])
+  assert.deepEqual(tried('avc1'), ['prefer-hardware', 'no-preference'])
+  assert.deepEqual(await decoderOffers('av1', 'fast', 120), [])
+  assert.deepEqual(await availableDecoders(), ['h265','h264'])
+})
+
+function video(...groups) {
+  const chunks = [Uint8Array.of(1)]
+  for (const [group, ...frames] of groups) {
+    const h = new DataView(new ArrayBuffer(12))
+    h.setUint32(0, group + 0x80000000)
+    h.setUint32(4, 480)
+    h.setUint32(8, 1024)
+    const name = new TextEncoder().encode('hvc1.1.6.L90.B0')
+    chunks.push(new Uint8Array(h.buffer), Uint8Array.of(name.length), name)
+    for (const pts of frames) {
+      const record = new DataView(new ArrayBuffer(12))
+      record.setUint32(4, pts)
+      record.setUint32(8, 1)
+      chunks.push(new Uint8Array(record.buffer), Uint8Array.of(0))
+    }
+  }
+  return {take(size) {
+    const data = chunks.shift()
+    if (data) assert.equal(data.length, size)
+    return data
+  }}
+}
+
+test('a burst that drains after a few milliseconds keeps its reference frame', async () => {
+  const accepted = []
+  globalThis.EncodedVideoChunk = class { constructor(data) { Object.assign(this, data) } }
+  globalThis.VideoDecoder = class extends EventTarget {
+    static async isConfigSupported() { return {supported: true} }
+    decodeQueueSize = 0
+    configure() {}
+    reset() { assert.fail('reset a draining decoder') }
+    decode(c) {
+      accepted.push(c.timestamp)
+      if (++this.decodeQueueSize !== 5) return
+      // An earlier notification may already be queued when the burst
+      // fills the decoder. Only the second event actually makes room.
+      setTimeout(() => this.dispatchEvent(new Event('dequeue')), 0)
+      setTimeout(() => {
+        this.decodeQueueSize = 0
+        this.dispatchEvent(new Event('dequeue'))
+      }, 3)
+    }
+  }
+  const player = new Player({getContext() {}}, null, {})
+  const frames = Array.from({length:13}, (_,i) => i+1)
+  await player.receive(video([1, ...frames]))
+  assert.deepEqual(accepted, frames)
+})
+
+test('decoder backlog skips dependent frames, resumes on a key and ignores late groups', async () => {
+  const accepted = []
+  let resets = 0, refreshes = 0, syncs = 0
+  globalThis.EncodedVideoChunk = class { constructor(data) { Object.assign(this, data) } }
+  globalThis.VideoDecoder = class extends EventTarget {
+    static async isConfigSupported() { return {supported: true} }
+    decodeQueueSize = 0
+    configure() { this.state = 'configured' }
+    async flush() {}
+    close() { this.state = 'closed' }
+    reset() { resets++; this.state = 'unconfigured' }
+    decode(c) {
+      assert.equal(this.state, 'configured')
+      accepted.push([c.type, c.timestamp])
+      if (c.timestamp === 1 || c.timestamp === 5) this.decodeQueueSize = 5
+    }
+  }
+  const player = new Player({getContext() {}}, null, {sync() { syncs++ }, refresh() { refreshes++ }})
+  await player.receive(video([1, 1, 2, 3], [3, 4, 5], [4, 6]))
+  await player.receive(video([2, 7, 8]))
+  assert.deepEqual(accepted, [['key', 1], ['key', 4], ['delta', 5], ['key', 6]])
+  assert.equal(resets, 2)
+  assert.equal(syncs, 1)
+  await new Promise(resolve => setTimeout(resolve, 600))
+  assert.equal(refreshes, 0)
+})
+
+test('AAC recovers one missing unit, ignores reordered originals and drops muted copies', async () => {
+  const player = new Player({getContext: () => ({})}, {postMessage() {}}, {})
+  const played = []
+  const sink = player.audio
+  globalThis.AudioDecoder = class {
+    configure() { this.state = 'configured' }
+    decode(chunk) { played.push(chunk.timestamp) }
+  }
+  const unit = n => {
+    const data = new Uint8Array(13)
+    const h = new DataView(data.buffer)
+    h.setBigUint64(0, (1n << 61n) | BigInt(n))
+    h.setUint32(8, 1)
+    data[12] = n
+    return data
+  }
+  const pair = (a,b) => Uint8Array.of(...unit(a), ...unit(b))
+  const send = (...packets) => player.soundPackets({readable:new ReadableStream({
+    start(controller) {
+      for (const packet of packets) controller.enqueue(packet)
+      controller.close()
+    },
+  })})
+  globalThis.EncodedAudioChunk = class { constructor(data) { Object.assign(this,data) } }
+  try {
+    sink.feed(Uint8Array.of(0x11,0x90),0,true)
+    await send(unit(0),pair(1,2),pair(0,1),pair(2,3),unit(4).subarray(0,12))
+    assert.deepEqual(played,[0,1,2,3])
+    assert.equal(sink.recovered,1)
+    sink.setPaused(true)
+    await send(pair(3,4))
+    sink.setPaused(false)
+    await send(pair(4,5))
+    assert.deepEqual(played,[0,1,2,3,5])
+    assert.equal(sink.recovered,1)
+  } finally {
+    delete globalThis.EncodedAudioChunk
+    delete globalThis.AudioDecoder
+  }
+})

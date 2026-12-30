@@ -1,0 +1,925 @@
+--- a/java/com/genymobile/scrcpy/Server.java
++++ b/java/com/genymobile/scrcpy/Server.java
+@@ -1,3 +1,4 @@
++// Modified by wt-scrcpy contributors in 2026 for single-process USB startup.
+ package com.genymobile.scrcpy;
+ 
+ import com.genymobile.scrcpy.audio.AudioCapture;
+@@ -29,8 +30,12 @@
+ import android.os.Looper;
+ import android.system.Os;
+ 
++import java.io.DataInputStream;
+ import java.io.File;
++import java.io.FileDescriptor;
++import java.io.FileInputStream;
+ import java.io.IOException;
++import java.nio.charset.StandardCharsets;
+ import java.lang.reflect.Field;
+ import java.util.ArrayList;
+ import java.util.List;
+@@ -223,6 +228,24 @@
+         }
+     }
+ 
++    // Only the local USB host uses this mode. Enumerate once, then wait for
++    // its validated selection on the same adb shell's standard input.
++    private static String[] selectEncoder(String[] args) throws IOException {
++        // The USB host never changes persistent settings or display power
++        // policy. Unlink the loaded JAR here, before the host can abort. A
++        // second app_process could lose its class path on startup failure.
++        CleanUp.unlinkSelf();
++        Ln.print(LogUtils.buildVideoEncoderListMessage() + "\nwt-scrcpy/ready");
++        DataInputStream input = new DataInputStream(new FileInputStream(FileDescriptor.in));
++        int size = input.readUnsignedShort();
++        if (size == 0 || size > 1024) {
++            throw new IOException("Invalid encoder selection length");
++        }
++        byte[] bytes = new byte[size];
++        input.readFully(bytes);
++        return (args[0] + "\n" + args[1] + "\n" + new String(bytes, StandardCharsets.UTF_8) + "\ncleanup=false").split("\n");
++    }
++
+     private static void internalMain(String... args) throws Exception {
+         Thread.UncaughtExceptionHandler defaultHandler = Thread.getDefaultUncaughtExceptionHandler();
+         Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
+@@ -236,6 +259,9 @@
+ 
+         prepareMainLooper();
+ 
++        if (args.length == 3 && "wt_select=true".equals(args[2])) {
++            args = selectEncoder(args);
++        }
+         Options options = Options.parse(args);
+ 
+         Ln.disableSystemStreams();
+--- a/java/com/genymobile/scrcpy/control/ControlMessage.java
++++ b/java/com/genymobile/scrcpy/control/ControlMessage.java
+@@ -1,3 +1,4 @@
++// Modified by wt-scrcpy contributors in 2026 for live encoder limits.
+ package com.genymobile.scrcpy.control;
+ 
+ import com.genymobile.scrcpy.model.Position;
+@@ -61,6 +62,27 @@
+     private int width;
+     private int height;
+ 
++    public static final int TYPE_WT_VIDEO_LIMITS = 0x70;
++    public static final int TYPE_WT_REQUEST_SYNC = 0x71;
++    private int videoBitRate;
++    private int videoMaxSize;
++
++    public static ControlMessage createVideoLimits(int bitRate, int maxSize) {
++        ControlMessage msg = new ControlMessage();
++        msg.type = TYPE_WT_VIDEO_LIMITS;
++        msg.videoBitRate = bitRate;
++        msg.videoMaxSize = maxSize;
++        return msg;
++    }
++
++    public int getVideoBitRate() {
++        return videoBitRate;
++    }
++
++    public int getVideoMaxSize() {
++        return videoMaxSize;
++    }
++
+     private ControlMessage() {
+     }
+ 
+--- a/java/com/genymobile/scrcpy/control/ControlMessageReader.java
++++ b/java/com/genymobile/scrcpy/control/ControlMessageReader.java
+@@ -1,3 +1,4 @@
++// Modified by wt-scrcpy contributors in 2026 for live encoder limits.
+ package com.genymobile.scrcpy.control;
+ 
+ import com.genymobile.scrcpy.model.Position;
+@@ -25,6 +26,8 @@
+     public ControlMessage read() throws IOException {
+         int type = dis.readUnsignedByte();
+         switch (type) {
++            case ControlMessage.TYPE_WT_VIDEO_LIMITS:
++                return ControlMessage.createVideoLimits(dis.readInt(), dis.readUnsignedShort());
+             case ControlMessage.TYPE_INJECT_KEYCODE:
+                 return parseInjectKeycode();
+             case ControlMessage.TYPE_INJECT_TEXT:
+@@ -46,6 +49,7 @@
+             case ControlMessage.TYPE_COLLAPSE_PANELS:
+             case ControlMessage.TYPE_ROTATE_DEVICE:
+             case ControlMessage.TYPE_OPEN_HARD_KEYBOARD_SETTINGS:
++            case ControlMessage.TYPE_WT_REQUEST_SYNC:
+             case ControlMessage.TYPE_RESET_VIDEO:
+             case ControlMessage.TYPE_CAMERA_ZOOM_IN:
+             case ControlMessage.TYPE_CAMERA_ZOOM_OUT:
+--- a/java/com/genymobile/scrcpy/control/Controller.java
++++ b/java/com/genymobile/scrcpy/control/Controller.java
+@@ -1,3 +1,4 @@
++// Modified by wt-scrcpy contributors in 2026 for live encoder limits and touch cancellation.
+ package com.genymobile.scrcpy.control;
+ 
+ import com.genymobile.scrcpy.AndroidVersions;
+@@ -103,6 +104,7 @@
+     private final Object displayDataAvailable = new Object(); // condition variable
+ 
+     private long lastTouchDown;
++    private int touchDisplayId;
+     private final PointersState pointersState = new PointersState();
+     private final MotionEvent.PointerProperties[] pointerProperties = new MotionEvent.PointerProperties[PointersState.MAX_POINTERS];
+     private final MotionEvent.PointerCoords[] pointerCoords = new MotionEvent.PointerCoords[PointersState.MAX_POINTERS];
+@@ -282,6 +284,7 @@
+             } catch (IOException e) {
+                 Ln.e("Controller error", e);
+             } finally {
++                cancelTouches();
+                 Ln.d("Controller stopped");
+                 if (uhidManager != null) {
+                     uhidManager.closeAll();
+@@ -334,6 +337,16 @@
+ 
+         // Events for all sources (display or camera)
+         switch (type) {
++            case ControlMessage.TYPE_WT_VIDEO_LIMITS:
++                if (surfaceCapture != null) {
++                    surfaceCapture.getCaptureControl().setVideoLimits(msg.getVideoBitRate(), msg.getVideoMaxSize());
++                }
++                return true;
++            case ControlMessage.TYPE_WT_REQUEST_SYNC:
++                if (surfaceCapture != null) {
++                    surfaceCapture.getCaptureControl().requestSyncFrame();
++                }
++                return true;
+             case ControlMessage.TYPE_RESET_VIDEO:
+                 resetVideo();
+                 return true;
+@@ -509,20 +522,42 @@
+         return Pair.create(point, targetDisplayId);
+     }
+ 
++    // Cancel the whole gesture on its original display. A rotation can
++    // already have invalidated the position mapper for the old surface.
++    private boolean cancelTouches() {
++        int count = pointersState.update(pointerProperties, pointerCoords);
++        if (count == 0) {
++            return true;
++        }
++        pointersState.clear();
++        MotionEvent event = MotionEvent.obtain(lastTouchDown, SystemClock.uptimeMillis(), MotionEvent.ACTION_CANCEL, count, pointerProperties,
++                pointerCoords, 0, 0, 1f, 1f, DEFAULT_DEVICE_ID, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
++        try {
++            return Device.injectEvent(event, touchDisplayId, Device.INJECT_MODE_ASYNC);
++        } finally {
++            event.recycle();
++        }
++    }
++
+     private boolean injectTouch(int action, long pointerId, Position position, float pressure, int actionButton, int buttons) {
++        if (action == MotionEvent.ACTION_CANCEL) {
++            return cancelTouches();
++        }
+         long now = SystemClock.uptimeMillis();
+ 
+         Pair<Point, Integer> pair = getEventPointAndDisplayId(position);
+         if (pair == null) {
++            cancelTouches();
+             return false;
+         }
+ 
+         Point point = pair.first;
+         int targetDisplayId = pair.second;
+ 
+-        int pointerIndex = pointersState.getPointerIndex(pointerId);
++        // A trailing move or lift must never recreate a canceled finger.
++        boolean existing = action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP;
++        int pointerIndex = existing ? pointersState.indexOf(pointerId) : pointersState.getPointerIndex(pointerId);
+         if (pointerIndex == -1) {
+-            Ln.w("Too many pointers for touch event");
+             return false;
+         }
+         Pointer pointer = pointersState.get(pointerIndex);
+@@ -549,6 +584,7 @@
+         if (pointerCount == 1) {
+             if (action == MotionEvent.ACTION_DOWN) {
+                 lastTouchDown = now;
++                touchDisplayId = targetDisplayId;
+             }
+         } else {
+             // secondary pointers must use ACTION_POINTER_* ORed with the pointerIndex
+--- a/java/com/genymobile/scrcpy/control/PointersState.java
++++ b/java/com/genymobile/scrcpy/control/PointersState.java
+@@ -1,3 +1,4 @@
++// Modified by wt-scrcpy contributors in 2026 for touch cancellation.
+ package com.genymobile.scrcpy.control;
+ 
+ import com.genymobile.scrcpy.model.Point;
+@@ -13,7 +14,11 @@
+ 
+     private final List<Pointer> pointers = new ArrayList<>();
+ 
+-    private int indexOf(long id) {
++    public void clear() {
++        pointers.clear();
++    }
++
++    public int indexOf(long id) {
+         for (int i = 0; i < pointers.size(); ++i) {
+             Pointer pointer = pointers.get(i);
+             if (pointer.getId() == id) {
+--- a/java/com/genymobile/scrcpy/control/PositionMapper.java
++++ b/java/com/genymobile/scrcpy/control/PositionMapper.java
+@@ -1,3 +1,4 @@
++// Modified by wt-scrcpy contributors in 2026 for input during video resizing.
+ package com.genymobile.scrcpy.control;
+ 
+ import com.genymobile.scrcpy.model.Point;
+@@ -10,7 +11,10 @@
+     private final Size videoSize;
+     private final AffineMatrix videoToDeviceMatrix;
+ 
+-    public PositionMapper(Size videoSize, AffineMatrix videoToDeviceMatrix) {
++    private final PositionMapper previous;
++
++    private PositionMapper(Size videoSize, AffineMatrix videoToDeviceMatrix, PositionMapper previous) {
++        this.previous = previous;
+         this.videoSize = videoSize;
+         this.videoToDeviceMatrix = videoToDeviceMatrix;
+     }
+@@ -24,7 +28,13 @@
+             transform = outputTransform.multiply(transform).multiply(inputTransform);
+         }
+ 
+-        return new PositionMapper(videoSize, transform);
++        return new PositionMapper(videoSize, transform, null);
++    }
++
++    // A browser may start a gesture on the last picture while the new
++    // key frame is in flight. Only the exact preceding size is valid.
++    public PositionMapper afterResize(Size previousSize, Size deviceSize) {
++        return new PositionMapper(videoSize, videoToDeviceMatrix, create(previousSize, null, deviceSize));
+     }
+ 
+     public Size getVideoSize() {
+@@ -34,9 +44,7 @@
+     public Point map(Position position) {
+         Size clientVideoSize = position.getScreenSize();
+         if (!videoSize.equals(clientVideoSize)) {
+-            // The client sends a click relative to a video with wrong dimensions,
+-            // the device may have been rotated since the event was generated, so ignore the event
+-            return null;
++            return previous == null ? null : previous.map(position);
+         }
+ 
+         Point point = position.getPoint();
+--- a/java/com/genymobile/scrcpy/video/CaptureControl.java
++++ b/java/com/genymobile/scrcpy/video/CaptureControl.java
+@@ -1,6 +1,10 @@
++// Modified by wt-scrcpy contributors in 2026 for live encoder limits.
+ package com.genymobile.scrcpy.video;
+ 
++import com.genymobile.scrcpy.util.Ln;
++
+ import android.media.MediaCodec;
++import android.os.Bundle;
+ 
+ public class CaptureControl {
+ 
+@@ -11,8 +15,81 @@
+ 
+     private int reset = 0;
+ 
+-    // Current instance of MediaCodec to "interrupt" on reset
++    // Used only for in-place bitrate and sync frame requests.
+     private MediaCodec runningMediaCodec;
++
++    private int runningMaxSize;
++    private int requestedMaxSize;
++    private int usefulMaxSize = Integer.MAX_VALUE;
++    private int targetBitRate;
++    private int pendingMaxSize;
++    private boolean parameterRejected;
++
++    // A zero size means a live rate change. Only a resolution change needs
++    // a new surface. Keep the last rate when Android rotates the display.
++    public synchronized void setVideoLimits(int bitRate, int maxSize) {
++        if (bitRate < 300000 || bitRate > 18000000 || (maxSize != 0 && (maxSize < 512 || maxSize > 2160))) {
++            return;
++        }
++        targetBitRate = bitRate;
++        if (maxSize != 0) {
++            requestedMaxSize = maxSize;
++            maxSize = Math.min(maxSize, usefulMaxSize);
++        }
++        // A higher preset cannot add pixels beyond this display or an
++        // observed encoder limit. Keep the surface for a rate-only change.
++        if ((maxSize == 0 || maxSize == Math.min(runningMaxSize, usefulMaxSize)) && runningMediaCodec != null
++                && !parameterRejected && reset == 0) {
++            Bundle params = new Bundle();
++            params.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bitRate);
++            try {
++                runningMediaCodec.setParameters(params);
++                return;
++            } catch (RuntimeException e) {
++                // Some vendor codecs only apply limits at configure time.
++                parameterRejected = true;
++                Ln.w("Encoder rejected live rate change");
++            }
++        }
++        if (maxSize != 0) {
++            pendingMaxSize = maxSize;
++            reset(RESET_REASON_CLIENT_RESET);
++        }
++    }
++
++    // A dropped prediction chain normally needs only a sync frame. Keep
++    // the running surface, bitrate and timestamps intact.
++    public synchronized void requestSyncFrame() {
++        if (runningMediaCodec == null || reset != 0) {
++            return;
++        }
++        Bundle params = new Bundle();
++        params.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0);
++        try {
++            runningMediaCodec.setParameters(params);
++        } catch (RuntimeException e) {
++            // The scheduled key frame and explicit reset remain available.
++            Ln.w("Encoder rejected sync frame request");
++        }
++    }
++
++    public synchronized int bitRateOr(int initial) {
++        return targetBitRate == 0 ? initial : targetBitRate;
++    }
++
++    public synchronized boolean isResizePending() {
++        return pendingMaxSize != 0 && reset == RESET_REASON_CLIENT_RESET;
++    }
++
++    public synchronized void limitSize(int maxSize) {
++        usefulMaxSize = Math.min(usefulMaxSize, maxSize);
++    }
++
++    public synchronized int takeMaxSize() {
++        int size = pendingMaxSize;
++        pendingMaxSize = 0;
++        return size;
++    }
+ 
+     public synchronized boolean isResetRequested() {
+         return reset != 0;
+@@ -20,23 +97,25 @@
+ 
+     public synchronized int consumeReset() {
+         int value = reset;
++        if ((value & RESET_REASON_DISPLAY_PROPERTIES_CHANGED) != 0) {
++            // Rotation or a fold can change both the display bounds and
++            // the dimensions accepted by the codec. Retry the user's limit.
++            usefulMaxSize = Integer.MAX_VALUE;
++            pendingMaxSize = requestedMaxSize;
++        }
+         reset = 0;
+         return value;
+     }
+ 
+     public synchronized void reset(int reason) {
+         assert reason != 0;
++        // Never wait for a saturated encoder on the input or display
++        // thread. The output loop checks this flag on every dequeue.
+         reset |= reason;
+-        if (runningMediaCodec != null) {
+-            try {
+-                runningMediaCodec.signalEndOfInputStream();
+-            } catch (IllegalStateException e) {
+-                // ignore
+-            }
+-        }
+     }
+ 
+-    public synchronized void setRunningMediaCodec(MediaCodec runningMediaCodec) {
++    public synchronized void setRunningMediaCodec(MediaCodec runningMediaCodec, int maxSize) {
+         this.runningMediaCodec = runningMediaCodec;
++        this.runningMaxSize = maxSize;
+     }
+ }
+diff --git a/java/com/genymobile/scrcpy/video/LatestInput.java b/java/com/genymobile/scrcpy/video/LatestInput.java
+new file mode 100644
+--- /dev/null
++++ b/java/com/genymobile/scrcpy/video/LatestInput.java
+@@ -0,0 +1,102 @@
++// Copyright 2026 wt-scrcpy contributors. Licensed under Apache-2.0.
++package com.genymobile.scrcpy.video;
++
++import com.genymobile.scrcpy.model.Size;
++
++import android.graphics.PixelFormat;
++import android.hardware.HardwareBuffer;
++import android.media.Image;
++import android.media.ImageReader;
++import android.media.ImageWriter;
++import android.os.Handler;
++import android.os.HandlerThread;
++import android.view.Surface;
++
++// At the bottom of the resolution ladder, bound the backlog of a saturated
++// software encoder. Transferring the image directly keeps pixels out of Java.
++final class LatestInput {
++    private final ImageReader reader;
++    private final ImageWriter writer;
++    private final HandlerThread thread = new HandlerThread("wt-input");
++    private final Handler handler;
++    private final long[] submitted = new long[3];
++    private int next;
++
++    private volatile Image waiting;
++    private volatile long encodedUs;
++    private volatile boolean stopped;
++    private volatile RuntimeException failure;
++
++    LatestInput(Surface surface, Size size) {
++        // A software encoder needs CPU-readable buffers. Both endpoints
++        // must agree on a non-opaque format for queueInputImage().
++        reader = ImageReader.newInstance(size.getWidth(), size.getHeight(), PixelFormat.RGBA_8888, 3, HardwareBuffer.USAGE_CPU_READ_OFTEN);
++        try {
++            writer = ImageWriter.newInstance(surface, 2, PixelFormat.RGBA_8888);
++        } catch (RuntimeException e) {
++            reader.close();
++            throw new IllegalStateException("Encoder does not accept RGBA", e);
++        }
++        thread.start();
++        handler = new Handler(thread.getLooper());
++        reader.setOnImageAvailableListener(input -> pump(true, false), handler);
++    }
++
++    Surface getSurface() {
++        return reader.getSurface();
++    }
++
++    // Only the handler owns the images. Keep replacing the unsent one,
++    // including during a drag. A final still image must also get a turn.
++    private void pump(boolean acquire, boolean timeout) {
++        if (stopped || failure != null) {
++            return;
++        }
++        try {
++            if (acquire) {
++                Image image = reader.acquireLatestImage();
++                if (image == null) {
++                    return;
++                }
++                if (waiting != null) {
++                    waiting.close();
++                }
++                waiting = image;
++            }
++            if (waiting != null && (timeout || submitted[next] <= encodedUs)) {
++                submitted[next] = waiting.getTimestamp() / 1000;
++                next = (next + 1) % submitted.length;
++                writer.queueInputImage(waiting);
++                waiting = null;
++            }
++        } catch (RuntimeException e) {
++            failure = e;
++        }
++    }
++
++    void advance(long pts) {
++        if (failure != null) {
++            throw new IllegalStateException("Input surface transfer failed", failure);
++        }
++        // A codec may discard an input itself. If no output has appeared
++        // for a full dequeue timeout, allow the newest picture through.
++        if (pts >= 0) {
++            encodedUs = pts;
++        }
++        if (waiting != null) {
++            handler.post(() -> pump(false, pts < 0));
++        }
++    }
++
++    void close() {
++        stopped = true;
++        handler.post(() -> {
++            if (waiting != null) {
++                waiting.close();
++            }
++            reader.close();
++            writer.close();
++            thread.quitSafely();
++        });
++    }
++}
+--- a/java/com/genymobile/scrcpy/video/ScreenCapture.java
++++ b/java/com/genymobile/scrcpy/video/ScreenCapture.java
+@@ -1,3 +1,4 @@
++// Modified by wt-scrcpy contributors in 2026 for low-latency display resizing.
+ package com.genymobile.scrcpy.video;
+ 
+ import com.genymobile.scrcpy.AndroidVersions;
+@@ -42,6 +43,8 @@
+ 
+     private DisplayInfo displayInfo;
+     private Size videoSize;
++    private DisplayInfo resizeDisplay;
++    private Size resizeFrom;
+ 
+     private final DisplayMonitor displayMonitor = new DisplayMonitor();
+ 
+@@ -104,6 +107,7 @@
+         filter.addAngle(angle);
+ 
+         transform = filter.getInverseTransform();
++        getCaptureControl().limitSize(filter.getOutputSize().getMax());
+         videoSize = filter.getOutputSize().constrain(videoConstraints);
+     }
+ 
+@@ -112,10 +116,6 @@
+         if (display != null) {
+             SurfaceControl.destroyDisplay(display);
+             display = null;
+-        }
+-        if (virtualDisplay != null) {
+-            virtualDisplay.release();
+-            virtualDisplay = null;
+         }
+ 
+         Size inputSize;
+@@ -131,10 +131,16 @@
+             inputSize = videoSize;
+         }
+ 
++        if (virtualDisplay != null && !reattach(surface, inputSize)) {
++            virtualDisplay.release();
++            virtualDisplay = null;
++        }
+         try {
+-            virtualDisplay = ServiceManager.getDisplayManager()
+-                    .createVirtualDisplay(vdName, inputSize.getWidth(), inputSize.getHeight(), displayId, surface);
+-            Ln.d("Display: using DisplayManager API");
++            if (virtualDisplay == null) {
++                virtualDisplay = ServiceManager.getDisplayManager()
++                        .createVirtualDisplay(vdName, inputSize.getWidth(), inputSize.getHeight(), displayId, surface);
++                Ln.d("Display: using DisplayManager API");
++            }
+         } catch (Exception displayManagerException) {
+             // Search for "quest " (with a space) to match "quest 2" and "quest 3", but not "quest"
+             if (Build.BRAND.equalsIgnoreCase("oculus") && Build.MODEL.toLowerCase(Locale.ROOT).startsWith("quest ")) {
+@@ -167,6 +173,10 @@
+                 // Surface control or main display: send all events to the original display, relative to the device size
+                 Size deviceSize = displayInfo.getSize();
+                 positionMapper = PositionMapper.create(videoSize, transform, deviceSize);
++                if (resizeDisplay != null && transform == null && resizeDisplay.getSize().equals(deviceSize)
++                        && resizeDisplay.getRotation() == displayInfo.getRotation()) {
++                    positionMapper = positionMapper.afterResize(resizeFrom, deviceSize);
++                }
+                 virtualDisplayId = displayId;
+             } else {
+                 // The positions are relative to the virtual display, not the original display (so use inputSize, not deviceSize!)
+@@ -177,8 +187,41 @@
+         }
+     }
+ 
++    // Only a detached mirror is reusable. Rotation and a hard refresh
++    // always create a fresh display and rebuild the input mapping.
++    private boolean reattach(Surface surface, Size size) {
++        if (virtualDisplay.getSurface() != null) {
++            return false;
++        }
++        try {
++            int id = virtualDisplay.getDisplay().getDisplayId();
++            DisplayInfo info = ServiceManager.getDisplayManager().getDisplayInfo(id);
++            if (info == null) {
++                return false;
++            }
++            virtualDisplay.resize(size.getWidth(), size.getHeight(), info.getDpi());
++            virtualDisplay.setSurface(surface);
++            return true;
++        } catch (RuntimeException e) {
++            Ln.w("Could not resize mirror, creating a new display");
++            return false;
++        }
++    }
++
+     @Override
+     public void stop() {
++        // Detach before the codec releases its surface. Leaving the old
++        // producer connected can strand the replacement without a frame.
++        boolean resizing = displayId == 0 && getCaptureControl().isResizePending();
++        resizeDisplay = resizing && transform == null ? displayInfo : null;
++        resizeFrom = videoSize;
++        if (virtualDisplay != null && resizing) {
++            try {
++                virtualDisplay.setSurface(null);
++            } catch (RuntimeException e) {
++                Ln.w("Could not detach mirror");
++            }
++        }
+         if (glRunner != null) {
+             glRunner.stopAndRelease();
+             glRunner = null;
+--- a/java/com/genymobile/scrcpy/video/SurfaceEncoder.java
++++ b/java/com/genymobile/scrcpy/video/SurfaceEncoder.java
+@@ -1,3 +1,4 @@
++// Modified by wt-scrcpy contributors in 2026 for live encoder limits.
+ package com.genymobile.scrcpy.video;
+ 
+ import com.genymobile.scrcpy.AndroidVersions;
+@@ -82,7 +83,13 @@
+             caps = null;
+             alignment = 1;
+         } else {
+-            caps = mediaCodec.getCodecInfo().getCapabilitiesForType(codec.getMimeType()).getVideoCapabilities();
++            MediaCodecInfo.CodecCapabilities info = mediaCodec.getCodecInfo().getCapabilitiesForType(codec.getMimeType());
++            MediaCodecInfo.EncoderCapabilities encoder = info.getEncoderCapabilities();
++            // CBR contains peaks without opting into CBR_FD frame skipping.
++            if (encoder != null && encoder.isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)) {
++                format.setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR);
++            }
++            caps = info.getVideoCapabilities();
+             assert caps != null; // caps cannot be null for a video codec
+             alignment = Math.max(caps.getWidthAlignment(), caps.getHeightAlignment());
+             Ln.d("Video codec size alignment requirement: " + alignment + "px");
+@@ -106,9 +113,11 @@
+             streamer.writeVideoHeader();
+ 
+             int retainedResetReasons = 0;
++            boolean limitAvailable = Build.VERSION.SDK_INT >= AndroidVersions.API_29_ANDROID_10 && mediaCodec.getCodecInfo().isSoftwareOnly();
+ 
+             do {
+                 int resetReasons = captureControl.consumeReset();
++                boolean displayChanged = (resetReasons & CaptureControl.RESET_REASON_DISPLAY_PROPERTIES_CHANGED) != 0;
+                 if ((resetReasons & CaptureControl.RESET_REASON_TERMINATED) != 0) {
+                     break;
+                 }
+@@ -118,12 +127,29 @@
+                     retainedResetReasons = 0;
+                 }
+ 
++                int requestedSize = captureControl.takeMaxSize();
++                if (displayChanged && requestedSize == 0) {
++                    requestedSize = maxSize;
++                }
++                if (requestedSize != 0) {
++                    VideoConstraints next = new VideoConstraints(requestedSize, alignment, null);
++                    if (capture.applyNewVideoConstraints(next)) {
++                        videoConstraints = next;
++                        firstFrameSent = false;
++                        consecutiveErrors = 0;
++                    }
++                }
++                format.setInteger(MediaFormat.KEY_BIT_RATE, captureControl.bitRateOr(videoBitRate));
+                 capture.prepare();
+                 Size size = capture.getSize();
+ 
+                 format.setInteger(MediaFormat.KEY_WIDTH, size.getWidth());
+                 format.setInteger(MediaFormat.KEY_HEIGHT, size.getHeight());
+ 
++                // 512 is reserved for persistent capture pressure. Keep the
++                // direct input surface on hardware and at all larger sizes.
++                boolean limitInput = limitAvailable && videoConstraints.getMaxSize() == 512;
++                LatestInput latest = null;
+                 Surface surface = null;
+                 boolean mediaCodecStarted = false;
+                 boolean captureStarted = false;
+@@ -131,14 +157,16 @@
+                     mediaCodec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+                     surface = mediaCodec.createInputSurface();
+ 
+-                    capture.start(surface);
++                    if (limitInput) {
++                        latest = new LatestInput(surface, size);
++                    }
++                    capture.start(latest == null ? surface : latest.getSurface());
+                     captureStarted = true;
+ 
+                     mediaCodec.start();
+                     mediaCodecStarted = true;
+ 
+-                    // Set the MediaCodec instance to "interrupt" (by signaling an EOS) on reset
+-                    captureControl.setRunningMediaCodec(mediaCodec);
++                    captureControl.setRunningMediaCodec(mediaCodec, videoConstraints.getMaxSize());
+ 
+                     if (stopped.get()) {
+                         alive = false;
+@@ -149,8 +177,7 @@
+                                     && (resetReasons & CaptureControl.RESET_REASON_DISPLAY_PROPERTIES_CHANGED) == 0;
+                             streamer.writeSessionMeta(size.getWidth(), size.getHeight(), isClientResize);
+ 
+-                            // If a reset is requested during encode(), it will interrupt the encoding by an EOS
+-                            encode(mediaCodec, streamer);
++                            encode(mediaCodec, streamer, latest);
+                         }
+ 
+                         // The capture might have been closed internally (for example if the camera is disconnected)
+@@ -161,17 +188,31 @@
+                         // Do not retry on broken pipe (expected on close) or on send timeout (EAGAIN)
+                         throw e;
+                     }
+-                    Ln.e("Capture/encoding error: " + e.getClass().getName() + ": " + e.getMessage());
+-                    if (!prepareRetry(caps, size)) {
+-                        throw e;
++                    if (limitInput && !(e instanceof IOException)) {
++                        // Some software codecs accept only opaque buffers.
++                        limitAvailable = false;
++                        Ln.w("Encoder requires a direct input surface");
++                    } else {
++                        Ln.e("Capture/encoding error: " + e.getClass().getName() + ": " + e.getMessage());
++                        if (!prepareRetry(caps, size)) {
++                            throw e;
++                        }
++                        // Only remember a size rejected during configuration.
++                        // A runtime failure is not a persistent size limit.
++                        if (surface == null && e instanceof IllegalArgumentException && videoConstraints.getMaxSize() < size.getMax()) {
++                            captureControl.limitSize(videoConstraints.getMaxSize());
++                        }
+                     }
+                     // Keep the current resetReasons flags for the retry
+                     retainedResetReasons = resetReasons;
+                     alive = true;
+                 } finally {
+-                    captureControl.setRunningMediaCodec(null);
++                    captureControl.setRunningMediaCodec(null, 0);
+                     if (captureStarted) {
+                         capture.stop();
++                    }
++                    if (latest != null) {
++                        latest.close();
+                     }
+                     if (mediaCodecStarted) {
+                         try {
+@@ -211,6 +252,16 @@
+ 
+         if (caps != null && videoConstraints.getEncoderCapabilities() == null) {
+             assert !ignoreVideoEncoderConstraints : "caps != null implies !ignoreVideoEncoderConstraints";
++            // Some devices advertise 512 px but accept 1024 px or more.
++            // Try the next lower profile before imposing reported limits.
++            int edge = chooseMaxSizeFallback(currentSize);
++            if (!firstFrameSent && edge >= 1024 && edge < videoConstraints.getMaxSize()) {
++                VideoConstraints smaller = videoConstraints.withMaxSize(edge);
++                if (capture.applyNewVideoConstraints(smaller)) {
++                    videoConstraints = smaller;
++                    return true;
++                }
++            }
+             Ln.i("Applying video encoder constraints");
+             videoConstraints = videoConstraints.withCapabilities(caps);
+             boolean accepted = capture.applyNewVideoConstraints(videoConstraints);
+@@ -233,10 +284,11 @@
+             return false;
+         }
+ 
+-        boolean accepted = capture.applyNewVideoConstraints(videoConstraints.withMaxSize(newMaxSize));
+-        if (!accepted) {
++        VideoConstraints smaller = videoConstraints.withMaxSize(newMaxSize);
++        if (!capture.applyNewVideoConstraints(smaller)) {
+             return false;
+         }
++        videoConstraints = smaller;
+ 
+         // Retry with a smaller size
+         Ln.i("Retrying with -m" + newMaxSize + "...");
+@@ -255,19 +307,30 @@
+         return 0;
+     }
+ 
+-    private void encode(MediaCodec codec, Streamer streamer) throws IOException {
++    private void encode(MediaCodec codec, Streamer streamer, LatestInput latest) throws IOException {
+         MediaCodec.BufferInfo bufferInfo = new MediaCodec.BufferInfo();
+ 
+-        boolean eos;
+-        do {
+-            int outputBufferId = codec.dequeueOutputBuffer(bufferInfo, -1);
++        // A resize invalidates all queued pictures. Avoid draining them
++        // and bound the wait for a reset on a completely still display.
++        while (!captureControl.isResetRequested()) {
++            int outputBufferId = codec.dequeueOutputBuffer(bufferInfo, 100_000);
++            if (outputBufferId < 0) {
++                if (latest != null && outputBufferId == MediaCodec.INFO_TRY_AGAIN_LATER) {
++                    latest.advance(-1);
++                }
++                continue;
++            }
+             try {
+-                eos = (bufferInfo.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
+-                // On EOS, there might be data or not, depending on bufferInfo.size
+-                if (outputBufferId >= 0 && bufferInfo.size > 0) {
++                if (captureControl.isResetRequested()) {
++                    return;
++                }
++                if (bufferInfo.size > 0) {
+                     boolean isConfig = (bufferInfo.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0;
+                     if (!isConfig) {
+                         // If this is not a config packet, then it contains a frame
++                        if (latest != null) {
++                            latest.advance(bufferInfo.presentationTimeUs);
++                        }
+                         firstFrameSent = true;
+                         consecutiveErrors = 0;
+                     }
+@@ -275,12 +338,13 @@
+                     ByteBuffer codecBuffer = codec.getOutputBuffer(outputBufferId);
+                     streamer.writePacket(codecBuffer, bufferInfo);
+                 }
++                if ((bufferInfo.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
++                    return;
++                }
+             } finally {
+-                if (outputBufferId >= 0) {
+-                    codec.releaseOutputBuffer(outputBufferId, false);
+-                }
+-            }
+-        } while (!eos);
++                codec.releaseOutputBuffer(outputBufferId, false);
++            }
++        }
+     }
+ 
+     private static MediaCodec createMediaCodec(Codec codec, String encoderName) throws IOException, ConfigurationException {
+--- a/java/com/genymobile/scrcpy/util/LogUtils.java
++++ b/java/com/genymobile/scrcpy/util/LogUtils.java
+@@ -1,3 +1,4 @@
++// Modified by wt-scrcpy contributors in 2026 to rank real-time hardware encoders.
+ package com.genymobile.scrcpy.util;
+ 
+ import com.genymobile.scrcpy.AndroidVersions;
+@@ -8,6 +9,7 @@
+ import com.genymobile.scrcpy.model.DeviceApp;
+ import com.genymobile.scrcpy.model.Size;
+ import com.genymobile.scrcpy.video.VideoCodec;
++import com.genymobile.scrcpy.video.VideoConstraints;
+ import com.genymobile.scrcpy.wrappers.DisplayManager;
+ import com.genymobile.scrcpy.wrappers.ServiceManager;
+ 
+@@ -20,6 +22,7 @@
+ import android.hardware.camera2.params.StreamConfigurationMap;
+ import android.media.MediaCodec;
+ import android.media.MediaCodecInfo;
++import android.media.MediaCodecInfo.VideoCapabilities.PerformancePoint;
+ import android.media.MediaCodecList;
+ import android.os.Build;
+ import android.util.Range;
+@@ -39,6 +42,14 @@
+ 
+     private static String buildEncoderListMessage(String type, Codec[] codecs) {
+         StringBuilder builder = new StringBuilder("List of ").append(type).append(" encoders:");
++        DisplayInfo display = null;
++        if (Build.VERSION.SDK_INT >= AndroidVersions.API_29_ANDROID_10 && "video".equals(type)) {
++            try {
++                display = ServiceManager.getDisplayManager().getDisplayInfo(0);
++            } catch (RuntimeException | AssertionError e) {
++                Ln.d("Display size unavailable during encoder selection");
++            }
++        }
+         MediaCodecList codecList = new MediaCodecList(MediaCodecList.REGULAR_CODECS);
+         for (Codec codec : codecs) {
+             MediaCodecInfo[] encoders = CodecUtils.getEncoders(codecList, codec.getMimeType());
+@@ -59,6 +70,8 @@
+                     }
+                     if (info.isAlias()) {
+                         builder.append(" (alias for ").append(info.getCanonicalName()).append(')');
++                    } else if (display != null && info.isHardwareAccelerated()) {
++                        appendPerformance(builder, display.getSize(), info, codec.getMimeType());
+                     }
+                 }
+ 
+@@ -68,6 +81,42 @@
+         return builder.toString();
+     }
+ 
++    // Use the same uncropped display and alignment as SurfaceEncoder.
++    // Older vendor images may have no performance data. An absent point
++    // must never prevent manual use of a codec.
++    @TargetApi(AndroidVersions.API_29_ANDROID_10)
++    private static void appendPerformance(StringBuilder builder, Size display, MediaCodecInfo info, String mime) {
++        try {
++            MediaCodecInfo.VideoCapabilities caps = info.getCapabilitiesForType(mime).getVideoCapabilities();
++            List<PerformancePoint> points = caps.getSupportedPerformancePoints();
++            if (points == null || points.isEmpty()) {
++                return;
++            }
++            int align = Math.max(caps.getWidthAlignment(), caps.getHeightAlignment());
++            for (int edge : new int[]{1024, 1600, 2160}) {
++                Size size = display.constrain(new VideoConstraints(edge, align, null));
++                for (int fps : new int[]{60, 120}) {
++                    if (caps.areSizeAndRateSupported(size.getWidth(), size.getHeight(), fps) && covers(points, size, fps)) {
++                        builder.append(" [").append(edge).append('@').append(fps).append(']');
++                    }
++                }
++            }
++        } catch (RuntimeException e) {
++            Ln.d("No performance data for " + info.getName());
++        }
++    }
++
++    @TargetApi(AndroidVersions.API_29_ANDROID_10)
++    private static boolean covers(List<PerformancePoint> points, Size size, int fps) {
++        PerformancePoint required = new PerformancePoint(size.getWidth(), size.getHeight(), fps);
++        for (PerformancePoint point : points) {
++            if (point.covers(required)) {
++                return true;
++            }
++        }
++        return false;
++    }
++
+     public static String buildVideoEncoderListMessage() {
+         return buildEncoderListMessage("video", VideoCodec.values());
+     }

@@ -1,0 +1,484 @@
+import { supportsAAC } from './audio.js'
+import { Player } from './media.js'
+import { PictureGuard, LinkHistory, Cadence, targetReader, MotionRun, counters, frameRates, sourceRate, adjustmentLabels } from './health.js'
+
+const encode = new TextEncoder()
+const failures = {
+  400: '画质、编码或帧率设置无效',
+  415: '这台安卓设备没有匹配的编码器，请更换视频编码',
+  401: '连接密钥不正确，请重新输入',
+  409: '设备已在其他窗口中使用，请先断开原连接',
+  410: '设备端已停止远控',
+  422: '未能启动视频编码，请换一种编码或选择流畅画质',
+  502: '会话已中断',
+  503: '无法启动屏幕采集，请检查手机连接和控制授权',
+  504: '中继已连接，设备端离线。请检查手机或电脑上的连接状态',
+}
+const networkError = '无法建立 WebTransport 连接，请检查证书和 UDP 端口'
+
+// Presses and lifts extend the movement layout with their action and
+// position in the reliable stream. A delayed copy keeps its deadline.
+function pointPacket({id, seq, x, y, w, h, untilUs, type, order}) {
+  const packet = new Uint8Array(type === 'move' ? 24 : 29)
+  const view = new DataView(packet.buffer)
+  view.setUint32(0, id)
+  view.setUint32(4, seq)
+  view.setUint16(8, x)
+  view.setUint16(10, y)
+  view.setUint16(12, w)
+  view.setUint16(14, h)
+  view.setBigInt64(16, BigInt(untilUs))
+  if (type === 'move') return packet
+  view.setUint8(24, type === 'up' ? 1 : 0)
+  view.setUint32(25, order)
+  return packet
+}
+
+// The network, decoder and canvas stay on the same thread. Neither raw
+// frames nor compressed payloads cross the UI's message queue.
+let surface, link
+self.onmessage = async ({data}) => {
+  if (data.surface) {
+    surface = data.surface
+    const ctx = surface.getContext('2d', {alpha:false, desynchronized:true})
+    const video = Boolean(self.WebTransport && self.VideoDecoder && ctx)
+    if (video) {
+      // Start the canvas backing store while the connection form is open.
+      surface.width = surface.height = 1
+      ctx.fillRect(0, 0, 1, 1)
+    }
+    self.postMessage({video, audio:await supportsAAC()})
+    return
+  }
+  link?.close()
+  if (data.op === 'clear') {
+    surface.width = surface.height = 1
+    return
+  }
+  link = new Link(data)
+  link.start(data)
+}
+
+class Link {
+  constructor({port, audio, paused, hidden, relay, preparedMs}) {
+    this.port = port
+    this.hidden = hidden
+    this.focus = 0
+    this.relay = relay
+    this.startup = {preparedMs}
+    this.began = this.lastActivity = performance.now()
+    this.pendingPackets = new Map()
+    this.sequence = this.order = 0
+    this.copies = new Set()
+    this.contacts = new Map()
+    this.history = new LinkHistory()
+    this.cadence = new Cadence()
+    this.guard = new PictureGuard({
+      sync: () => this.send({type:'sync'}),
+      refresh: () => this.send({type:'refresh'}),
+      locked: value => {
+        if (value) this.send({type:'release'})
+        this.post({op:'locked', value, focus:this.focus})
+      },
+      expired: () => this.fail('画面恢复超时', true),
+    })
+    this.player = new Player(surface, audio, {
+      resize: (width,height) => this.post({op:'resize', width, height}),
+      decoder: value => this.post({op:'decoder', value}),
+      soundChanged: value => this.post({op:'sound', value}),
+      audioReport: stats => this.run?.audioReport(performance.now(), stats),
+      arrived: (stamp, now) => this.run?.arrive(stamp, now),
+      drawn: stamp => {
+        this.guard.draw(stamp)
+        const now = performance.now()
+        this.history.draw(stamp, now)
+        this.cadence.draw(now)
+        this.run?.draw(now, stamp)
+        if (this.target) this.checkTarget(now)
+      },
+      firstFrame: () => {
+        clearTimeout(this.timer)
+        this.streaming = true
+        this.lastPong = performance.now()
+        this.startup.firstDrawMs = this.startup.preparedMs + Math.round(this.lastPong - this.began)
+        this.startStats()
+        if (this.focus && !this.hidden) this.resume()
+        this.post({op:'picture', startup:this.startup})
+      },
+      fail: reason => this.fail(reason, false, true),
+      sync: () => this.send({type:'sync'}),
+      refresh: () => this.send({type:'refresh'}),
+    })
+    this.player.audio?.setPaused(paused)
+    port.onmessage = ({data}) => {
+      if (this.closed) return
+      if (data.op === 'activity' || data.op === 'visibility' || data.op === 'input') this.lastActivity = performance.now()
+      if (data.op === 'close') this.close(data.graceful)
+      if (data.op === 'sound') this.player.audio?.setPaused(data.paused)
+      if (data.op === 'measure') {
+        this.stopRun()
+        this.armed = data.enabled && this.streaming && !this.hidden
+      }
+      if (data.op === 'target') {
+        this.target = data.color ? {read:targetReader(surface), color:data.color} : null
+        if (this.target) this.checkTarget(performance.now())
+      }
+      if (data.op === 'visibility') {
+        this.hidden = data.hidden
+        this.focus = data.focus
+        if (data.hidden) {
+          this.stopRun()
+          this.guard.reset()
+          // Keep startup flowing until we have a picture to resume from.
+          this.send({type:'release'})
+          if (this.streaming) this.send({type:'ping', id:Math.floor(performance.now()), hidden:true})
+        } else if (this.streaming) this.resume()
+      }
+      if (data.op !== 'input' || !this.streaming) return
+      const message = data.value
+      if (message.type !== 'release' && (this.guard.blocked || this.hidden || this.target?.invalid)) return
+      if (message.type !== 'release' && message.type !== 'quality') {
+        message.untilUs = this.deadline(data.at - performance.timeOrigin)
+      }
+      if (this.target && message.type === 'down') this.target.waiting = true
+      this.send(message)
+      if (this.armed && (message.type === 'down' || message.type === 'scroll')) this.startRun()
+    }
+  }
+
+  // Express the expiry in the host's monotonic clock. The reply is
+  // already one leg old, so leave room for a full measured round trip.
+  deadline(now) {
+    const mark = this.source?.clockUs ?? this.player.receivedAt
+    const elapsed = now - (this.source ? this.lastPong : this.player.arrival)
+    const budget = this.rtt == null ? 900 : Math.min(900, Math.max(350, 2 * this.rtt + 100))
+    return mark + Math.round((elapsed + budget) * 1000)
+  }
+
+  startRun() {
+    this.armed = false
+    this.run = new MotionRun(performance.now(), this.player, this.limits)
+    this.post({op:'measure', left:30})
+    const tick = () => {
+      const now = performance.now()
+      const remaining = this.run.start + 30000 - now
+      // A timer may fire just before the last boundary. Keep that
+      // fraction of a second in the last sample instead of rolling over.
+      if (remaining > 0 && remaining < 500) {
+        this.runTimer = setTimeout(tick, Math.ceil(remaining))
+        return
+      }
+      const report = this.run.sample(now, this.player, this.source, this.limits, this.rtt)
+      this.post({op:'measure', left:Math.max(0, Math.ceil(remaining / 1000)), report})
+      if (report) this.stopRun()
+      else this.runTimer = setTimeout(tick, Math.min(1000, remaining))
+    }
+    this.runTimer = setTimeout(tick, 1000)
+  }
+
+  stopRun() {
+    this.armed = false
+    this.run = null
+    clearTimeout(this.runTimer)
+  }
+
+  // Validate new frames only during an explicit touch trial. This keeps
+  // synchronous GPU readback off the down-event path and stops a gesture
+  // reaching a different app if the pad disappears between taps.
+  checkTarget(now) {
+    const pad = this.target
+    if (pad.invalid) return
+    const color = pad.read()
+    if (color === pad.color) return
+    if (!color || !pad.waiting) {
+      pad.invalid = true
+      this.send({type:'release'})
+      this.post({op:'target', color:null})
+      return
+    }
+    pad.waiting = false
+    pad.color = color
+    this.post({op:'target', color, at:performance.timeOrigin + now})
+  }
+
+  post(message) {
+    if (!this.closed) this.port.postMessage(message)
+  }
+
+  async start({endpoint, options, token, session, quality, fps, decoders}) {
+    try {
+      const wt = this.wt = new WebTransport(endpoint, options)
+      wt.closed.then(
+        ({closeCode}) => this.fail(failures[closeCode] || '会话已中断', ![400, 401, 409, 410, 415, 422].includes(closeCode), closeCode === 415 || closeCode === 422),
+        () => this.fail(networkError, true),
+      )
+      await wt.ready
+      if (this.closed) return
+      this.startup.transportMs = Math.round(performance.now() - this.began)
+      this.post({op:'status', value:'正在验证密钥'})
+      const [stream, input] = await Promise.all([wt.createBidirectionalStream(), wt.createUnidirectionalStream()])
+      if (this.closed) return
+      this.control = stream.writable.getWriter()
+      this.input = input.getWriter()
+      if (typeof wt.datagrams.createWritable !== 'function') {
+        return this.fail('浏览器不支持所需的 WebTransport 数据报')
+      }
+      if ('outgoingMaxAge' in wt.datagrams) wt.datagrams.outgoingMaxAge = 40
+      this.datagrams = wt.datagrams.createWritable().getWriter()
+      this.readControl(stream.readable).catch(() => this.streamEnded())
+      this.send({token, session, quality, fps, decoders, audio: Boolean(this.player.audio)})
+    } catch {
+      this.fail(networkError, true)
+    }
+  }
+
+  async readControl(readable) {
+    const decoder = new TextDecoder()
+    const reader = readable.getReader()
+    let buffer = ''
+    while (!this.closed) {
+      const {done, value} = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, {stream: true})
+      let newline
+      while ((newline = buffer.indexOf('\n')) >= 0) {
+        const msg = JSON.parse(buffer.slice(0, newline))
+        buffer = buffer.slice(newline + 1)
+        if (this.closed) return
+        if (msg.type === 'error') {
+          // The server already sent its final response. The rejection waits
+          // for us to close, so waiting for a FIN ack here would keep the
+          // operator slot busy during an immediate manual retry.
+          this.control = null
+          if (msg.code === 422) this.alternatives = msg.alternatives
+          return this.fail(failures[msg.code] || networkError, [502, 503, 504].includes(msg.code), msg.code === 415 || msg.code === 422)
+        }
+        if (msg.type === 'starting' && !this.streaming) {
+          this.post({op:'status', starting:true, value:'正在启动投屏'})
+          clearTimeout(this.timer)
+          this.timer = setTimeout(() => this.fail('未收到手机画面，请检查设备状态', false, true), 18000)
+        }
+        if (msg.type === 'ready' && this.startup.deviceReadyMs == null) {
+          this.alternatives = msg.alternatives
+          this.startup.deviceReadyMs = this.startup.preparedMs + Math.round(performance.now() - this.began)
+          this.post({op:'device', value:msg})
+          this.post({op:'status', value:'正在解码画面'})
+          // Independent QUIC streams can deliver video before this message.
+          // Read the queued media once we know which codecs can replace a
+          // rejected configuration. This requires no extra round trip.
+          this.player.listen(this.wt).catch(() => this.streamEnded())
+        }
+        if (msg.type === 'pong') {
+          if (msg.id < (this.since || 0)) continue
+          this.lastPong = performance.now()
+          this.rtt = Math.max(0, Math.round(this.lastPong - msg.id))
+          if (!this.hidden) {
+            this.limits = {bitrate:msg.targetRate, size:msg.targetSize, changes:msg.changes, drops:msg.drops,
+              captureQueueMs:msg.captureQueueMs,
+              lastAdjustment:typeof msg.lastAdjustment === 'string' && Object.hasOwn(adjustmentLabels, msg.lastAdjustment)
+                ? msg.lastAdjustment : undefined}
+            this.limits.fps = sourceRate(this.source, msg)
+            this.source = msg
+            this.history.probe(msg.id, this.lastPong, msg.clockUs, msg.deviceRTT)
+            this.guard.probe(msg.frameUs, this.rtt)
+          }
+          if (this.relay) {
+            this.deviceRTT = msg.deviceRTT
+            this.browserRTT = msg.deviceRTT == null ? null : Math.max(0, this.rtt - msg.deviceRTT)
+          }
+        }
+      }
+    }
+    this.streamEnded()
+  }
+
+  send(message) {
+    if (this.closed || !this.control) return
+    if (message.type === 'move') {
+      const {id} = message
+      if (!this.contacts.has(id) || !Number.isSafeInteger(message.untilUs)) return
+      const packet = pointPacket(message)
+      // A dropped last move leaves a held finger behind until pointerup.
+      // Send one copy only after motion stops, with the same expiry.
+      clearTimeout(this.contacts.get(id))
+      this.contacts.set(id, setTimeout(() => this.queuePacket(id, packet), 32))
+      this.queuePacket(id, packet)
+      return
+    }
+    if (message.type === 'down') this.contacts.set(message.id, 0)
+    if (message.type === 'up') {
+      clearTimeout(this.contacts.get(message.id))
+      this.contacts.delete(message.id)
+      this.pendingPackets.delete(message.id)
+    }
+    if (message.type === 'release') this.clearContacts()
+    const writer = !message.type || message.type === 'ping' ? this.control : this.input
+    if (writer === this.input) message.order = ++this.order >>> 0
+    writer.write(encode.encode(JSON.stringify(message) + '\n')).catch(() => this.streamEnded())
+    if (message.type === 'down' || message.type === 'up') this.repeatEdge(message)
+  }
+
+  repeatEdge(message) {
+    // Separate the copy from the original QUIC packet by about one
+    // 60 Hz frame. Bound outstanding copies to ten presses and lifts.
+    if (this.copies.size >= 20) return
+    const timer = setTimeout(() => {
+      this.copies.delete(timer)
+      if (this.pendingPackets.size < 20) this.queuePacket(-message.order, pointPacket(message))
+    }, 18)
+    this.copies.add(timer)
+  }
+
+  clearContacts() {
+    for (const timer of this.contacts.values()) clearTimeout(timer)
+    this.contacts.clear()
+    for (const timer of this.copies) clearTimeout(timer)
+    this.copies.clear()
+    this.pendingPackets.clear()
+  }
+
+  // Zero holds feedback, positive IDs hold the latest point per finger,
+  // and negative action numbers hold copies. Reliable input never waits.
+  queuePacket(id, packet) {
+    this.pendingPackets.set(id, packet)
+    if (!this.sendingPackets) this.flushPackets()
+  }
+
+  async flushPackets() {
+    this.sendingPackets = true
+    try {
+      while (!this.closed && this.pendingPackets.size) {
+        const [id, packet] = this.pendingPackets.entries().next().value
+        this.pendingPackets.delete(id)
+        await this.datagrams.write(packet)
+      }
+    } catch {
+      this.streamEnded()
+    } finally {
+      this.sendingPackets = false
+    }
+  }
+
+  resume(timeout) {
+    // Safari can suspend timers in the background. Start the heartbeat
+    // deadline from the foreground transition, then probe the existing pipe.
+    this.lastPong = performance.now()
+    this.since = Math.ceil(this.lastPong)
+    this.send({type:'release'})
+    this.guard.resume(timeout)
+    this.history.reset()
+    this.cadence.reset()
+    this.limits = null
+    this.source = null
+    this.rtt = this.browserRTT = this.deviceRTT = null
+    this.send({type: 'ping', id: this.since})
+  }
+
+  // Reliable input never waits for a lost delivery sample. A still
+  // screen can carry just a contact confirmation. See readFeedback.
+  feedback(now) {
+    const p = this.player
+    const fresh = p.receivedAt && now - p.arrival <= 1250
+    const id = this.contacts.keys().next().value
+    if (!fresh && !id) return
+    const packet = new Uint8Array(56)
+    const view = new DataView(packet.buffer)
+    if (fresh) {
+      view.setBigUint64(0, BigInt(p.receivedAt))
+      view.setBigUint64(8, BigInt(p.bytes))
+      view.setBigUint64(16, BigInt(p.received))
+      view.setBigUint64(24, BigInt(p.frames))
+      view.setUint16(32, Math.round(now - p.arrival))
+      view.setUint16(34, this.rtt || 0)
+      view.setUint32(36, p.keys.rate(now) || 0)
+    }
+    view.setUint32(44, ++this.sequence)
+    if (id) {
+      view.setUint32(40, id)
+      view.setBigInt64(48, BigInt(this.deadline(now)))
+    }
+    this.queuePacket(0, packet)
+  }
+
+  startStats() {
+    let time = performance.now(), previous = counters(this.player)
+    this.send({type: 'ping', id: Math.floor(time), hidden:this.hidden})
+    this.report = setInterval(() => {
+      if (this.hidden || this.guard.awaiting) return
+      const now = performance.now()
+      // Probe a silent path before any more interaction with a stale screen.
+      if (!this.guard.goal && now - this.lastPong > 1600) {
+        return this.resume(Math.min(1800, Math.max(800, 3 * this.rtt)))
+      }
+      this.feedback(now)
+    }, 50)
+    this.tick = setInterval(() => {
+      const now = performance.now(), dt = (now - time) / 1000
+      const p = this.player
+      if (now - this.lastPong > 8500) return this.fail('控制连接超时', true)
+      const stats = {
+        rtt: this.rtt,
+        browserRTT: this.browserRTT,
+        deviceRTT: this.deviceRTT,
+        // Zero FPS alone could mean a dead decoder. A recent heartbeat
+        // must also confirm that this is still Android's newest picture.
+        still: p.frames === previous.frames && p.received === previous.received && this.limits?.fps === 0 &&
+          now - this.lastPong < 1600 && this.source.frameUs === p.drawnAt && !this.guard.blocked,
+        ...frameRates(p, previous, dt),
+      }
+      // Only a drawn frame can confirm reading. A tap on the controls,
+      // a hardware key or an Android gesture postpones surface changes.
+      const reading = stats.still && !this.hidden && !this.contacts.size && now - this.lastActivity >= 2500
+      this.send({type:'ping', id:Math.floor(now) >>> 0, hidden:this.hidden, stillUs:reading ? p.drawnAt : undefined})
+      if (!this.hidden && time >= (this.since || 0)) this.cadence.sample(stats, this.limits, dt)
+      this.post({op:'stats', value:stats, metrics:{
+        link:this.history.snapshot(), limits:this.limits, cadence:this.cadence.points,
+        received:p.received, decoded:p.decoded, frames:p.frames, repairs:this.guard.repairs,
+        audio:p.audio?.snapshot(),
+      }})
+      previous = counters(p)
+      time = now
+    }, 1000)
+  }
+
+  streamEnded() {
+    // Give the close capsule a chance to supply an actionable reason.
+    if (!this.closed && !this.closeTimer) {
+      this.closeTimer = setTimeout(() => this.fail('会话已中断', true), 300)
+    }
+  }
+
+  fail(reason, retryable = false, videoError = false) {
+    if (this.closed) return
+    this.post({op:'failed', reason, retryable, videoError, alternatives:this.alternatives})
+    this.close(videoError && !this.streaming)
+  }
+
+  async close(graceful = false) {
+    if (this.closed) return
+    this.closed = true
+    this.streaming = false
+    clearTimeout(this.timer)
+    clearTimeout(this.closeTimer)
+    clearInterval(this.tick)
+    clearInterval(this.report)
+    this.stopRun()
+    this.guard.reset()
+    this.clearContacts()
+    this.player.close(graceful)
+    if (graceful && this.control) {
+      // The gateway acknowledges a FIN only after freeing the device.
+      // Bound the wait in case the network disappears during a switch.
+      const timer = setTimeout(() => this.wt.close(), 2200)
+      try {
+        await this.control.close()
+        await this.wt.closed
+      } catch { /* The transport may already be gone. */ }
+      clearTimeout(timer)
+    }
+    this.wt?.close()
+    this.port.postMessage({op:'closed'})
+    this.port.close()
+    if (link === this) link = null
+  }
+}

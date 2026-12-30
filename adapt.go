@@ -1,0 +1,550 @@
+package main
+
+import (
+	"io"
+	"time"
+)
+
+// The browser echoes the source timestamp of the newest complete frame and
+// the time it held that sample. No wall-clock sync or knowledge of the network
+// topology is required. These are observations, never encoder commands.
+type delivery struct {
+	Mark     int64
+	HeldMS   int
+	Bytes    int64
+	Received int64
+	Drawn    int64
+	RTT      int
+	KeyBps   int
+}
+
+// Delivery samples can skip or overtake one another. Send cumulative
+// counters in network order, independently of reliable input.
+const feedbackSize = 56
+
+type feedback struct {
+	delivery
+	contact, sequence uint32
+	untilUS           int64
+}
+
+func readFeedback(data []byte) feedback {
+	return feedback{
+		delivery: delivery{
+			Mark: int64(be.Uint64(data)), Bytes: int64(be.Uint64(data[8:])),
+			Received: int64(be.Uint64(data[16:])), Drawn: int64(be.Uint64(data[24:])),
+			HeldMS: int(be.Uint16(data[32:])), RTT: int(be.Uint16(data[34:])),
+			KeyBps: int(be.Uint32(data[36:])),
+		},
+		contact: be.Uint32(data[40:]), sequence: be.Uint32(data[44:]),
+		untilUS: int64(be.Uint64(data[48:])),
+	}
+}
+
+type rateControl struct {
+	limit, target                   profile
+	changes                         int
+	lastAdjustment                  string
+	previous                        delivery
+	checked, base, changed, resized time.Duration
+	captured, drops                 uint64
+
+	stable, stressed time.Duration
+	slow, lastBps    int
+	congestionMark   int64
+	congestionSince  time.Duration
+	congestionBytes  int64
+	flushed          bool
+
+	renderStart time.Duration
+	renderBase  delivery
+	decoderSlow bool
+
+	fps                     int
+	captureSince, tryLarger time.Duration
+	captureStart            uint64
+	captureStall            bool
+
+	// A failed bandwidth probe should not repeatedly disrupt a good picture.
+	probeFrom, probeLimit int
+	resumeProbing         time.Duration
+	burstAfter            time.Duration
+}
+
+// A high frame rate should not reserve bandwidth the path no longer
+// has. Keep the same minimum video budget at both frame rates.
+const (
+	minVideoRate = 550_000
+	audioReserve = 300_000 // Two 128 kbps AAC units plus framing.
+)
+
+func newRateControl(q profile, fps int) *rateControl {
+	limit := q.forFPS(fps)
+	return &rateControl{limit: limit, target: limit, fps: fps}
+}
+
+// A preset changes the ceiling. Do not discard a lower working limit or
+// the measured recovery window just because the user selected more detail.
+func (r *rateControl) preset(q profile, now time.Duration) (changed, resize bool) {
+	next := q.forFPS(r.fps)
+	limited := r.target.bitrate < r.limit.bitrate
+	// A smaller preset can coincide with the temporary surface. Preserve
+	// the encoder's recovery deadline through a quick down-and-up change.
+	held := now < r.tryLarger
+	reduced := r.target.size < r.limit.size || held
+	r.limit = next
+	if limited {
+		next.bitrate = min(next.bitrate, r.target.bitrate)
+	}
+	if limited || reduced {
+		next.size = min(next.size, r.target.size)
+		if next.size < r.limit.size && r.resized == 0 {
+			r.resized = now
+		}
+	}
+	if next == r.target {
+		return false, false
+	}
+	if next.bitrate != r.target.bitrate {
+		r.probeFrom, r.changed = 0, now
+	}
+	if next.size != r.target.size {
+		resize = true
+		r.captureSince, r.resized = 0, 0
+		if !held {
+			r.tryLarger = 0
+		}
+	}
+	r.target, r.lastAdjustment = next, "preset"
+	r.changes++
+	return true, resize
+}
+
+func (q profile) forFPS(fps int) profile {
+	if fps == 120 {
+		q.bitrate = q.bitrate * 3 / 2
+	}
+	return q
+}
+
+// A live rate update does not touch the display or the input coordinate
+// system. Send a nonzero long edge only if the capture must be resized.
+func (q profile) apply(out io.Writer, resize bool) error {
+	var cmd [7]byte
+	cmd[0] = 0x70
+	be.PutUint32(cmd[1:], uint32(q.bitrate))
+	if resize {
+		be.PutUint16(cmd[5:], uint16(q.size))
+	}
+	_, err := out.Write(cmd[:])
+	return err
+}
+
+func lowerSize(current int) int {
+	for _, edge := range [...]int{1600, 1280, 1024, 800, 640} {
+		if edge < current {
+			return edge
+		}
+	}
+	return current
+}
+
+// A rate that held for the full interval until the next increase
+// is established, including the final step back to the ceiling.
+const probeInterval = time.Second
+
+func (r *rateControl) probing(now time.Duration) bool {
+	return r.probeFrom > 0 && now-r.changed < probeInterval
+}
+
+// A sharp rise on either outgoing hop calls for a rate-only update.
+// Keep sending the queued pictures. Cancelling healthy streams here
+// would lose usable frames and force a much larger replacement burst.
+func (r *rateControl) early(now time.Duration, audio bool) bool {
+	if r.previous.Mark == 0 || r.target.bitrate <= minVideoRate || now < r.resumeProbing || now-r.checked > 300*time.Millisecond {
+		return false
+	}
+	// A capture stall can release a burst. For just the first report
+	// where the browser was catching up, let delivery or loss confirm
+	// the backlog. A standing queue or a live probe still acts at once.
+	if r.captureStall && r.stable != 0 && now-r.checked <= 100*time.Millisecond && !r.probing(now) {
+		return false
+	}
+	// A cautious retry at a known bottleneck merits a small rollback.
+	// During a full-speed climb the same steep rise means the previous
+	// rate can no longer be treated as safe.
+	if r.probing(now) && r.probeLimit != 0 {
+		r.probeLimit = r.probeFrom
+		r.target.bitrate = max(minVideoRate, r.probeFrom*95/100)
+		r.resumeProbing = now + 4*time.Second
+	} else {
+		if r.probeFrom == 0 && now-r.changed < probeInterval {
+			return false
+		}
+		// Reserve room for audio and a new key frame. The 120 FPS
+		// quality premium cannot be assumed on a newly congested path.
+		cut := 4
+		if r.fps == 120 {
+			cut = 6
+		}
+		budget := r.target.bitrate / cut
+		if audio {
+			budget = budget*9/10 - audioReserve
+		}
+		r.target.bitrate = max(minVideoRate, budget)
+		r.probeLimit = r.target.bitrate * 5 / 4
+		r.resumeProbing = now + 3*time.Second
+		r.flushed = true
+	}
+	r.changed = now
+	r.lastAdjustment = "path"
+	r.changes++
+	r.stable, r.probeFrom = 0, 0
+	return true
+}
+
+// The reported frame rate can be low on a still screen. Reduce pixels
+// only if a stream of fresh frames also shows a sustained queue before
+// transport. Give short bursts more time to clear than a large backlog.
+func (r *rateControl) captureRate(now, dt time.Duration, frames uint64, queueUS int64, edge int) float64 {
+	if dt > 300*time.Millisecond || queueUS < 65_000 || edge > r.target.size {
+		r.captureSince = 0
+		return 0
+	}
+	if r.captureSince == 0 {
+		r.captureSince, r.captureStart = now, frames
+		return 0
+	}
+	window := now - r.captureSince
+	count := frames - r.captureStart
+	if count < 9 || window < 500*time.Millisecond || queueUS < 150_000 && window < 1500*time.Millisecond {
+		return 0
+	}
+	return float64(count) / window.Seconds()
+}
+
+// Avoid an extra reset at 640 only if a quarter second is already
+// queued and the pixel budget cannot sustain even 512 at the target FPS.
+func (r *rateControl) captureSize(active int, rate float64, queueUS int64) int {
+	budget := float64(active*active) * rate
+	if active <= 640 || queueUS >= 250_000 && budget <= float64(512*512*r.fps) {
+		return min(active, 512)
+	}
+	size := lowerSize(active)
+	for size > 640 && float64(size*size*r.fps) > budget {
+		size = lowerSize(size)
+	}
+	return size
+}
+
+// Take at most one opportunity to clean up prediction artifacts while the
+// encoder is still repeating the final image. Discard it on contact, a new
+// picture or delivery pressure. Never restart capture to improve still text.
+func (r *rateControl) refineStill(now time.Duration, src *videoClock, idle bool) bool {
+	mark := src.refine.Swap(0)
+	age := now.Microseconds() - mark
+	return mark > 0 && idle && mark == src.latest.Load() && age >= 0 && age < 100_000 &&
+		r.target.bitrate == r.limit.bitrate && r.slow == 0 && !r.flushed && !src.flush.Load()
+}
+
+func (r *rateControl) recoverySize() int {
+	// A clear network need not mean that a busy encoder can immediately
+	// sustain a fourfold jump in pixel count. After an encoder overload,
+	// try only the next larger tier.
+	size := r.limit.size
+	for size >= 2*r.target.size || (r.tryLarger > 0 && size > 640 && lowerSize(size) > r.target.size) {
+		size = lowerSize(size)
+	}
+	return size
+}
+
+// Motion reports stop on a reader's still page. Once the same cooldowns
+// have expired, use a foreground heartbeat to recover some detail. Both
+// sides must agree on the last frame and the current size must have worked.
+func (r *rateControl) recoverStill(now time.Duration, src *videoClock, drawn int64) bool {
+	if r.target.size >= r.limit.size || r.target.bitrate != r.limit.bitrate || r.resized == 0 ||
+		now < r.tryLarger || now-max(r.resized, r.changed) < 5*time.Second || src.hideAt.Load() != 0 ||
+		drawn <= 0 || drawn != r.previous.Mark || drawn != src.latest.Load() || r.previous.HeldMS < 750 ||
+		now.Microseconds()-r.previous.Mark < 1_500_000 || int(src.longEdge.Load()) != r.target.size ||
+		src.flush.Load() || src.windowRate.Load() != 0 || src.captureUS.Load() >= 65_000 {
+		return false
+	}
+	r.target.size = r.recoverySize()
+	r.resized, r.changed, r.captureSince = now, now, 0
+	r.lastAdjustment = "recovery"
+	r.changes++
+	return true
+}
+
+// A key frame crosses both hops. Three recent transfers with room
+// to spare can accelerate recovery without sending a test burst. Probe
+// cautiously near that estimate, and never raise the user's FPS limit.
+func (r *rateControl) increase(now time.Duration, keyBps int, audio, hold bool) int {
+	rate := r.target.bitrate
+	if rate >= r.limit.bitrate || r.stable == 0 || now-r.changed < probeInterval {
+		return rate
+	}
+	estimate := keyBps * 8 / 10
+	if audio {
+		estimate -= audioReserve
+	}
+	if now >= r.burstAfter && now-r.stable >= time.Second && estimate*4 >= rate*5 {
+		r.probeFrom, r.resumeProbing = rate, 0
+		r.probeLimit = min(r.limit.bitrate, 2*rate, estimate/50_000*50_000)
+		return r.probeLimit
+	}
+	// A slow key frame might reflect loss or timing jitter. Delay a
+	// small probe at the estimated budget, but always allow a retry.
+	if hold || now-r.stable < 2*time.Second || keyBps > 0 && estimate <= rate && now-r.changed < 4*time.Second {
+		return rate
+	}
+	r.probeFrom = rate
+	step := max(90000, rate/4)
+	if keyBps > 0 {
+		r.probeLimit = rate
+	}
+	if r.probeLimit > 0 {
+		if rate*10 >= r.probeLimit*11 {
+			r.probeLimit = 0
+		} else if rate+step >= r.probeLimit {
+			step = max(80000, rate/10)
+		}
+	}
+	return min(r.limit.bitrate, rate+step)
+}
+
+// observe runs on the input loop. About twenty reports per second are
+// expected. A busy encoder, a silent screen and a backed-up network require
+// different responses. FPS is never part of an adjustment.
+func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, idleHands bool) (changed, resize bool) {
+	dt := now - r.checked
+	if dt < 30*time.Millisecond || d.Mark <= 0 || d.Mark > src.latest.Load() ||
+		d.HeldMS < 0 || d.HeldMS > 2000 || d.RTT < 0 || d.RTT > 10000 ||
+		d.KeyBps < 0 || d.KeyBps > maxWindowRate ||
+		d.Bytes < 0 || d.Bytes > 1<<50 || d.Received < 0 || d.Received > 1<<44 ||
+		d.Drawn < 0 || d.Drawn > d.Received || d.Mark < r.previous.Mark ||
+		d.Received < r.previous.Received || d.Drawn < r.previous.Drawn || d.Bytes < r.previous.Bytes {
+		return false, false
+	}
+	frames, drops := src.frames.Load(), src.drops.Load()
+	produced, lost := frames-r.captured, drops != r.drops
+	edge := int(src.longEdge.Load())
+	queueUS := src.captureUS.Load()
+	captureRate := r.captureRate(now, dt, frames, queueUS, edge)
+	windowRate := src.windowRate.Swap(0)
+	if windowRate != 0 {
+		// One fast transfer can fit the flight window even when
+		// ongoing losses prevent a stream at that rate.
+		r.burstAfter = now + 3*time.Second
+	}
+	prev := r.previous
+	r.previous, r.captured, r.drops, r.checked = d, frames, drops, now
+	lag := max(0, now-time.Duration(d.Mark)*time.Microsecond-time.Duration(d.HeldMS)*time.Millisecond)
+	if prev.Mark == 0 || dt > 2*time.Second {
+		r.base = lag
+		if d.RTT > 0 {
+			r.base = min(r.base, time.Duration(d.RTT)*time.Millisecond)
+		}
+		r.stable, r.stressed, r.slow, r.flushed, r.lastBps = 0, 0, 0, false, 0
+		r.renderStart, r.renderBase, r.decoderSlow = now, d, false
+		r.probeFrom, r.probeLimit, r.resumeProbing = 0, 0, 0
+		return false, false
+	}
+	// A steady longer route slowly replaces the previous path's baseline.
+	// An idle screen can legitimately have no frames at all.
+	r.base = min(r.base+dt/500, lag)
+	if !lost && (produced == 0 || (produced == 1 && dt >= 80*time.Millisecond) || dt > time.Second) {
+		r.stable, r.stressed, r.slow, r.flushed, r.lastBps = 0, 0, 0, false, 0
+		r.renderStart, r.renderBase, r.decoderSlow = now, d, false
+		return false, false
+	}
+	received := d.Received - prev.Received
+	r.captureStall = r.captureSince == now && uint64(received) > produced
+	// A longer route can add the same delay to control and media
+	// without reducing capacity. Allow one frame of sampling skew.
+	// Do not learn a new baseline from the queue during a rate probe
+	// or while recovering from a failed one.
+	base := r.base
+	rtt := time.Duration(d.RTT) * time.Millisecond
+	if !lost && now >= r.resumeProbing && !r.probing(now) && received > 0 && uint64(received)*2 >= produced &&
+		rtt > base+20*time.Millisecond && lag-base < 120*time.Millisecond &&
+		lag >= rtt-12*time.Millisecond && lag <= rtt+30*time.Millisecond {
+		base = min(rtt, lag)
+	}
+	extra := lag - base
+	previousBps := r.lastBps
+	r.lastBps = int(min(float64(r.limit.bitrate), float64(d.Bytes-prev.Bytes)*8/dt.Seconds()))
+	// Short reports often straddle a decode callback. Count a full
+	// presentation window before attributing a deficit to the decoder.
+	if now-r.renderStart >= 200*time.Millisecond {
+		framesIn := d.Received - r.renderBase.Received
+		progress := time.Duration(d.Mark-r.renderBase.Mark) * time.Microsecond
+		if framesIn >= 5 && progress >= now-r.renderStart-15*time.Millisecond {
+			r.base = base
+		}
+		r.decoderSlow = framesIn >= 5 && (d.Drawn-r.renderBase.Drawn)*4 < framesIn*3
+		r.renderStart, r.renderBase = now, d
+	}
+	// Stalled video may not provide a fresh sample to time.
+	behind := time.Duration(src.latest.Load()-d.Mark)*time.Microsecond - base
+	network := lost || extra > 30*time.Millisecond || behind > 110*time.Millisecond
+	severe := lost || extra > 120*time.Millisecond || behind > 200*time.Millisecond
+	if network || r.decoderSlow {
+		if r.slow == 0 {
+			r.congestionMark = prev.Mark
+			r.congestionSince = now - dt
+			r.congestionBytes = prev.Bytes
+		}
+		r.slow++
+		r.stable = 0
+		if r.stressed == 0 {
+			r.stressed = now
+		}
+	} else {
+		r.slow = 0
+		if r.stable == 0 {
+			r.stable = now
+		}
+		if now-r.stable > time.Second {
+			r.stressed = 0
+			r.flushed = false
+		}
+	}
+	next := r.target
+	// Compare media time delivered across all consecutive delayed samples
+	// to the growing queue. One 50 ms read can be dominated by an IDR.
+	span := now - r.congestionSince
+	advance := time.Duration(d.Mark-r.congestionMark) * time.Microsecond
+	// A small rollback delays the next increase, but cannot suppress
+	// evidence that the previous rate also exceeds current capacity.
+	fastDrop := r.slow >= 2 && !r.flushed &&
+		extra >= 55*time.Millisecond && behind > 70*time.Millisecond && advance < 2*behind && advance*3 < span*2
+	severe = severe || fastDrop
+	urgent := severe && !r.flushed && (r.slow >= 3 || fastDrop)
+	// When the stream is still delivering most of its budget in real
+	// time, let one control RTT sample corroborate a moderate rise.
+	// Stalls, confirmed losses and failed probes never wait for this.
+	expected := float64(next.bitrate) * span.Seconds()
+	keepingUp := advance*4 >= span*3 && float64(d.Bytes-r.congestionBytes)*8 >= expected*.75
+	waitForRTT := network && extra < 90*time.Millisecond && span < 1200*time.Millisecond &&
+		(span < 200*time.Millisecond || keepingUp)
+	cooling := now < r.resumeProbing
+	hold := !severe && (cooling || waitForRTT)
+	canCut := now-r.changed >= 550*time.Millisecond && (!hold || cooling && now-r.changed >= time.Second)
+	// A loss can reduce the QUIC flight window before RTT rises.
+	// Allow 10% for transport overhead and, when enabled, two 128k
+	// AAC units plus framing. Ignore changes smaller than 10%.
+	budget := int(windowRate) * 9 / 10
+	if src.audio {
+		budget -= audioReserve
+	}
+	budget = max(minVideoRate, budget/50_000*50_000)
+	windowCut := windowRate > 0 && budget*10 <= next.bitrate*9 && !severe
+	// Report the signal that changed the target, not a diagnosis of
+	// the device. When both limits change, identify the resize trigger.
+	reason := "delivery"
+	switch {
+	case windowCut:
+		reason = "loss"
+		next.bitrate = budget
+		r.stable, r.probeFrom = 0, 0
+	case network && r.slow >= 2 && r.probing(now) && !severe:
+		r.probeLimit = r.probeFrom
+		next.bitrate = max(minVideoRate, r.probeFrom*95/100)
+		r.probeFrom = 0
+		r.resumeProbing = now + 4*time.Second
+		hold = true
+	case network && (severe || r.slow >= 2) && (urgent || canCut):
+		r.probeFrom = 0
+		rate := next.bitrate * 77 / 100
+		if severe {
+			rate = next.bitrate / 2
+		}
+		if received > 0 && r.lastBps > 0 {
+			if r.slow >= 2 && previousBps > 0 {
+				rate = max(next.bitrate/4, min(rate, max(r.lastBps, previousBps)*85/100))
+			} else {
+				rate = max(next.bitrate/2, min(rate, r.lastBps*85/100))
+			}
+		}
+		if fastDrop {
+			// Leave headroom for audio and packet overhead. Never reduce
+			// by more than a factor of four on one decision.
+			measured := int(float64(next.bitrate) * 0.80 * float64(advance) / float64(advance+behind))
+			rate = min(rate, max(next.bitrate/4, measured))
+		}
+		next.bitrate = max(minVideoRate, rate/10000*10000)
+		if severe && !r.flushed {
+			r.probeLimit = next.bitrate * 14 / 10
+			src.flush.Store(true)
+			r.flushed = true
+		}
+	case windowRate == 0 && received > 0:
+		next.bitrate = r.increase(now, d.KeyBps, src.audio, hold)
+	}
+	// Surface replacement is more expensive. Defer it until there's no
+	// active pointer, and avoid repeated changes during transient spikes.
+	settled := r.resized == 0 || now-r.resized >= 5*time.Second
+	if idleHands && !windowCut && (settled || captureRate > 0 && now-r.resized >= time.Second) {
+		// Android can start below the requested size, e.g. after an encoder
+		// rejects a large surface. Base the pixel budget on the actual image.
+		active := r.target.size
+		if edge > 0 {
+			active = min(active, edge)
+		}
+		ceiling := r.limit.size
+		if r.target.size == r.limit.size {
+			ceiling = active
+		}
+		resizeReason := "delivery"
+		if captureRate > 0 {
+			resizeReason = "capture"
+			next.size = r.captureSize(active, captureRate, queueUS)
+			if next.size < active {
+				r.tryLarger = now + 45*time.Second
+			}
+		} else if network && !hold && (fastDrop || (r.slow >= 3 && now-r.stressed >= 250*time.Millisecond)) && next.bitrate*2 <= r.limit.bitrate {
+			// Match pixel area to the new budget in a single step. A codec's
+			// effective minimum rate can be well above the requested value.
+			budget := int64(ceiling) * int64(ceiling) * int64(next.bitrate) * 3 / 2
+			for next.size > 640 && int64(next.size)*int64(next.size)*int64(r.limit.bitrate) > budget {
+				next.size = lowerSize(next.size)
+			}
+			// Do not shrink an already reduced picture on a failed rate
+			// probe unless the link still falls behind at the minimum.
+			if next.size == r.target.size && next.bitrate == minVideoRate && now-r.stressed >= time.Second {
+				next.size = lowerSize(active)
+			}
+		} else if r.decoderSlow && r.slow >= 5 && now-r.stressed >= time.Second {
+			resizeReason = "decoder"
+			next.size = lowerSize(active)
+		} else if now >= r.tryLarger && r.resized > 0 && r.stable > 0 && now-r.stable >= 5*time.Second && next.bitrate == r.limit.bitrate {
+			next.size = r.recoverySize()
+		}
+		if next.size < r.target.size {
+			if next.size >= active {
+				next.size = r.target.size // This resize would save no pixels.
+			} else {
+				reason = resizeReason
+				r.limit.size = ceiling // Recover only to a size the device delivered.
+			}
+		}
+	}
+	if next == r.target {
+		return false, false
+	}
+	if next.size != r.target.size {
+		resize = true
+		if network {
+			src.flush.Store(true)
+		}
+		r.resized, r.captureSince = now, 0
+	}
+	if next.size > r.target.size || !resize && next.bitrate > r.target.bitrate {
+		reason = "recovery"
+	}
+	r.lastAdjustment = reason
+	r.target, r.changed = next, now
+	r.changes++
+	return true, resize
+}

@@ -1,0 +1,785 @@
+package main
+
+import (
+	"bytes"
+	"testing"
+	"time"
+
+	"github.com/quic-go/quic-go"
+)
+
+func TestFeedbackWire(t *testing.T) {
+	// The byte offsets match the browser's DataView, including counters
+	// large enough to outlive a 32-bit byte total.
+	packet := []byte{
+		0, 0, 0, 0, 0, 1, 0, 7,
+		0, 0, 0, 3, 0, 0, 0, 2,
+		0, 0, 0, 0, 0, 0, 0, 125,
+		0, 0, 0, 0, 0, 0, 0, 122,
+		1, 2, 0, 56, 0, 16, 0, 0,
+		0, 0, 0, 12, 0, 0, 0, 9,
+		0, 0, 0, 0, 0, 16, 0, 6,
+	}
+	want := feedback{
+		delivery: delivery{Mark: 65543, Bytes: 3<<32 + 2, Received: 125, Drawn: 122, HeldMS: 258, RTT: 56, KeyBps: 1 << 20},
+		contact:  12, sequence: 9, untilUS: 1<<20 + 6,
+	}
+	if len(packet) != feedbackSize || readFeedback(packet) != want {
+		t.Fatalf("unexpected feedback %x", packet)
+	}
+}
+
+func TestVideoLimitsWire(t *testing.T) {
+	var wire bytes.Buffer
+	p := profiles["balanced"].forFPS(120)
+	if p.bitrate != 6_000_000 {
+		t.Fatalf("initial rate %d", p.bitrate)
+	}
+	for _, resize := range []bool{false, true} {
+		wire.Reset()
+		if err := p.apply(&wire, resize); err != nil {
+			t.Fatal(err)
+		}
+		expected := []byte{0x70, 0x00, 0x5b, 0x8d, 0x80, 0, 0}
+		if resize {
+			expected[5], expected[6] = 6, 64
+		}
+		if !bytes.Equal(wire.Bytes(), expected) {
+			t.Fatalf("encoder command %x", wire.Bytes())
+		}
+	}
+}
+
+type motionSample struct {
+	clock  videoClock
+	now    time.Duration
+	report delivery
+}
+
+func (s *motionSample) step(r *rateControl, delay time.Duration, output int64, handsFree bool) (bool, bool) {
+	s.now += 250 * time.Millisecond
+	s.clock.latest.Store(s.now.Microseconds())
+	s.clock.frames.Add(15)
+	s.report.Mark = (s.now - delay).Microseconds()
+	s.report.Received += 15
+	s.report.Drawn += output
+	s.report.Bytes += 90000
+	s.report.RTT = 18
+	return r.observe(s.now, &s.clock, s.report, handsFree)
+}
+
+func TestRateControlKeepsFPSAndDefersResize(t *testing.T) {
+	r := newRateControl(profiles["balanced"], 120)
+	var s motionSample
+	for i := 0; i < 10; i++ {
+		if changed, _ := s.step(r, 20*time.Millisecond, 15, true); changed {
+			t.Fatal("clean path changed")
+		}
+	}
+	for i := 0; i < 16; i++ {
+		if _, resize := s.step(r, 210*time.Millisecond, 15, false); resize {
+			t.Fatal("resized with active touches")
+		}
+	}
+	if r.target.bitrate != minVideoRate || r.target.size != r.limit.size {
+		t.Fatalf("expected rate-only reduction: %+v", r.target)
+	}
+	if _, resize := s.step(r, 210*time.Millisecond, 15, true); !resize || r.target.size != 640 || !s.clock.flush.Load() {
+		t.Fatalf("no reduction after persistent queue: %+v", r.target)
+	}
+	var sizes []int
+	for i := 0; i < 80; i++ {
+		if _, resized := s.step(r, 20*time.Millisecond, 15, true); resized {
+			sizes = append(sizes, r.target.size)
+		}
+		if r.target.bitrate > r.limit.bitrate || r.target.size > r.limit.size {
+			t.Fatal("exceeded profile")
+		}
+	}
+	if r.target != r.limit {
+		t.Fatalf("did not recover: %+v", r)
+	}
+	if len(sizes) != 2 || sizes[0] != 1024 || sizes[1] != 1600 {
+		t.Fatalf("expected gradual surface recovery, got %v", sizes)
+	}
+}
+
+func TestRateControlRejectsInvalidReportsAndIgnoresStillFrames(t *testing.T) {
+	r := newRateControl(profiles["detail"], 60)
+	var s motionSample
+	s.step(r, 15*time.Millisecond, 15, true)
+	for _, bad := range []delivery{{Mark: 1 << 55}, {Mark: 248000, Bytes: 1 << 58}, {Mark: 248000, KeyBps: 1 << 28}, {Mark: 248000, Drawn: 500, Received: 50}} {
+		if changed, _ := r.observe(time.Second, &s.clock, bad, true); changed || r.previous != s.report {
+			t.Fatal("invalid client sample changed state")
+		}
+	}
+	for i := 1; i <= 8; i++ {
+		s.now += 250 * time.Millisecond
+		s.report.HeldMS = i * 250
+		if changed, _ := r.observe(s.now, &s.clock, s.report, true); changed {
+			t.Fatal("idle Android screen triggered congestion response")
+		}
+	}
+}
+
+func TestDecoderOverloadReducesPixelsBeforeTouchingRate(t *testing.T) {
+	r := newRateControl(profiles["fast"], 60)
+	var s motionSample
+	for i := 0; i < 12; i++ {
+		s.step(r, 12*time.Millisecond, 6, true)
+	}
+	if r.target.bitrate != r.limit.bitrate || r.target.size != 800 || r.lastAdjustment != "decoder" {
+		t.Fatalf("unexpected decoder pressure response %+v", r.target)
+	}
+}
+
+func TestAdaptationUsesTheImageThatAndroidDelivered(t *testing.T) {
+	r := newRateControl(profiles["balanced"], 60)
+	var s motionSample
+	s.clock.longEdge.Store(1024) // The encoder rejected 1600 and 1280.
+	for i := 0; i < 12; i++ {
+		s.step(r, 12*time.Millisecond, 6, true)
+	}
+	if r.target.size != 800 || r.limit.size != 1024 {
+		t.Fatalf("unexpected reduction: %+v", r)
+	}
+	s.clock.longEdge.Store(800)
+	for i := 0; i < 48; i++ {
+		s.step(r, 12*time.Millisecond, 15, true)
+	}
+	if r.target.size != 1024 || r.changes != 2 {
+		t.Fatalf("recovered past the actual encoder limit: %+v", r)
+	}
+}
+
+func TestSmallDisplayDoesNotRestartOnCongestion(t *testing.T) {
+	r := newRateControl(profiles["balanced"], 60)
+	var s motionSample
+	s.clock.longEdge.Store(600)
+	s.step(r, 15*time.Millisecond, 15, true)
+	for i := 0; i < 28; i++ {
+		if _, resize := s.step(r, 240*time.Millisecond, 15, true); resize {
+			t.Fatal("restarted a display already below the smallest target")
+		}
+	}
+	if r.target.bitrate != minVideoRate {
+		t.Fatal("small displays still need live rate control")
+	}
+}
+
+func TestSevereQueueAfterMildCongestion(t *testing.T) {
+	r := newRateControl(profiles["balanced"], 120)
+	var s motionSample
+	for i := 0; i < 4; i++ {
+		s.step(r, 20*time.Millisecond, 15, false)
+	}
+	s.step(r, 80*time.Millisecond, 15, false)
+	s.step(r, 95*time.Millisecond, 15, false)
+	if s.clock.flush.Load() || r.target.bitrate >= r.limit.bitrate {
+		t.Fatal("expected a live rate cut without replacing streams")
+	}
+	first := r.target
+	_, resize := s.step(r, 205*time.Millisecond, 15, false)
+	if !s.clock.flush.Swap(false) || r.target.bitrate >= first.bitrate || resize {
+		t.Fatal("did not shed stale data while holding a finger down")
+	}
+	s.step(r, 210*time.Millisecond, 15, false)
+	if s.clock.flush.Load() {
+		t.Fatal("repeated the same emergency reset")
+	}
+}
+
+func TestFailedRateProbeKeepsExistingReducedPicture(t *testing.T) {
+	r := newRateControl(profiles["balanced"], 120)
+	r.target = profile{size: 800, bitrate: 4_000_000}
+	var s motionSample
+	for i := 0; i < 4; i++ {
+		s.step(r, 15*time.Millisecond, 15, true)
+	}
+	for i := 0; i < 3; i++ {
+		s.step(r, 95*time.Millisecond, 15, true)
+	}
+	if r.target.bitrate > 3_000_000 || r.target.size != 800 {
+		t.Fatalf("failed probe should cost bitrate only, got %+v", r.target)
+	}
+}
+
+func TestConsecutiveDeliverySamplesInformResize(t *testing.T) {
+	r := newRateControl(profiles["balanced"], 120)
+	var clock videoClock
+	for i, lag := range []int{15, 15, 15, 40, 67, 95, 115} {
+		now := time.Duration(i+1) * 125 * time.Millisecond
+		clock.latest.Store(now.Microseconds())
+		clock.frames.Add(8)
+		total := int64(i+1) * 8
+		changed, resize := r.observe(now, &clock, delivery{
+			Mark: now.Microseconds() - int64(lag)*1000, RTT: 15,
+			Bytes: int64(i+1) * 25000, Received: total, Drawn: total,
+		}, true)
+		if i < 5 && changed {
+			t.Fatal("acted on one mild rise")
+		}
+		if i == 5 && (!changed || resize || r.target.bitrate != 1_500_000) {
+			t.Fatalf("did not apply measured throughput before changing size: %+v", r.target)
+		}
+	}
+	if r.target.size != 800 {
+		t.Fatalf("new size does not reflect measured capacity: %+v", r.target)
+	}
+}
+
+// At 60 FPS, a 50 ms report may have drawn two frames or four as WebCodecs
+// crosses the sampling boundary. Only a sustained deficit should cost pixels.
+func TestDeliveryBurstAndAbruptCapacityDrop(t *testing.T) {
+	r := newRateControl(profiles["balanced"], 60)
+	var clock videoClock
+	var d delivery
+	step := func(lag int64, arrived int64, rendered int64) (bool, bool) {
+		now := r.checked + 50*time.Millisecond
+		clock.latest.Store(now.Microseconds())
+		clock.frames.Add(3)
+		d.Mark = now.Microseconds() - lag*1000
+		d.RTT = 15
+		d.Received += arrived
+		d.Drawn += rendered
+		d.Bytes += arrived * 8000
+		return r.observe(now, &clock, d, false)
+	}
+	for i := 0; i < 60; i++ {
+		if changed, _ := step(15, 3, 2+int64(i%2)*2); changed || r.decoderSlow {
+			t.Fatal("healthy decoder was penalized")
+		}
+	}
+	if changed, _ := step(57, 1, 1); changed {
+		t.Fatal("single noisy report caused a cut")
+	}
+	changed, resize := step(95, 1, 1)
+	if !changed || resize || r.target.bitrate != 1_000_000 || !clock.flush.Load() {
+		t.Fatalf("missed a sharp capacity drop: %+v", r.target)
+	}
+}
+
+func TestFailedProbeHasCooldown(t *testing.T) {
+	r := newRateControl(profiles["balanced"], 60)
+	r.target.bitrate = 2_000_000
+	var s motionSample
+	for i := 0; i < 10; i++ {
+		s.step(r, 15*time.Millisecond, 15, true)
+	}
+	if r.probeFrom != 2_000_000 || r.target.bitrate != 2_500_000 {
+		t.Fatal("did not try available capacity")
+	}
+	for i := 0; i < 2; i++ {
+		s.step(r, 60*time.Millisecond, 15, true)
+	}
+	if r.target.bitrate != 1_900_000 || s.clock.flush.Load() {
+		t.Fatal("failed probe did not roll back smoothly")
+	}
+	for i := 0; i < 15; i++ {
+		if changed, _ := s.step(r, 15*time.Millisecond, 15, true); changed {
+			t.Fatal("repeated a failed probe during cooldown")
+		}
+	}
+	if changed, _ := s.step(r, 15*time.Millisecond, 15, true); !changed || r.target.bitrate >= 2_500_000 {
+		t.Fatal("did not resume with a smaller step")
+	}
+}
+
+func TestKeyTransferRecoveryWithAudio(t *testing.T) {
+	r := newRateControl(profiles["balanced"], 120)
+	var s motionSample
+	s.clock.audio = true
+	for range 8 {
+		s.step(r, 15*time.Millisecond, 15, false)
+	}
+	if !r.early(s.now, true) || r.target.bitrate != 600_000 {
+		t.Fatalf("missing room for audio: %+v", r.target)
+	}
+	s.report.KeyBps = 12_000_000
+	for range 4 {
+		if changed, _ := s.step(r, 15*time.Millisecond, 15, false); changed {
+			t.Fatal("increased before a full second of healthy feedback")
+		}
+	}
+	if changed, resize := s.step(r, 15*time.Millisecond, 15, false); !changed || resize || r.target.bitrate != 1_200_000 {
+		t.Fatalf("expected one capped probe: %+v", r.target)
+	}
+	s.report.KeyBps = 3_000_000
+	for range 4 {
+		s.step(r, 15*time.Millisecond, 15, false)
+	}
+	if r.target.bitrate != 2_100_000 || r.target.size != r.limit.size {
+		t.Fatalf("probe did not account for audio: %+v", r.target)
+	}
+	for range 8 {
+		if changed, _ := s.step(r, 15*time.Millisecond, 15, false); changed {
+			t.Fatalf("probed too soon at estimated capacity: %+v", r.target)
+		}
+	}
+	// An older successful transfer must not undo a new loss.
+	s.report.KeyBps = 14_000_000
+	s.clock.recordWindow(1_000_000)
+	if changed, resize := s.step(r, 15*time.Millisecond, 15, false); !changed || resize || r.target.bitrate != 600_000 {
+		t.Fatalf("loss did not win: %+v", r.target)
+	}
+	for range 6 {
+		if changed, _ := s.step(r, 15*time.Millisecond, 15, false); changed {
+			t.Fatal("a few quick keys undid a window contraction")
+		}
+	}
+	for range 8 {
+		s.step(r, 15*time.Millisecond, 15, false)
+	}
+	if r.target.bitrate < 1_200_000 {
+		t.Fatal("stayed at the loss budget after recovery")
+	}
+}
+
+func TestWindowContractionOnLoss(t *testing.T) {
+	var path pathDelay
+	now := time.Unix(10, 0)
+	mark := func(dt time.Duration, window, lost uint64) uint32 {
+		now = now.Add(dt)
+		rate := path.afterLoss(now, quic.ConnectionStats{CongestionWindow: window, PacketsLost: lost, SmoothedRTT: 40 * time.Millisecond})
+		path.last = now
+		return rate
+	}
+	const tick = 10 * time.Millisecond
+	if mark(tick, 40000, 2) != 0 || mark(tick, 40000, 3) != 0 || mark(tick, 28000, 2) != 0 {
+		t.Fatal("startup, stable window or reclassified packet caused a cut")
+	}
+	if rate := mark(tick, 20000, 3); rate != 4_000_000 {
+		t.Fatalf("estimate %d", rate)
+	}
+	if mark(200*time.Millisecond, 14000, 4) != 0 {
+		t.Fatal("kept a stale window across an idle interval")
+	}
+	r := newRateControl(profiles["balanced"], 120)
+	var s motionSample
+	s.step(r, 20*time.Millisecond, 15, true)
+	s.clock.audio = true
+	s.clock.recordWindow(6_000_000)
+	s.clock.recordWindow(4_000_000)
+	s.clock.recordWindow(5_000_000)
+	changed, resize := s.step(r, 20*time.Millisecond, 15, false)
+	if !changed || resize || r.target.bitrate != 3_300_000 || r.fps != 120 || r.target.size != 1600 || s.clock.flush.Load() || r.lastAdjustment != "loss" {
+		t.Fatalf("must change only bitrate, got %+v", r)
+	}
+	if s.clock.windowRate.Load() != 0 {
+		t.Fatal("window estimate survived the report")
+	}
+	s.clock.recordWindow(16_000_000)
+	if changed, _ := s.step(r, 20*time.Millisecond, 15, true); changed {
+		t.Fatal("a window estimate may not grant more bandwidth")
+	}
+}
+
+func TestPathDelayDistinguishesBurstFromGrowingQueue(t *testing.T) {
+	var p pathDelay
+	now := time.Unix(1, 0)
+	step := func(latest, smoothed int) bool {
+		now = now.Add(16 * time.Millisecond)
+		return p.sample(now, time.Duration(latest)*time.Millisecond, time.Duration(smoothed)*time.Millisecond)
+	}
+	for i := 0; i < 100; i++ {
+		if step(48+i%8, 51) {
+			t.Fatal("steady link raised an alert")
+		}
+	}
+	if step(79, 52) || step(50, 51) || step(76, 55) {
+		t.Fatal("isolated jitter or a repeated peak caused a cut")
+	}
+	if !step(94, 63) {
+		t.Fatal("missed a rising queue")
+	}
+	if step(118, 76) {
+		t.Fatal("one burst requested multiple key frames")
+	}
+	now = now.Add(time.Second)
+	for i := 0; i < 40; i++ {
+		if step(145, 140) {
+			t.Fatal("the old path persisted after an idle period")
+		}
+	}
+}
+
+func TestLongerRouteDoesNotCollapseBitrate(t *testing.T) {
+	// 60 fps on an unconstrained 4 Mbit/s stream. The frame path moves
+	// before the independent 1 Hz control ping catches up.
+	r := newRateControl(profiles["balanced"], 60)
+	var clock videoClock
+	var d delivery
+	step := func(lag, rtt int) (bool, bool) {
+		now := r.checked + 50*time.Millisecond
+		clock.frames.Add(3)
+		clock.latest.Store(now.Microseconds())
+		d.Mark = now.Microseconds() - int64(lag)*1000
+		d.RTT = rtt
+		d.Bytes += 25000
+		d.Received += 3
+		d.Drawn += 3
+		return r.observe(now, &clock, d, true)
+	}
+	for i := 0; i < 30; i++ {
+		step(48, 48)
+	}
+	for _, lag := range []int{60, 74, 88, 101, 112} {
+		step(lag, 48)
+	}
+	for i := 0; i < 14; i++ {
+		step(112, 48)
+	}
+	for i := 0; i < 40; i++ {
+		step(112, 112)
+	}
+	if r.target != r.limit || r.changes != 0 || r.base != 112*time.Millisecond {
+		t.Fatalf("lost quality or missed route change: %+v", r)
+	}
+	clock.drops.Add(1)
+	if changed, _ := step(140, 112); !changed || r.target.bitrate >= r.limit.bitrate {
+		t.Fatal("a real loss after a route change must still cut the rate")
+	}
+}
+
+func TestGradualLatencyChangeIsNotABurst(t *testing.T) {
+	var path pathDelay
+	now := time.Unix(1, 0)
+	for i := 0; i < 60; i++ {
+		now = now.Add(16 * time.Millisecond)
+		path.sample(now, 48*time.Millisecond, 48*time.Millisecond)
+	}
+	for _, ms := range []int{52, 56, 60, 64, 68, 75, 78, 82, 86, 90, 94, 99, 104, 108, 112} {
+		now = now.Add(16 * time.Millisecond)
+		if path.sample(now, time.Duration(ms)*time.Millisecond, time.Duration(max(48, ms-16))*time.Millisecond) {
+			t.Fatal("modest increase with jitter triggered the emergency path")
+		}
+	}
+}
+
+func TestPathPressureCutsOnlyRateAndCoalescesAcrossHops(t *testing.T) {
+	r := newRateControl(profiles["balanced"], 120)
+	var s motionSample
+	if r.early(time.Second, false) {
+		t.Fatal("no delivery history")
+	}
+	for i := 0; i < 6; i++ {
+		s.step(r, 18*time.Millisecond, 15, false)
+	}
+	if !r.early(s.now, false) || r.target.bitrate != 1_000_000 || r.target.size != r.limit.size || s.clock.flush.Load() || r.lastAdjustment != "path" {
+		t.Fatalf("expected a live rate cut: %+v", r.target)
+	}
+	if r.early(s.now+time.Millisecond, false) || r.changes != 1 {
+		t.Fatal("same congestion reported from both hops")
+	}
+	for i := 0; i < 12; i++ {
+		s.step(r, 18*time.Millisecond, 15, false)
+	}
+	if r.target.bitrate <= 1_000_000 {
+		t.Fatal("clear link did not probe")
+	}
+	if !r.early(s.now+20*time.Millisecond, false) || r.target.bitrate != 950_000 || s.clock.flush.Load() {
+		t.Fatalf("failed probe should return near the previous bitrate: %+v", r.target)
+	}
+	if r.early(s.now+time.Second, false) {
+		t.Fatal("stale reading triggered a new cut")
+	}
+}
+
+func TestHealthyDeliveryDuringCaptureBacklog(t *testing.T) {
+	r := newRateControl(profiles["fast"], 120)
+	var s motionSample
+	s.clock.audio = true
+	for i := 0; i < 6; i++ {
+		s.step(r, 18*time.Millisecond, 15, false)
+	}
+	s.clock.captureUS.Store(94_594)
+	s.now += 45 * time.Millisecond
+	s.clock.latest.Store(s.now.Microseconds())
+	s.clock.frames.Add(1)
+	s.report.Mark += 45_000
+	s.report.Received += 3
+	s.report.Drawn += 3
+	s.report.Bytes += 9000
+	r.observe(s.now, &s.clock, s.report, false)
+	// A QUIC hint followed the last healthy report by 54 ms while
+	// frames had already been delayed before their first media write.
+	if r.early(s.now+54*time.Millisecond, true) || r.target != r.limit || r.flushed {
+		t.Fatal("cut a healthy 3 Mbit/s path on a capture burst")
+	}
+	stale := *r
+	if !stale.early(r.checked+150*time.Millisecond, true) {
+		t.Fatal("stale delivery history suppressed a fresh signal")
+	}
+	s.step(r, 18*time.Millisecond, 15, false)
+	steady := *r
+	if !steady.early(s.now+20*time.Millisecond, true) {
+		t.Fatal("a standing capture queue delayed an uplink response")
+	}
+	// While capture is still behind, a real bottleneck delivers just
+	// 20 ms of media over two 50 ms reports. React during contact.
+	for i := range 2 {
+		s.now += 50 * time.Millisecond
+		s.clock.latest.Store(s.now.Microseconds())
+		s.clock.frames.Add(6)
+		s.report.Mark += 10_000
+		s.report.Received++
+		s.report.Drawn++
+		s.report.Bytes += 3000
+		changed, resize := r.observe(s.now, &s.clock, s.report, false)
+		if changed != (i == 1) || resize {
+			t.Fatalf("wrong response to report %d: %+v", i, r.target)
+		}
+	}
+	if !s.clock.flush.Load() || r.target.bitrate >= r.limit.bitrate || r.lastAdjustment != "delivery" {
+		t.Fatal("capture delay masked a capacity drop")
+	}
+}
+
+func TestCapturePressureSkipsTiersAfterRelease(t *testing.T) {
+	r := newRateControl(profiles["fast"], 120)
+	var s motionSample
+	s.clock.longEdge.Store(1024)
+	s.clock.captureUS.Store(220_000)
+	for i := 0; i < 5; i++ {
+		if changed, _ := s.step(r, 20*time.Millisecond, 15, false); changed {
+			t.Fatal("capture reset while dragging")
+		}
+	}
+	if _, resize := s.step(r, 20*time.Millisecond, 15, true); !resize || r.target.size != 640 {
+		t.Fatalf("60 of 120 FPS should not require a stop at 800: %+v", r.target)
+	}
+	for i := 0; i < 10; i++ {
+		if changed, _ := s.step(r, 20*time.Millisecond, 15, true); changed {
+			t.Fatal("sent another request before the first resize arrived")
+		}
+	}
+	s.clock.longEdge.Store(640)
+	for i := 0; i < 4; i++ {
+		s.step(r, 20*time.Millisecond, 15, true)
+	}
+	if r.target.size != 512 || r.target.bitrate != r.limit.bitrate || s.clock.flush.Load() || r.lastAdjustment != "capture" {
+		t.Fatalf("local encoder pressure looks like network loss: %+v", r)
+	}
+	s.clock.longEdge.Store(512)
+	s.clock.captureUS.Store(5000)
+	for s.now+250*time.Millisecond < r.tryLarger {
+		if changed, _ := s.step(r, 20*time.Millisecond, 15, true); changed {
+			t.Fatal("grew before the codec had time to recover")
+		}
+	}
+	if _, resize := s.step(r, 20*time.Millisecond, 15, true); !resize || r.target.size != 640 || r.lastAdjustment != "recovery" {
+		t.Fatalf("expected a single step on recovery: %+v", r.target)
+	}
+}
+
+func TestSevereCapturePressureSkipsOneMoreReset(t *testing.T) {
+	for _, tc := range []struct {
+		fps, frames, delayMS, edge int
+	}{
+		{120, 1, 400, 512}, // 20 FPS at 1024 cannot sustain 120 even at 512.
+		{60, 1, 400, 640},  // A 60 FPS target leaves more room for detail.
+		{120, 2, 400, 640}, // Enough throughput to try 640 first.
+		{120, 1, 180, 640}, // Less urgent backlog.
+	} {
+		r := newRateControl(profiles["fast"], tc.fps)
+		clock := &videoClock{}
+		clock.longEdge.Store(1024)
+		clock.captureUS.Store(int64(tc.delayMS * 1000))
+		for i := 1; i <= 12; i++ {
+			now := time.Duration(i) * 50 * time.Millisecond
+			mark := now.Microseconds()
+			clock.latest.Store(mark)
+			frames := int64(clock.frames.Add(uint64(tc.frames)))
+			d := delivery{Mark: mark - 15000, Received: frames, Drawn: frames, RTT: 15}
+			_, resized := r.observe(now, clock, d, i == 12)
+			if resized != (i == 12) {
+				t.Fatalf("unexpected resize for %+v at sample %d", tc, i)
+			}
+		}
+		if r.target.size != tc.edge || r.target.bitrate != r.limit.bitrate || r.lastAdjustment != "capture" {
+			t.Fatalf("wrong response to %+v: %+v", tc, r.target)
+		}
+	}
+}
+
+func TestCapturePressureWaitsOutShortQueues(t *testing.T) {
+	r := newRateControl(profiles["fast"], 60)
+	var s motionSample
+	for _, wait := range []int64{90, 90, 110, 120, 95, 10, 100, 100, 100, 100, 100, 100} {
+		s.clock.captureUS.Store(wait * 1000)
+		if changed, _ := s.step(r, 20*time.Millisecond, 15, true); changed {
+			t.Fatal("transient encoder delay reduced the picture")
+		}
+	}
+	if _, resize := s.step(r, 20*time.Millisecond, 15, true); !resize || r.target.size != 800 {
+		t.Fatalf("ignored sustained delay: %+v", r.target)
+	}
+}
+func TestPauseBeforeCommittingToALowerRate(t *testing.T) {
+	var p pathDelay
+	now := time.Unix(1, 0)
+	sample := func(dt, rtt, smooth int) bool {
+		now = now.Add(time.Duration(dt) * time.Millisecond)
+		return p.sample(now, time.Duration(rtt)*time.Millisecond, time.Duration(smooth)*time.Millisecond)
+	}
+	for i := 0; i < 100; i++ {
+		if sample(8, 18, 18) || p.brake {
+			t.Fatal("steady path was throttled")
+		}
+	}
+	if sample(8, 28, 21) || !p.brake {
+		t.Fatal("one rise should only pause video briefly")
+	}
+	if sample(16, 19, 19) || p.brake {
+		t.Fatal("a recovered spike changed the rate")
+	}
+	if sample(8, 33, 22) || !p.brake {
+		t.Fatal("missed early rise")
+	}
+	if !sample(16, 45, 29) || p.brake {
+		t.Fatal("continued growth should lower the rate")
+	}
+}
+
+func TestAbruptDropDuringFullSpeedProbe(t *testing.T) {
+	r := newRateControl(profiles["balanced"], 120)
+	r.target.bitrate = 2_400_000
+	var s motionSample
+	for i := 0; i < 10; i++ {
+		s.step(r, 15*time.Millisecond, 15, false)
+	}
+	if r.target.bitrate != 3_000_000 || !r.early(s.now+40*time.Millisecond, false) || r.target.bitrate != minVideoRate {
+		t.Fatalf("sharp drop during a full probe was ignored: %+v", r.target)
+	}
+}
+
+func TestSecondDropAfterCeilingRecovery(t *testing.T) {
+	r := newRateControl(profiles["balanced"], 60)
+	r.target.bitrate = 3_600_000
+	var s motionSample
+	for i := 0; i < 15; i++ {
+		s.step(r, 15*time.Millisecond, 15, false)
+	}
+	// The last increase held for a complete probe interval. Returning
+	// just below the old target now would still saturate the new link.
+	if r.target.bitrate != 4_000_000 || !r.early(s.now, false) || r.target.bitrate != 1_000_000 {
+		t.Fatalf("mistook a second bandwidth drop for a failed probe: %+v", r.target)
+	}
+	if s.clock.flush.Load() || r.target.size != r.limit.size {
+		t.Fatal("an early hint alone should keep the picture")
+	}
+}
+
+func TestStallDuringProbeRollback(t *testing.T) {
+	r := newRateControl(profiles["balanced"], 60)
+	r.target.bitrate = 3_600_000
+	var s motionSample
+	s.step(r, 15*time.Millisecond, 15, false)
+	r.probeLimit = 4_000_000
+	for i := 1; i < 10; i++ {
+		s.step(r, 15*time.Millisecond, 15, false)
+	}
+	if !r.early(s.now, false) || r.target.bitrate != 3_420_000 {
+		t.Fatal("expected one small rollback")
+	}
+	// Only one frame per report gets through even after the rollback.
+	for i := 0; i < 2; i++ {
+		s.now += 55 * time.Millisecond
+		s.clock.latest.Store(s.now.Microseconds())
+		s.clock.frames.Add(3)
+		s.report.Mark += 16000
+		s.report.Received++
+		s.report.Drawn++
+		s.report.Bytes += 2700
+		r.observe(s.now, &s.clock, s.report, false)
+	}
+	if r.target.bitrate > 1_000_000 || !s.clock.flush.Load() || r.target.size != r.limit.size {
+		t.Fatalf("cooldown hid a stalled link: %+v", r.target)
+	}
+}
+
+func TestRecoveryOnAConfirmedStillScreen(t *testing.T) {
+	r := newRateControl(profiles["fast"], 120)
+	r.target.size, r.resized, r.tryLarger = 512, 2*time.Second, 47*time.Second
+	s := &videoClock{}
+	s.longEdge.Store(512)
+	s.latest.Store(4_000_000)
+	r.previous = delivery{Mark: 4_000_000, HeldMS: 1000}
+	now := 48 * time.Second
+	if r.recoverStill(now-2*time.Second, s, 4_000_000) {
+		t.Fatal("resized before encoder recovery deadline")
+	}
+	if r.recoverStill(now, s, 0) || r.recoverStill(now, s, 3_999_999) {
+		t.Fatal("resized while the viewer was interacting or still waiting for a draw")
+	}
+	s.hideAt.Store(-1)
+	if r.recoverStill(now, s, 4_000_000) {
+		t.Fatal("resized in background")
+	}
+	s.hideAt.Store(0)
+	r.previous.Mark--
+	if r.recoverStill(now, s, 4_000_000) {
+		t.Fatal("resized while a newer frame was in transit")
+	}
+	r.previous.Mark++
+	r.target.bitrate /= 2
+	if r.recoverStill(now, s, 4_000_000) {
+		t.Fatal("increased surface on a rate-limited link")
+	}
+	r.target.bitrate = r.limit.bitrate
+	if !r.recoverStill(now, s, 4_000_000) || r.target.size != 640 || r.lastAdjustment != "recovery" {
+		t.Fatalf("did not increase one tier on a still page: %+v", r)
+	}
+	if r.recoverStill(now+6*time.Second, s, 4_000_000) {
+		t.Fatal("retried a surface the encoder never delivered")
+	}
+}
+
+// Switching the preset must not undo measured pressure on the same link
+// or force a struggling encoder to retry a larger surface immediately.
+func TestLowerPresetRetainsEncoderCooldown(t *testing.T) {
+	for _, size := range []int{1024, 1280} {
+		r := newRateControl(profiles["balanced"], 120)
+		r.target.size, r.resized, r.tryLarger = size, 2*time.Second, 47*time.Second
+		r.preset(profiles["fast"], 3*time.Second)
+		if r.target.size != 1024 {
+			t.Fatal("lower ceiling did not apply")
+		}
+		_, resize := r.preset(profiles["detail"], 4*time.Second)
+		if resize || r.target.size != 1024 || r.tryLarger != 47*time.Second || r.resized == 0 {
+			t.Fatalf("jumped back to a larger surface after %d → 1024: %+v", size, r)
+		}
+	}
+}
+
+func TestPresetRespectsPressure(t *testing.T) {
+	r := newRateControl(profiles["fast"], 120)
+	r.target.size, r.resized, r.tryLarger = 512, 2*time.Second, 47*time.Second
+	if changed, resize := r.preset(profiles["balanced"], 4*time.Second); !changed || resize || r.target != (profile{512, 6_000_000}) || r.tryLarger != 47*time.Second {
+		t.Fatalf("restarted a constrained encoder: %+v", r)
+	}
+	var s motionSample
+	s.now = 4 * time.Second
+	s.clock.longEdge.Store(512)
+	for s.now+250*time.Millisecond < r.tryLarger {
+		if _, resize := s.step(r, 20*time.Millisecond, 15, true); resize {
+			t.Fatal("ignored capture hold")
+		}
+	}
+	if _, resize := s.step(r, 20*time.Millisecond, 15, true); !resize || r.target.size != 640 || r.limit.size != 1600 {
+		t.Fatalf("did not resume toward new preset: %+v", r)
+	}
+
+	r = newRateControl(profiles["balanced"], 60)
+	r.target.bitrate = 900_000
+	if changed, _ := r.preset(profiles["detail"], time.Second); changed || r.target != (profile{1600, 900_000}) || r.limit != profiles["detail"] {
+		t.Fatalf("cleared a measured path limit: %+v", r)
+	}
+	if changed, resize := r.preset(profiles["fast"], 2*time.Second); !changed || !resize || r.target != (profile{1024, 900_000}) {
+		t.Fatalf("missed a lower ceiling: %+v", r)
+	}
+	r = newRateControl(profiles["fast"], 120)
+	if changed, resize := r.preset(profiles["detail"], time.Second); !changed || !resize || r.target != profiles["detail"].forFPS(120) || r.lastAdjustment != "preset" || r.changes != 1 {
+		t.Fatalf("restricted a healthy link: %+v", r)
+	}
+}

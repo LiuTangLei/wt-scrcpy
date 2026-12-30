@@ -1,0 +1,337 @@
+package main
+
+import (
+	"bytes"
+	"io"
+	"testing"
+	"testing/iotest"
+	"testing/synctest"
+	"time"
+)
+
+type videoWire struct{ bytes.Buffer }
+
+func TestAudioPair(t *testing.T) {
+	var pair audioPair
+	a := bytes.Repeat([]byte{1}, 100)
+	b := bytes.Repeat([]byte{2}, 400)
+	c := bytes.Repeat([]byte{3}, 300)
+	// Overlapping copies in the scratch buffer must preserve both units.
+	for _, step := range []struct{ input, want []byte }{
+		{a, a}, {b, bytes.Join([][]byte{a, b}, nil)}, {c, bytes.Join([][]byte{b, c}, nil)},
+		{bytes.Repeat([]byte{4}, audioDatagram), bytes.Repeat([]byte{4}, audioDatagram)},
+		{a, a}, {[]byte{configFlag}, nil}, {b, b},
+		{make([]byte, audioDatagram+1), nil}, {c, c},
+	} {
+		got := pair.pack(step.input)
+		if !bytes.Equal(got, step.want) || (step.want == nil && got != nil) {
+			t.Fatalf("unexpected packet for %d bytes: got %d, want %d", len(step.input), len(got), len(step.want))
+		}
+	}
+}
+
+func (wire *videoWire) record(a, b, c uint32, payload string) {
+	var h [12]byte
+	be.PutUint32(h[:], a)
+	be.PutUint32(h[4:], b)
+	be.PutUint32(h[8:], c)
+	wire.Write(h[:])
+	wire.WriteString(payload)
+}
+
+func TestScrcpy52FramesAndRotation(t *testing.T) {
+	var wire videoWire
+	record := wire.record
+	record(0x80000000, 738, 1600, "")
+	record(0x40000000, 0, 7, "\x00\x00\x01\x67\x42\xe0\x28")
+	record(0x20000000, 123, 3, "idr")
+	record(0, 130, 1, "p")
+	record(0x80000001, 1600, 738, "")
+	record(0x40000000, 0, 7, "\x00\x00\x01\x67\x64\x00\x2a")
+	record(0x20000000, 156, 3, "idr")
+	record(0, 161, maxPacket+1, "")
+	r := iotest.OneByteReader(&wire)
+	v := videoSource{codec: "h264"}
+	for _, w := range []struct {
+		width, height uint16
+		key           bool
+		pts           uint64
+		payload       string
+	}{{738, 1600, true, 123, "\x00\x00\x01\x67\x42\xe0\x28idr"}, {738, 1600, false, 130, "p"}, {1600, 738, true, 156, "\x00\x00\x01\x67\x64\x00\x2aidr"}} {
+		if w.key {
+			if record, key, err := v.next(r); err != nil || record != nil || key || v.width != w.width || v.height != w.height {
+				t.Fatalf("missing session header for %d × %d", w.width, w.height)
+			}
+		}
+		packet, key, err := v.next(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if key {
+			packet = packet[13+int(packet[12]):]
+		}
+		if v.width != w.width || v.height != w.height || key != w.key || be.Uint64(packet) != w.pts || int(be.Uint32(packet[8:])) != len(w.payload) || string(packet[12:]) != w.payload {
+			t.Fatalf("got %x at %d x %d", packet, v.width, v.height)
+		}
+	}
+	if _, _, err := v.next(r); err == nil {
+		t.Fatal("accepted oversized packet")
+	}
+}
+
+// Simulate a slow sender. The queue is full when the third frame reaches
+// readVideo. A newer IDR must evict the stale group, with dimensions intact.
+func TestVideoBackpressure(t *testing.T) {
+	var wire videoWire
+	wire.record(0x80000000, 738, 1600, "")
+	wire.record(0x40000000, 0, 7, "\x00\x00\x01\x67\x42\xe0\x28")
+	wire.record(0x20000000, 1, 3, "old")
+	wire.record(0, 2, 1, "a")
+	wire.record(0, 3, 1, "b")
+	wire.record(0, 4, 1, "c")
+	wire.record(0x20000000, 5, 3, "new")
+	wire.record(0, 6, 1, "d")
+	wire.record(0, 7, 1, "e")
+	q := make(chan videoFrame, 2)
+	clock := &videoClock{start: time.Now()}
+	if err := readVideo(t.Context(), &wire, "h264", q, clock); err != io.EOF {
+		t.Fatal(err)
+	}
+	if len(q) != 2 {
+		t.Fatalf("got %d frames", len(q))
+	}
+	idr, delta := <-q, <-q
+	if clock.longEdge.Load() != 1600 {
+		t.Fatal("rate controller did not see the captured long edge")
+	}
+	if marker := be.Uint64(delta.data); marker >= uint64(clock.latest.Load()) {
+		t.Fatalf("missing last-frame loss signal: %d >= %d", marker, clock.latest.Load())
+	}
+	if !idr.key || delta.key || idr.group != 2 || delta.group != 2 || be.Uint32(idr.data) != 0x80000002 || be.Uint32(idr.data[4:]) != 738 || be.Uint32(idr.data[8:]) != 1600 || string(idr.data[25+int(idr.data[12]):]) != "\x00\x00\x01\x67\x42\xe0\x28new" || string(delta.data[12:]) != "d" {
+		t.Fatalf("stale or damaged frame pair: %x %x", idr.data, delta.data)
+	}
+}
+
+// A new surface can hang before encoding any video. The old picture
+// must no longer satisfy the browser's liveness check, even if the
+// dimensions have not changed.
+func TestWaitingForFirstPicture(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		clock := &videoClock{start: time.Now()}
+		q := make(chan videoFrame, 4)
+		r, w := io.Pipe()
+		defer w.Close()
+		go readVideo(t.Context(), r, "h264", q, clock)
+		var wire videoWire
+		send := func() {
+			t.Helper()
+			if _, err := wire.WriteTo(w); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+		}
+		start := func() {
+			wire.record(0x80000000, 460, 1024, "")
+			wire.record(0x40000000, 0, 7, "\x00\x00\x01\x67\x42\xe0\x28")
+		}
+		start()
+		wire.record(0x20000000, 1, 3, "idr")
+		send()
+		if len(q) != 1 || !(<-q).key {
+			t.Fatal("missing initial key frame")
+		}
+		last := clock.latest.Load()
+		time.Sleep(time.Second)
+		if clock.latest.Load() != last {
+			t.Fatal("still screen invalidated")
+		}
+		start()
+		send()
+		goal := clock.latest.Load()
+		if goal <= last || clock.frames.Load() != 1 || len(q) != 0 {
+			t.Fatal("surface change must advance the marker without reporting a frame")
+		}
+		wire.record(0, 2, 1, "p")
+		send()
+		if len(q) != 0 {
+			t.Fatal("delta escaped into the old prediction chain")
+		}
+		wire.record(0x20000000, 3, 3, "idr")
+		send()
+		if len(q) != 1 || !(<-q).key || clock.latest.Load() <= goal {
+			t.Fatal("first picture did not satisfy the new marker")
+		}
+	})
+}
+
+func TestBackgroundVideo(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		src := &videoClock{start: time.Now()}
+		q := make(chan videoFrame, 4)
+		r, w := io.Pipe()
+		defer w.Close()
+		go readVideo(t.Context(), r, "h264", q, src)
+		var wire videoWire
+		wire.record(0x80000000, 460, 1024, "")
+		wire.record(0x40000000, 0, 7, "\x00\x00\x01\x67\x42\xe0\x28")
+		send := func(key uint32, want int) {
+			t.Helper()
+			wire.record(key, uint32(time.Since(src.start).Microseconds()+1), 1, "x")
+			if _, err := wire.WriteTo(w); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+			if len(q) != want {
+				t.Fatalf("queued %d frames, want %d", len(q), want)
+			}
+		}
+		visible := func(on bool, command string) {
+			t.Helper()
+			if got := src.visibility(!on, time.Since(src.start)); got != command {
+				t.Fatalf("visibility %t requested %q, want %q", on, got, command)
+			}
+		}
+		send(1<<29, 1)
+		visible(false, "")
+		time.Sleep(time.Second)
+		send(0, 2)
+		visible(true, "") // Brief switch keeps the prediction chain.
+		visible(false, "")
+		time.Sleep(time.Second)
+		visible(false, "") // Hidden heartbeats must not extend the grace period.
+		time.Sleep(600 * time.Millisecond)
+		send(0, 2)
+		send(1<<29, 0)
+		if src.latest.Load() < 2_600_000 || src.drops.Load() != 0 {
+			t.Fatal("a hidden frame is fresh capture, not a network loss")
+		}
+		visible(true, "sync")
+		send(0, 0) // No delta from a hidden group.
+		send(1<<29, 1)
+		send(0, 2)
+		visible(false, "")
+		time.Sleep(3 * time.Second)
+		visible(true, "") // No picture changed.
+		visible(false, "")
+		time.Sleep(2 * time.Second)
+		send(0, 2)
+		time.Sleep(time.Second)
+		visible(true, "refresh") // A changed screen went still while hidden.
+		visible(true, "")
+	})
+}
+
+func TestRepairOnlyTheCurrentPredictionChain(t *testing.T) {
+	var clock videoClock
+	clock.group.Store(1)
+	clock.drop(1)
+	clock.group.Store(2)
+	if clock.needsKey() {
+		t.Fatal("already reached another key frame")
+	}
+	clock.drop(2)
+	// A write for an older group can time out after capture has
+	// already overrun the newer one.
+	clock.drop(1)
+	if !clock.needsKey() || clock.needsKey() || clock.drops.Load() != 3 {
+		t.Fatal("missing or repeated recovery request")
+	}
+}
+
+func TestSyncWhenMotionEnds(t *testing.T) {
+	var wire videoWire
+	wire.record(0x80000000, 460, 1024, "")
+	wire.record(0x40000000, 0, 7, "\x00\x00\x01\x67\x42\xe0\x28")
+	var pts uint32 = 1
+	wire.record(0x20000000, pts, 3, "idr")
+	for range 15 {
+		pts += 8333
+		wire.record(0, pts, 1, "p")
+	}
+	wire.record(0, pts+100_000, 1, "p")
+	wire.record(0, pts+200_000, 1, "p")
+	src := &videoClock{start: time.Now()}
+	if err := readVideo(t.Context(), &wire, "h264", make(chan videoFrame, 32), src); err != io.EOF {
+		t.Fatal(err)
+	}
+	r := newRateControl(profiles["fast"], 120)
+	mark := src.latest.Load()
+	now := time.Duration(mark)*time.Microsecond + 30*time.Millisecond
+	if !r.refineStill(now, src, true) || r.refineStill(now, src, true) {
+		t.Fatal("expected one sync after repeated Android frames")
+	}
+	src.refine.Store(mark)
+	if r.refineStill(now, src, false) || r.refineStill(now, src, true) {
+		t.Fatal("a held contact must cancel, not defer, the request")
+	}
+	src.refine.Store(mark)
+	if r.refineStill(now+70*time.Millisecond, src, true) {
+		t.Fatal("expired request")
+	}
+	src.refine.Store(mark)
+	src.latest.Add(1)
+	if r.refineStill(now, src, true) {
+		t.Fatal("new picture already received")
+	}
+	src.refine.Store(mark + 1)
+	r.target.bitrate /= 2
+	if r.refineStill(now, src, true) {
+		t.Fatal("reduced bitrate cannot spare a key frame")
+	}
+}
+
+func TestMotionTail(t *testing.T) {
+	var m motionTail
+	for range 20 {
+		if m.ended(100_000, false) {
+			t.Fatal("steady 10 FPS mistaken for end of motion")
+		}
+	}
+	for _, test := range []struct {
+		fast      int
+		first     int64
+		key, want bool
+	}{{5, 100_000, false, false}, {15, 99_999, false, false}, {15, 100_000, true, false}, {15, 100_000, false, true}} {
+		m = motionTail{}
+		for range test.fast {
+			m.ended(16_666, false)
+		}
+		if m.ended(test.first, test.key) || m.ended(100_000, false) != test.want || m.ended(100_000, false) {
+			t.Fatalf("unexpected sync after %+v", test)
+		}
+	}
+}
+
+func TestCaptureQueueCountsOnlyAddedTime(t *testing.T) {
+	var q captureQueue
+	t0 := time.Unix(1700000000, 0)
+	// An arbitrary offset between the two clocks must cancel out.
+	sample := func(ms, pts int64) int64 {
+		return q.sample(t0.Add(time.Duration(ms)*time.Millisecond), 123456789000+pts*1000)
+	}
+	if sample(0, 0) != 0 || sample(16, 16) != 0 {
+		t.Fatal("steady stream reported capture backlog")
+	}
+	if got := sample(136, 36); got < 99_000 || got > 100_000 {
+		t.Fatalf("missed burst: %d µs", got)
+	}
+	if sample(145, 145) != 0 {
+		t.Fatal("a burst that caught up left a stale backlog")
+	}
+	sample(205, 160)
+	if sample(506, 463) != 0 {
+		t.Fatal("idle gap did not reset estimate")
+	}
+	sample(608, 473)
+	if sample(620, 3) != 0 {
+		t.Fatal("presentation clock restart did not reset estimate")
+	}
+	// A slow encoder can still be sending the same animation even if
+	// the host waited over 250 ms for output.
+	if got := sample(940, 23); got < 299_000 || got > 300_000 {
+		t.Fatalf("lost a long capture stall: %d µs", got)
+	}
+	if sample(2010, 43) != 0 {
+		t.Fatal("kept a discontinuity as encoder pressure")
+	}
+}

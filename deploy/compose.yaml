@@ -1,0 +1,37 @@
+# Use the Linux ZIP matching the Docker host. Nginx runs on the host.
+services:
+  relay:
+    build:
+      context: ..
+      dockerfile: deploy/relay.Dockerfile
+    read_only: true
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    ports:
+      - "127.0.0.1:8787:8787/tcp"
+      - "8443:8443/udp"
+    volumes:
+      - type: bind
+        source: /etc/wt-scrcpy
+        target: /config
+        read_only: true
+        bind:
+          create_host_path: false
+    entrypoint:
+      - /wt-scrcpy
+      - -relay
+      - -origin
+      - https://${WT_HOST:?Set WT_HOST to the public hostname}
+      - -listen
+      - 0.0.0.0:8787
+      - -udp-listen
+      - 0.0.0.0:8443
+      - -cert
+      - /config/fullchain.pem
+      - -key
+      - /config/privkey.pem
+      - -token-file
+      - /config/browser.key
+      - -device-key-file
+      - /config/device.key

@@ -1,0 +1,58 @@
+name: Bug report · 问题反馈
+description: Report a reproducible connection, playback or input issue.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For private reports, follow SECURITY.md. Remove keys, serials, hostnames, certificates and screen content.
+        请勿提交密钥、设备序列号、主机名、证书或真实屏幕内容。安全问题请走私密渠道。
+  - type: input
+    id: version
+    attributes:
+      label: Gateway version and OS · 网关版本及系统
+      description: Run wt-scrcpy -version and add your host OS and CPU architecture.
+    validations:
+      required: true
+  - type: input
+    id: devices
+    attributes:
+      label: Android version, browser and client OS · 安卓、浏览器和控制端系统版本
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Window and orientation · 窗口与屏幕方向
+      description: For rotation problems, select both the starting and ending orientations.
+      multiple: true
+      options:
+        - Safari tab · Safari 标签页
+        - Home Screen web app · 主屏幕网页 App
+        - Other browser · 其他浏览器
+        - Portrait · 竖屏
+        - Landscape · 横屏
+        - Full screen · 全屏
+  - type: dropdown
+    id: route
+    attributes:
+      label: Connection · 连接方式
+      options:
+        - Loopback · 本机
+        - HTTPS on private network · 私网
+        - Direct HTTPS · HTTPS 直连
+        - Relay with USB host · 中继与 USB 电脑
+        - Relay with Android app · 中继与安卓应用
+        - Other or unknown · 其他或未知
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps and expected result · 复现步骤和预期
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior · 实际现象
+      description: Include the exact error, quality, requested FPS, negotiated codec, encoder type and audio setting if available.
+    validations:
+      required: true

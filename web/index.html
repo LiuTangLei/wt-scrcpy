@@ -1,0 +1,428 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#e3f5ef">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="wt-scrcpy">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icon.png">
+  <title>wt-scrcpy · Android 远控</title>
+  <link rel="icon" href="./mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./remote.css">
+  <link rel="stylesheet" href="./insights.css">
+  <link rel="modulepreload" href="./transport.js">
+  <link rel="modulepreload" href="./audio.js">
+  <link rel="modulepreload" href="./media.js">
+  <link rel="modulepreload" href="./health.js">
+  <link rel="modulepreload" href="./locale.js">
+  <link rel="modulepreload" href="./codecs.js">
+  <link rel="modulepreload" href="./client.js">
+  <link rel="modulepreload" href="./output.js">
+  <link rel="modulepreload" href="./insights.js">
+  <link rel="modulepreload" href="./input.js">
+  <link rel="modulepreload" href="./gestures.js">
+  <link rel="modulepreload" href="./view.js">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+    <symbol id="guide" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.2 9a2.85 2.85 0 1 1 4.6 2.3C12.5 12.2 12 12.5 12 14m0 3h.01"/></symbol>
+    <symbol id="sliders" viewBox="0 0 24 24"><path d="M3 7h4m5 0h9M3 17h10m5 0h3"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></symbol>
+    <symbol id="right" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="keyhole" viewBox="0 0 24 24"><rect x="4.5" y="10" width="15" height="11" rx="3"/><path d="M7.5 10V7a4.5 4.5 0 0 1 9 0v3m-4.5 4v3"/></symbol>
+    <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="eyeOff" viewBox="0 0 24 24"><path d="M3 3l18 18M9 5.5Q16 3 22 12a26 26 0 0 1-3 3.8M6 7C3.8 9 2 12 2 12s5.5 10 14 6M10 10a3 3 0 0 0 4 4"/></symbol>
+    <symbol id="sound" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zm13 0a5 5 0 0 1 0 6m3-9a9 9 0 0 1 0 12"/></symbol>
+    <symbol id="muted" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zm13 1 5 5m-5 0 5-5"/></symbol>
+    <symbol id="cross" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="screen" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 19h2"/></symbol>
+    <symbol id="signal" viewBox="0 0 24 24"><path d="M4 19v-3m5 3v-7m5 7V8m5 11V4" stroke-width="2.5"/></symbol>
+    <symbol id="disconnect-icon" viewBox="0 0 24 24"><path d="M9 13l-2 2m-2-2-2 2a4 4 0 0 0 6 6l2-2m2-14 2-2a4 4 0 0 1 6 6l-2 2M3 3l18 18m-8-10 3-3"/></symbol>
+    <symbol id="back" viewBox="0 0 24 24"><path d="M16 5 5 12l11 7z"/></symbol>
+    <symbol id="home" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/></symbol>
+    <symbol id="recent" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></symbol>
+    <symbol id="volumeUp" viewBox="0 0 24 24"><path d="M2 9h4l5-4v14l-5-4H2zm13 3h7m-3.5-3.5v7"/></symbol>
+    <symbol id="volumeDown" viewBox="0 0 24 24"><path d="M2 9h4l5-4v14l-5-4H2zm13 3h7"/></symbol>
+    <symbol id="power" viewBox="0 0 24 24"><path d="M12 3v9m-5.5-6a8.5 8.5 0 1 0 11 0"/></symbol>
+    <symbol id="rotate" viewBox="0 0 24 24"><rect x="7" y="4.5" width="10" height="15" rx="1.5" transform="rotate(-40 12 12)"/><path d="M2 13a9.2 9.2 0 0 0 9 9m-3-3 3 3-4 .2M22 11a9.2 9.2 0 0 0-9-9m3 3-3-3 4-.2"/></symbol>
+    <symbol id="keyboard" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M8 15.5h8"/></symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5M4 15v5h5"/></symbol>
+    <symbol id="shrink" viewBox="0 0 24 24"><path d="M9 4v5H4m16 0h-5V4m0 16v-5h5M4 15h5v5"/></symbol>
+    <symbol id="bell" viewBox="0 0 24 24"><path d="M6 10a6 6 0 0 1 12 0q0 4 2 6v1H4v-1q2-2 2-6m4 10q2 2 4 0"/></symbol>
+    <symbol id="more" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.6"/></symbol>
+    <symbol id="handle" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7" stroke-width="2.8"/></symbol>
+    <symbol id="erase" viewBox="0 0 24 24"><path d="m2 12 6-7h12q2 0 2 2v10q0 2-2 2H8zM11 9l6 6m-6 0 6-6"/></symbol>
+    <symbol id="enter" viewBox="0 0 24 24"><path d="M20 5v9H4m5-5-5 5 5 5"/></symbol>
+    <symbol id="zoomIn" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 10h6m-3-3v6"/></symbol>
+    <symbol id="zoomOut" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 10h6"/></symbol>
+    <symbol id="share" viewBox="0 0 24 24"><path d="M7 9H4v12h16V9h-3M12 3v12M8 7l4-4 4 4"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M12 7v10m-5-5h10"/></symbol>
+    <symbol id="shield" viewBox="0 0 24 24"><path d="m12 2 8 3v6q0 7-8 11-8-4-8-11V5zM8.5 12l2.5 2.5 4.5-5"/></symbol>
+  </svg>
+  <header>
+    <div class="brand"><img src="./mark.svg" alt="" width="34" height="34"><strong>wt-scrcpy</strong></div>
+    <button class="device" id="deviceInfo" title="查看视频信息" hidden><svg><use href="#screen"/></svg><b id="deviceName"></b><span id="codecBadge">…</span></button>
+    <div class="header-actions">
+      <div class="status" role="status" aria-live="polite"><i></i><span id="status">待连接</span></div>
+      <a id="language" href="?lang=en" lang="en" hreflang="en">EN</a>
+      <button class="help" id="help" title="使用指南"><svg><use href="#guide"/></svg><span>使用指南</span></button>
+      <button class="disconnect" id="disconnect" hidden><svg><use href="#disconnect-icon"/></svg>断开</button>
+    </div>
+  </header>
+
+  <main id="pairing">
+    <div class="art" aria-hidden="true">
+      <div class="halo"></div><div class="orbit"><i></i></div>
+      <div class="preview"><img src="./landscape.svg" alt=""><div class="lens"></div></div>
+      <svg class="pointer" viewBox="0 0 120 120">
+        <circle cx="38" cy="36" r="33"/><circle cx="38" cy="36" r="20"/>
+        <path d="M39 36 97 57q5 3-1 6L76 69 94 90q2 3-1 5l-7 6q-3 2-5-1L64 78l-11 20q-3 4-5-1Z"/>
+      </svg>
+    </div>
+    <form id="connect" autocomplete="off">
+      <div class="intro">
+        <h1><span class="wide">连接手机</span><span class="compact">连接手机</span></h1>
+        <p class="sub"><span class="wide">在浏览器中查看和操控 Android 设备</span><span class="compact">Android 远程控制</span></p>
+      </div>
+      <label for="token">连接密钥</label>
+      <div class="secret">
+        <svg><use href="#keyhole"/></svg>
+        <input id="token" type="password" required maxlength="256" enterkeyhint="go" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off" placeholder="粘贴浏览器密钥">
+        <button type="button" id="reveal" title="显示密钥" aria-label="显示密钥"><svg><use href="#eye"/></svg></button>
+      </div>
+      <fieldset>
+        <legend>画面质量</legend>
+        <div class="quality">
+          <label><input name="quality" type="radio" value="fast"><span>流畅<small>2 Mbps</small></span></label>
+          <label><input name="quality" type="radio" value="balanced" checked><span>均衡<small>4 Mbps</small></span></label>
+          <label><input name="quality" type="radio" value="detail"><span>高清<small>12 Mbps</small></span></label>
+        </div>
+      </fieldset>
+      <div class="video-settings">
+        <label for="codec">视频编码
+          <select id="codec" name="codec">
+            <option value="auto">自动 · 硬件优先</option>
+            <option value="h265">H.265 / HEVC</option>
+            <option value="av1">AV1</option>
+            <option value="h264">H.264 / AVC</option>
+          </select>
+        </label>
+        <fieldset>
+          <legend>帧率上限</legend>
+          <div class="frame-rate">
+            <label><input type="radio" name="fps" value="0"><span>自动</span></label>
+            <label><input type="radio" name="fps" value="60" checked><span>60</span></label>
+            <label><input type="radio" name="fps" value="120"><span>120</span></label>
+          </div>
+        </fieldset>
+      </div>
+      <div class="switches">
+        <label class="audio"><svg><use href="#sound"/></svg>同步声音<input type="checkbox" id="audio" role="switch" disabled></label>
+        <label class="audio"><svg><use href="#expand"/></svg>连接后全屏<input type="checkbox" id="startFull" role="switch"></label>
+      </div>
+      <div id="error" role="alert" hidden></div>
+      <button class="primary" id="submit" disabled><span>连接设备</span><svg><use href="#right"/></svg></button>
+      <button type="button" id="cancel" hidden>取消连接</button>
+      <button type="button" id="install" hidden><svg><use href="#plus"/></svg>在 iPhone 上全屏使用</button>
+      <p class="privacy"><svg><use href="#shield"/></svg>传输已加密，密钥仅用于本次连接</p>
+    </form>
+  </main>
+  <footer><span>WebTransport</span><i></i><span>HTTP/3</span><i></i><span>scrcpy 5.2</span></footer>
+
+  <main id="workspace" aria-labelledby="workspaceTitle" hidden>
+    <h1 id="workspaceTitle">Android 远程控制</h1>
+    <div id="viewport">
+      <canvas id="display" tabindex="0" aria-label="手机画面，支持触控和键盘输入"></canvas>
+      <input id="pan" type="range" min="0" max="1000" value="500" aria-label="上下移动放大区域" hidden>
+      <button id="restoreSize" hidden><svg><use href="#expand"/></svg>还原大小</button>
+      <div id="motionBadge" hidden><span role="status"></span><b aria-hidden="true"></b></div>
+      <button id="motionResult" hidden aria-controls="infoDialog">测量完成 · 查看结果<svg aria-hidden="true"><use href="#right"/></svg></button>
+      <div id="touchTrial" hidden>
+        <div><b id="touchPrompt" role="status"></b><span id="touchProgress"></span></div>
+        <button id="stopTrial">结束</button>
+        <progress id="touchBar" value="0" max="10" aria-label="测试进度"></progress>
+      </div>
+    </div>
+    <div id="edge" hidden>
+      <button id="grip" title="显示控制栏" aria-describedby="gestureHelp" aria-controls="tools stats" aria-expanded="false">
+        <span><svg><use href="#handle"/></svg></span>
+      </button>
+      <div id="hint" hidden>轻点展开 · 向内滑返回</div>
+      <div id="fan" hidden aria-hidden="true">
+        <span data-choice="Home"><svg><use href="#home"/></svg>主屏</span>
+        <span data-choice="Back"><svg><use href="#back"/></svg>返回</span>
+        <span data-choice="Recent"><svg><use href="#recent"/></svg>最近</span>
+      </div>
+    </div>
+    <nav aria-label="手机控制栏" id="tools">
+      <button data-key="Back" title="返回 · Esc"><svg><use href="#back"/></svg>返回</button>
+      <button data-key="Home" title="主屏幕 · Home"><svg><use href="#home"/></svg>主屏</button>
+      <button data-key="Recent" title="最近任务 · End"><svg><use href="#recent"/></svg>最近</button>
+      <hr>
+      <button id="keyboardButton" title="输入文字" aria-expanded="false" aria-controls="composer"><svg><use href="#keyboard"/></svg>键盘</button>
+      <button id="moreButton" aria-controls="moreDialog"><svg><use href="#more"/></svg>更多</button>
+      <button id="full"><svg><use href="#expand"/></svg><span>全屏</span></button>
+    </nav>
+    <div id="stats">
+      <span id="size"></span><i></i>
+      <button id="fps" title="查看视频信息" aria-controls="infoDialog"><span id="liveCodec"></span><span id="fpsValue">– FPS</span></button><i></i>
+      <span id="rate">– Mbps</span><i></i>
+      <span title="浏览器到设备端的往返时间"><svg><use href="#signal"/></svg><span id="rtt">– ms</span></span>
+      <button id="mute" title="静音" hidden><svg><use href="#sound"/></svg></button>
+    </div>
+    <section id="composer" aria-label="输入文字" hidden>
+      <div class="edit-bar">
+        <textarea id="text" maxlength="1200" placeholder="在这里输入或粘贴" rows="1" aria-label="输入文字" aria-describedby="pasteHelp" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+        <button id="paste" title="发送到手机" disabled>发送</button>
+        <button id="done" title="关闭键盘"><svg><use href="#cross"/></svg></button>
+      </div>
+      <div class="edit-bar">
+        <span id="pasteHelp">发送会替换手机剪贴板并粘贴</span>
+        <button id="zoom" title="放大输入位置" aria-pressed="false" hidden><svg><use href="#zoomIn"/></svg></button>
+        <button data-key="Backspace" title="手机退格键"><svg><use href="#erase"/></svg></button>
+        <button data-key="Enter" title="手机回车键"><svg><use href="#enter"/></svg></button>
+      </div>
+    </section>
+    <div id="toast" role="status" hidden></div>
+    <div id="recovery" hidden>
+      <div class="recover-card">
+        <svg><use href="#signal"/></svg>
+        <b role="status"><span id="recoverLabel">正在恢复连接</span> <span id="retryCount"></span></b>
+        <button id="stopRetry">断开连接</button>
+      </div>
+    </div>
+  </main>
+
+  <dialog id="moreDialog" aria-labelledby="moreTitle">
+    <div class="sheet-title">
+      <h2 id="moreTitle">设备控制</h2>
+      <p><span id="moreDevice"></span> · <span id="moreCodec"></span></p>
+      <button class="close" aria-label="关闭"><svg><use href="#cross"/></svg></button>
+    </div>
+    <div class="actions">
+      <button data-key="VolumeDown" title="减小音量"><svg><use href="#volumeDown"/></svg>音量减</button>
+      <button data-key="VolumeUp" title="增大音量"><svg><use href="#volumeUp"/></svg>音量加</button>
+      <button data-action="notifications" title="通知栏"><svg><use href="#bell"/></svg>通知</button>
+      <button data-action="rotate" title="旋转设备"><svg><use href="#rotate"/></svg>转屏</button>
+      <button data-key="Power" title="电源键"><svg><use href="#power"/></svg>电源</button>
+    </div>
+    <div class="preferences">
+      <fieldset>
+        <legend>手柄位置</legend>
+        <div>
+          <label><input type="radio" name="side" value="left"><span>左侧</span></label>
+          <label><input type="radio" name="side" value="right" checked><span>右侧</span></label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>全屏范围</legend>
+        <div>
+          <label><input type="radio" name="fit" value="safe" checked><span>安全区</span></label>
+          <label><input type="radio" name="fit" value="edge"><span>到边缘</span></label>
+        </div>
+      </fieldset>
+      <label class="audio">横竖不同时侧转画面<input id="turn" type="checkbox" role="switch" aria-describedby="turnHelp"></label>
+      <p id="turnHelp">只调整本机显示，不旋转 Android 设备。</p>
+      <button id="reachButton">单手操作<span>长按侧边手柄</span></button>
+    </div>
+    <div class="sheet-links">
+      <button id="tuneButton" aria-controls="tuneDialog"><svg><use href="#sliders"/></svg>画质</button>
+      <button id="responseButton" aria-controls="responseDialog"><svg><use href="#signal"/></svg>测手感</button>
+      <button id="gestureGuide" aria-controls="guideDialog"><svg><use href="#guide"/></svg>手势指南</button>
+    </div>
+    <button id="endFull"><svg><use href="#disconnect-icon"/></svg>断开连接</button>
+  </dialog>
+  <dialog id="tuneDialog" aria-labelledby="tuneTitle">
+    <button class="close" aria-label="关闭"><svg><use href="#cross"/></svg></button>
+    <h2 id="tuneTitle">画质与编码</h2>
+    <p id="tuneLive"></p>
+    <form id="tune">
+      <fieldset><legend>画面质量</legend><div class="quality"></div></fieldset>
+      <label for="tuneCodec">视频编码<select name="codec" id="tuneCodec"></select></label>
+      <fieldset><legend>帧率上限</legend><div class="frame-rate"></div></fieldset>
+      <p id="tuneHint"></p>
+      <p role="alert" id="tuneError" hidden></p>
+      <button class="primary" id="applyTune" disabled>应用并重连</button>
+    </form>
+  </dialog>
+  <dialog id="responseDialog" aria-labelledby="responseTitle">
+    <button class="close" aria-label="关闭"><svg><use href="#cross"/></svg></button>
+    <h2 id="responseTitle">触控响应测试</h2>
+    <div id="testIntro">
+      <div class="target-preview" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+      <p>在 Android 上打开 wt-scrcpy 的「触控响应测试」。电脑接入时只需安装 wt-scrcpy APK，无需授权 Shizuku。</p>
+      <p>画面出现五个圆点后，点下方按钮。每次轻点中央的圆，等它变色再点下一次，共测 10 次。</p>
+    </div>
+    <div id="testResult" hidden>
+      <div class="sample-grid">
+        <div>触控中位数<strong id="touchMedian"></strong></div>
+        <div>最慢一次<strong id="touchMax"></strong></div>
+      </div>
+      <div id="touchSeries" aria-hidden="true"></div>
+      <div id="touchPhases">
+        <div>事件排队<strong id="touchDispatch"></strong></div>
+        <div>处理至绘制<strong id="touchDrawn"></strong></div>
+        <div>绘制至页面<strong id="touchCommit"></strong></div>
+      </div>
+      <p id="touchCount"></p>
+    </div>
+    <p id="testNotice" role="status" hidden></p>
+    <p class="fine">从触摸事件到页面读出变色，分段显示中位数。排队时间缺失时从处理触摸算起。不含触摸硬件和屏幕刷新。仅在测试时本地读取五个色点，不保存画面。</p>
+    <button class="primary" id="beginTrial">开始测试</button>
+  </dialog>
+  <dialog id="infoDialog" aria-labelledby="infoTitle">
+    <button class="close" aria-label="关闭"><svg><use href="#cross"/></svg></button>
+    <div class="info-switch">
+      <button id="infoTitle" aria-controls="videoPanel" aria-pressed="true">视频</button>
+      <button id="motionTab" aria-controls="motionPanel" aria-pressed="false">流畅度</button>
+      <button id="healthTab" aria-controls="healthPanel" aria-pressed="false">链路</button>
+    </div>
+    <section id="videoPanel">
+    <div class="measurements">
+      <dl class="details">
+        <dt>编码格式</dt><dd id="videoFormat"></dd>
+        <dt>画面尺寸</dt><dd id="videoDimensions"></dd>
+        <dt>安卓编码器</dt><dd id="encoderKind"></dd>
+        <dt>编码器名称</dt><dd id="encoderName"></dd>
+        <dt>浏览器解码</dt><dd id="decoderMode"></dd>
+        <dt>帧率上限</dt><dd id="fpsCap"></dd>
+        <dt>接收 / 解码 / 绘制</dt><dd id="pipeline"></dd>
+      </dl>
+      <dl class="details">
+        <dt>画面更新估计</dt><dd id="refreshRate"></dd>
+        <dt>连接方式</dt><dd id="route"></dd>
+        <dt>控制往返时间</dt><dd id="gatewayRtt"></dd>
+        <dt data-relay hidden>浏览器 ↔ 中继</dt><dd data-relay id="browserRtt" hidden></dd>
+        <dt data-relay hidden>中继 ↔ 设备端</dt><dd data-relay id="deviceRtt" hidden></dd>
+        <dt>声音 / 缓冲</dt><dd id="soundInfo"></dd>
+      </dl>
+    </div>
+    <p><span data-relay hidden>两段往返取自同一次控制消息，不含画面编解码。</span>浏览器自行决定是否启用硬件解码。画面更新按浏览器刷新回调中看到的新帧统计，静止时帧率会下降。</p>
+    </section>
+    <section id="motionPanel" hidden>
+      <div>
+        <div id="motionMode" hidden>
+          <span></span><button id="motionSwitch"></button>
+        </div>
+        <div id="flow">
+          <span>采集<b id="sourceFps"></b></span><span>接收<b id="inFps"></b></span>
+          <span>解码<b id="decodedFps"></b></span><span>绘制<b id="drawFps"></b></span>
+        </div>
+      </div>
+      <div class="motion-chart">
+        <div class="motion-plot">
+          <svg class="trace" viewBox="0 0 304 82" preserveAspectRatio="none" aria-hidden="true">
+            <path d="M0 7H304M0 41H304M0 75H304"/>
+            <path id="captureTrend" vector-effect="non-scaling-stroke"/>
+            <path id="drawTrend" vector-effect="non-scaling-stroke"/>
+            <path id="changeMarks" vector-effect="non-scaling-stroke"/>
+            <path id="slowMarks" vector-effect="non-scaling-stroke"/>
+            <g id="sampleCursor" hidden>
+              <line y1="3" y2="76" vector-effect="non-scaling-stroke"/>
+              <circle r="4"/>
+            </g>
+          </svg>
+          <input type="range" id="motionRange" min="-1" step="1" aria-label="查看测量时段" hidden>
+        </div>
+        <div class="trace-caption">
+          <span>采集 / 绘制 · FPS</span><span id="motionWindow"></span>
+          <button id="gapPick" hidden>定位最长间隔</button>
+        </div>
+      </div>
+      <div id="motionReadings" class="motion-readings" tabindex="0" role="region" aria-label="流畅度读数">
+        <div id="framePair" hidden>
+          <div id="pairAt"></div>
+          <span>设备交帧<b id="hostGap"></b></span>
+          <span>浏览器接收<b id="receiveGap"></b></span>
+          <span>绘制<b id="drawGap"></b></span>
+        </div>
+        <p id="motionHelp">点「测 30 秒」，再触碰画面开始。可滑动任意应用或点安卓版的流畅度测试。画面静止时帧率会下降。</p>
+        <dl class="details">
+          <dt>目标 / 收到的码率</dt><dd id="targetActual"></dd>
+          <dt>长边上限 / 实收</dt><dd id="motionEdges"></dd>
+          <dt id="limitLabel">调整次数</dt><dd id="limitChanges"></dd>
+          <dt id="changeLabel" hidden>最近调整</dt><dd id="changeReason" hidden></dd>
+          <dt id="queueLabel">采集排队估计</dt><dd id="captureQueue"></dd>
+          <dt id="runUpdatesLabel" hidden>画面更新估计</dt><dd id="runUpdates" hidden></dd>
+          <dt>绘制间隔 · P95</dt><dd id="gapTail"></dd>
+          <dt id="runMaxLabel" hidden>最长绘制间隔</dt><dd id="runMax" hidden></dd>
+          <dt>间隔超 100 ms</dt><dd id="slowGaps"></dd>
+          <dt id="runGapsLabel" hidden>声音间断 / 最长</dt><dd id="runGaps" hidden></dd>
+        </dl>
+      </div>
+      <div class="sheet-links">
+        <button id="motionTune" aria-controls="tuneDialog">调画质</button>
+        <button id="measureMotion">测 30 秒</button>
+        <button id="motionSave">导出指标</button>
+      </div>
+    </section>
+    <section id="healthPanel" hidden>
+      <div class="sample-grid">
+        <div>控制往返 · P50<strong id="medianRtt"></strong></div>
+        <div>控制往返 · P95<strong id="tailRtt"></strong></div>
+      </div>
+      <svg class="trace" viewBox="0 0 304 64" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M0 6H304M0 32H304M0 58H304"/>
+        <polyline id="trend" vector-effect="non-scaling-stroke"/>
+        <circle id="latest" cx="300" cy="58" r="3.5"/>
+      </svg>
+      <div class="trace-caption"><span id="sampleWindow"></span><span id="latestRtt"></span></div>
+      <dl class="details">
+        <dt>首帧就绪</dt><dd id="firstFrameTime"></dd>
+        <dt>至画布 · P50 / P95</dt><dd id="drawTime"></dd>
+        <dt>声音 / 缓冲</dt><dd id="audioQueue"></dd>
+        <dt id="audioGapLabel">声音间断 / 最长</dt><dd id="audioGaps"></dd>
+        <dt>画面修复请求</dt><dd id="repairs"></dd>
+        <dt>触控实测 · P50</dt><dd id="touchReading"></dd>
+      </dl>
+      <b id="advice"></b>
+      <p>取最近 30 次往返和 720 帧。传输至绘制从设备端收到编码帧算起，未计入采集、编码和屏幕刷新。上下行不对称会影响估计。</p>
+      <div class="sheet-links">
+        <button id="openTrial" aria-controls="responseDialog">测手感</button>
+        <button id="saveStats">导出指标</button>
+      </div>
+    </section>
+  </dialog>
+  <dialog id="guideDialog" aria-labelledby="guideTitle">
+    <div class="guide-head">
+      <button class="close" aria-label="关闭"><svg><use href="#cross"/></svg></button>
+      <h2 id="guideTitle">使用指南</h2>
+    </div>
+    <section id="installGuide">
+      <h3>在 iPhone 上全屏使用</h3>
+      <ol>
+        <li><svg><use href="#share"/></svg>在 Safari 菜单中轻点“共享”。</li>
+        <li><svg><use href="#plus"/></svg>选择“添加到主屏幕”。没看到时，先点“查看更多”。</li>
+        <li><svg><use href="#expand"/></svg>打开“作为网页 App 打开”，轻点“添加”，从主屏幕启动。</li>
+      </ol>
+    </section>
+    <section id="networkCheck">
+      <div><h3>网络自检</h3><button id="runCheck" aria-controls="checkTimes checkNote">检查连接</button></div>
+      <dl id="checkTimes" hidden>
+        <dt id="checkRoute"></dt><dd id="configTime"></dd>
+        <dt id="checkPort"></dt><dd id="handshake"></dd>
+      </dl>
+      <p id="checkNote" role="status">检查网页配置和 WebTransport。无需密钥，不会启动投屏。</p>
+    </section>
+    <h3>全屏手势</h3>
+    <p id="gestureHelp">轻点侧边手柄展开控制栏，上下拖动可移位。向内滑动后松手返回，斜向上回主屏，斜向下看最近任务。滑回手柄可取消。</p>
+    <p>竖屏全屏时，长按侧边手柄把画面缩到惯用手一侧。轻点空白处或再次长按即可还原。</p>
+    <p>在“更多”中切换左右手柄和安全区。延伸到边缘时，摄像头或系统手势条可能会挡住部分内容。</p>
+    <h3>准备手机</h3>
+    <p>用电脑时，连接 USB 并在 Android 上允许调试。用 wt-scrcpy 安卓版时，授权 Shizuku 并启动连接。使用云端中继时，先让设备端上线。</p>
+    <h3>建立连接</h3>
+    <p>在这里粘贴浏览器连接密钥。设备密钥只用于手机或电脑连接中继。手机默认流畅，桌面默认均衡，需要看清小字时可选择高清。</p>
+    <h3>画面与全屏</h3>
+    <p>自动模式优先硬件编解码。帧率选自动时，两端能力匹配会请求 120 FPS，其余情况请求 60 FPS。点设备名或帧率可查看当前设置和实际速率。</p>
+    <h3>触控与键盘</h3>
+    <p>点击、长按、滑动和双指缩放都能直接操作。鼠标右键返回，滚轮滚动。按 Esc 返回、Home 回到主屏幕、End 查看最近任务。</p>
+    <p>选中手机输入框，点键盘输入文字。点放大镜查看刚才触摸的位置，拖动边上的滑块可上下移动视野。</p>
+    <p>开启设备声音时，部分手机会停止本机播放。</p>
+    <h3>连接要求</h3>
+    <p>使用 Safari 26.4 或更新版本，或支持 WebTransport 和 WebCodecs 的浏览器。外网连接需要可信 HTTPS 证书，且 TCP、UDP 端口均可达。</p>
+  </dialog>
+</body>
+</html>

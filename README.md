@@ -1,0 +1,173 @@
+# wt-scrcpy
+
+**English** · [简体中文](README.zh-CN.md) · [Design](docs/design.md) · [Security](SECURITY.md) · [Changes](CHANGELOG.md)
+
+Control your Android phone from Safari or Chrome. A [modified capture server](capture/scrcpy-5.2.patch) based on [scrcpy 5.2](https://github.com/Genymobile/scrcpy/releases/tag/v5.2) captures the screen and optional device audio. WebTransport carries media and input. **No public IP at home is required.** Have the phone connect to your relay on its own, or connect over USB to an always-on computer.
+
+[**Download v0.3.0**](https://github.com/LiuTangLei/wt-scrcpy/releases/tag/v0.3.0) · [Android APK](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.3.0/wt-scrcpy-v0.3.0-android.apk) · [APK signer](SECURITY.md#android-release-identity) · [Checksums](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.3.0/SHA256SUMS)
+
+Each relay handles one Android phone and one operator at a time. Automatic mode prefers hardware codecs. H.265, AV1 and H.264, capture limits up to 120 FPS, AAC playback, multi-touch and an immersive phone interface are supported.
+
+<p align="center">
+  <img src="docs/connect.png" width="31%" alt="Select quality, codec, FPS, audio and full screen">
+  <img src="docs/controls.png" width="31%" alt="Full-screen view with the handle, live counters and navigation controls">
+  <img src="docs/sheet.png" width="31%" alt="Device controls, handle position, safe area and local rotation">
+</p>
+
+The mobile preview uses a synthetic video stream. Its counters reflect the demo. [One hand](docs/reach.png) · [Desktop view](docs/desktop.png) · [iPhone setup and gestures](#full-screen-on-iphone)
+
+## Choose how to connect
+
+| Situation | On the Android side | On the iPhone |
+| --- | --- | --- |
+| Unattended home behind NAT or CGNAT | Connect over USB to a computer running `-connect` | Open [your own domain](docs/relay.md) |
+| No computer nearby, someone can restart sharing after a reboot | Install the APK on Android 11+ and authorize Shizuku | Open [the relay page](docs/relay.md) |
+| Both ends can reach each other on a private network or VPN | Run a direct gateway on a computer with USB | Open the [gateway HTTPS origin](#use-safari-on-another-device) |
+
+**[Set up a cloud relay and Nginx →](docs/relay.md)** · Only outbound UDP is needed at home during a session. An existing Nginx instance can serve HTTPS on TCP 443 while the relay serves WebTransport on UDP 8443. Use a server you trust. The relay terminates both encrypted connections and has access to the screen, sound and controls.
+
+The browser needs no install. The APK is for the Android phone being controlled. With USB, the APK is optional and provides a touch response test. Windows builds have no Authenticode signature and macOS builds are not notarized. [Build from source](#build-from-source) if you prefer.
+
+## Try a direct connection on a computer
+
+1. Install [Android SDK Platform Tools](https://developer.android.com/tools/releases/platform-tools) on the gateway computer. Enable USB debugging and [authorize this computer](https://developer.android.com/tools/adb#Enabling) on an Android device you own or administer.
+2. Choose the release ZIP for the **gateway** computer. Choose `darwin` for macOS, `linux` or `windows`. Choose `arm64` for Apple silicon and other ARM64 hosts, `amd64` for Intel or AMD x64. Compare its SHA-256 with `SHA256SUMS`. Extract the entire directory, keeping `wt-server-v5.2.jar` beside the executable.
+3. Open a terminal inside it and run the commands below. On Windows use `.\wt-scrcpy.exe` in PowerShell. If more than one device is authorized, pass `-serial SERIAL` to both gateway commands.
+
+```sh
+adb devices
+./wt-scrcpy -check
+./wt-scrcpy
+```
+
+4. On **the same computer**, open [http://127.0.0.1:8787](http://127.0.0.1:8787), paste the temporary access key printed in the terminal and press **Connect**. Choose **Disconnect** to end control and Ctrl+C to stop the gateway. Each start generates a new key unless a key file is supplied.
+
+The local page uses a loopback-only HTTP listener and pins a short-lived certificate for WebTransport. Keep the exact numeric address. For a phone, tablet or another computer follow the HTTPS instructions below.
+
+## Use Safari on another device
+
+Use a browser that implements [WebTransport](https://www.w3.org/TR/webtransport/) over HTTP/3, datagram writers, WebCodecs and an OffscreenCanvas in a dedicated worker. Audio also needs AAC decoding and AudioWorklet. Start with [Safari 26.4 or later](https://webkit.org/blog/17862/webkit-features-for-safari-26-4/) or recent Chrome. Capabilities vary with the OS and hardware.
+
+With a [cloud relay](docs/relay.md), open its page, enter the **browser key** and proceed to the iPhone full-screen instructions.
+
+### Connect directly on a private network
+
+Use a hostname that resolves to the gateway and a TLS certificate trusted by the browser. The example below uses **TCP and UDP** on the same external port. A proxy that forwards only HTTP requests will serve the page but fail to carry the session. Keep ADB private.
+
+Run the following from the unpacked directory. Replace the example origin and file paths. `-generate-token` creates the file once and refuses to overwrite it. Store it in a private directory and read the key there to enter it in the browser.
+
+```sh
+./wt-scrcpy -generate-token access.key
+./wt-scrcpy -listen 0.0.0.0:8443 \
+  -origin https://phone.example.com:8443 \
+  -cert /path/to/fullchain.pem -key /path/to/private.key \
+  -token-file access.key
+```
+
+Open the exact HTTPS origin you supplied. Use lowercase hostnames. Omit paths, trailing slashes and the default `:443` port. The example binds all IPv4 interfaces. Restrict access with a firewall or bind to a private address. Anyone with the key and network access can operate the phone. Read the [security model](SECURITY.md) before exposing a listener.
+
+### Full screen on iPhone
+
+Small touchscreens default to Fast, automatic FPS and full screen. In Safari, tap **Share**. Expand the list if needed and choose **Add to Home Screen**. Enable **Open as Web App**, tap **Add**, then launch from the Home Screen and connect. This removes Safari’s address bar. iOS may keep its status bar and home indicator visible. [Apple's illustrated instructions](https://support.apple.com/guide/iphone/iphea86e5236/ios)
+
+Tap the handle for controls. Start a swipe on the handle and release to navigate. Gestures that start on the picture go directly to Android.
+
+| Handle gesture | Result |
+| --- | --- |
+| Swipe inward | Back |
+| Swipe diagonally inward and up | Home |
+| Swipe diagonally inward and down | Recent apps |
+| Slide back to the handle | Cancel the selection |
+| Drag vertically | Move the handle. Use **More** to switch sides. |
+
+The default safe area leaves room for the camera cutout and home indicator. **More → Full screen → To edges** uses all available space, including areas that system overlays can obscure. Both modes preserve the original aspect ratio. If portrait lock makes a landscape video too small, enable **Turn video to match screen**. This turns the local image and maps touches back to Android without rotating the phone. When a portrait video leaves enough room in landscape, the controls and status move into the empty margins.
+
+## Controls
+
+| Action | Gesture or shortcut |
+| --- | --- |
+| Tap, hold, drag, pinch | Use one or more fingers directly on the screen. If a drag stops with the finger still down, the browser sends the position once more after 32 ms to cover a lost packet. A drag can continue across a resolution change when the picture keeps its shape. A mouse supports click, drag and wheel scrolling. |
+| Back, Home, Recents | Toolbar, or Esc / Home / End when the browser passes the key through. Right-click also goes back. |
+| Send text | Focus an Android field, tap **Type**, enter text and tap **Send** or use ⌘/Ctrl + Enter. Sending replaces the Android clipboard and pastes. Closing the bar clears the unsent draft. |
+| Read small text while typing | Tap the Android input field before opening **Type**. If the keyboard shrinks the picture, tap the magnifier to fill the width around your last touch. Move the side slider to see other rows. Tap the magnifier again to fit the picture. |
+| Reach the top with one thumb | Hold the side handle in portrait full screen to bring the image down to that side. Tap the empty area or hold again to restore. |
+| Adjust a live session | **More → Quality** shows the current resolution and long-edge limit. Changing presets keeps control and audio connected. Under network or encoder pressure, higher settings take effect gradually as delivery stabilizes. Changing the codec or FPS limit restarts capture and retains full screen and mute settings. |
+| Backspace and Enter | The buttons below the input send these keys to Android. Esc closes the input bar. A hardware keyboard also supports arrows and printable ASCII. |
+| Rotate Android, open notifications, change volume or power | Open **More**. Tap outside or drag down on the title to dismiss. |
+| Move keyboard focus | Tab and Shift+Tab navigate the browser controls. Use Enter or Space to open the handle in full screen. |
+| Hide controls | Tap the handle or interact with the picture. |
+| End a session | Use **More → Disconnect** or the header button outside full screen. An interrupted gesture or a lost connection cancels the touch on Android to avoid committing a tap. The same page can reconnect twice, keeping the sound and display choices. You can cancel at any time. |
+| Inspect playback | Tap the device name, FPS or immersive status bar for first-frame time, codecs, frame counters, both relay legs, audio buffering and interruptions. |
+| Switch language | Choose English or 中文 before connecting. `?lang=en` and `?lang=zh` also work. |
+
+After a successful connection, this browser remembers video choices and whether to start in full screen. The side handle, rotation and safe-area settings also stay on this browser. The app keeps keys and drafts out of local storage. When the browser reports that the page is hidden, the host keeps sending video for 1.5 seconds to cover brief app switches, then pauses video uploads. Android capture and any enabled audio continue while the session is active. Touch resumes once the device confirms the picture is current.
+
+**Audio** is opt-in. It forwards Android output to the browser as stereo AAC at 48 kHz. On [Android 11](https://github.com/Genymobile/scrcpy/blob/v5.2/doc/audio.md) unlock the phone before connecting. Earlier releases lack audio capture. Some apps restrict capture and the phone may stop playing locally. The mute button affects browser playback. Disconnect and reconnect with Audio off to stop capture. Microphone input is outside this release.
+
+For single-packet loss protection, each audio datagram repeats the preceding frame when it fits. Allow about 0.26 Mbit/s for sound on each network leg plus transport overhead. The on-screen Mbps counter covers video only.
+
+## Tune responsiveness
+
+| Preset | Maximum long edge | 60 FPS target | 120 FPS target |
+| --- | ---: | ---: | ---: |
+| Fast | 1024 px | 2 Mbps | 3 Mbps |
+| Balanced | 1600 px | 4 Mbps | 6 Mbps |
+| Detail | 2160 px | 12 Mbps | 18 Mbps |
+
+Start with **Fast + Auto**. Both video menus flag formats the browser cannot decode before you connect. The actual size and Android encoder are checked during connection. The gateway ranks encoders reported by Android and the browser's supported codecs. On Android 10 and later, a hardware encoder gets priority when its [performance points](https://developer.android.com/media/optimize/performance/codec) cover the requested size and FPS. With equivalent hardware paths it prefers HEVC, then AV1, then AVC. If Android only offers software encoders, AVC usually costs less CPU. You can explicitly select a codec.
+
+Before the first picture, Auto can try another mutually supported format if Android fails to start the selected encoder or the browser cannot decode its output. Each format gets one attempt. A manual choice stays fixed. The session shows the active format and includes the time spent on failed attempts in the first-frame reading.
+
+Automatic FPS requests 120 only when Android reports a hardware encoder and the browser accepts a hardware preference or reports smooth, power-efficient playback. Otherwise it requests 60. [WebCodecs hardware preferences](https://www.w3.org/TR/webcodecs/#hardware-acceleration) are hints. A 120 FPS setting caps the requested rate. Actual output depends on motion, capture, encoding, network capacity, decoding, refresh rate and power settings.
+
+If interaction feels slow, try Fast at 60 FPS. Check **In / Decode / Draw** and **Refresh estimate** while moving content. A static phone produces fewer frames. Control RTT measures a round trip to the device host. Relayed sessions also show each leg. Physical touch-to-display latency includes capture, encoding, decoding and display time. See [design and limitations](docs/design.md).
+
+### Keep motion smooth
+
+Presses, lifts and text share a reliable input stream. Losing a heartbeat no longer makes a tap wait for its retransmission. About 18 ms after a press or lift, the client sends one extra copy by datagram. It can fill only the next gap in the command sequence. A delayed original cannot trigger it again. Motion and delivery feedback use datagrams. While a finger is down, the browser confirms it every 50 ms. After 400 ms without a valid confirmation, the host cancels the gesture. You can [measure input during a short outage](CONTRIBUTING.md#measure-input-during-packet-loss) and check the final drag position locally.
+
+The table gives the starting budgets. The media worker receives, decodes and draws independently of the page controls. During motion it sends delivery counters up to 20 times a second. On either relay leg, rising QUIC round-trip times or a shrinking send window after loss can trigger an earlier response. If the network falls behind, wt-scrcpy asks the Android encoder for fewer bits first. Sustained pressure can reduce the long edge after you lift your fingers. The selected FPS limit stays in place. As the link clears, the browser times three consecutive key frames to help restore detail faster without sending a separate speed test. Both frame rates can drop to a video target of 550 kbps on a very slow link. Text may look softer at that rate. The actual stream can exceed a target or fall short of the selected size.
+
+Text can look fuzzy just after a rapid scroll. When Android repeats the last picture and the link has its full bitrate budget, the host can request one fresh key frame to sharpen the text. This keeps the current resolution and leaves active touches alone. If the encoder had to drop resolution, you can keep reading. Once the 45-second hold ends and delivery is healthy, the host can restore detail one step at a time even on a still page. The browser waits for 2.5 seconds without touch, keyboard or toolbar input before requesting this change.
+
+If frames wait too long for the encoder, even a fast network can feel slow. **Est. capture queue** measures extra waiting since a recent low point. Persistent delays can reduce resolution independently of network speed. At the lowest setting (512 px), supported software encoders keep only the newest waiting image. Small text may soften. Switch to **Auto** to give hardware encoders priority.
+
+1. Tap the FPS readout and choose **Motion**. Compare source, received, decoded and drawn FPS while scrolling. The chart retains up to 30 one-second samples. **Link** shows round trips and the estimated time from an encoded frame at the host to canvas.
+2. To measure the input path, open **Touch response test** in the Android APK. This screen also works with a USB gateway without starting Shizuku. Choose **More → Touch test** in the browser, then tap the center ten times. Each bar shows how long the event waited in the browser, the time from handling it to drawing in the worker and the interval until the page can read the new color. It excludes touchscreen hardware and physical display refresh.
+3. In the browser choose **FPS → Motion → Test 30 s**. Your first touch or scroll on the remote screen starts the clock. Use any app, or use that first tap to start the **30-second motion test** in the Android APK. The timer lets touches pass through. Keep the page in the foreground.
+4. Tap **View results** when the timer finishes. After the button disappears, the result remains in **FPS → Motion**. Tap **Longest gap** or drag across the graph. Blue ticks show when the browser learned of a quality change. Select one to see the most recent trigger in that interval. Orange marks show samples with draw gaps over 100 ms. Compare the spacing of the same two frames at the device host, on arrival and at draw time. The numbers do not add up to total latency. For example, a gap of 8 ms at the host, 110 ms on arrival and 113 ms at draw time suggests checking the network. Idle screens can also produce long gaps.
+5. Choose **Averages** for the full run. **Go live** and **Show test** switch between views. With audio on, you can see the number and length of interruptions. Before changing settings or disconnecting, use **Export metrics** to save a local JSON report. It includes the frame intervals, audio discard and recovery counts per sample, and reasons for discards over the session. A discard may have no audible effect. The file excludes frames, keys, hostnames and device names.
+
+You can also [measure the browser pipeline without a phone](CONTRIBUTING.md#measure-the-video-path) using a generated H.264, H.265 or AV1 sequence and AAC audio. The report separates decoding, drawing and refresh callbacks. The [bandwidth and packet loss tests](CONTRIBUTING.md#measure-a-bandwidth-drop) show how long the picture stalls and how the encoder budget recovers.
+
+**Upgrading**. Update the relay, browser page, device host and capture server together. The `/device/v4` link separates reliable input from periodic probes and sends time-limited contact updates in datagrams. Reload the page or reopen the Home Screen app after replacing the host.
+
+## Troubleshooting
+
+| Symptom | First check |
+| --- | --- |
+| No device, unauthorized or offline | Unlock Android, authorize USB debugging, check `adb devices` and re-run `-check`. |
+| Page opens, connection fails | Open **Guide → Run test** before entering the key. Check the page origin, certificate chain and the UDP port shown. Try a direct link to the gateway. |
+| Device busy | Disconnect the other session. Each gateway accepts one active operator. |
+| Unsupported codec or a black screen | Try Auto or H.264 with Fast. Protected Android surfaces may stay black. |
+| No sound | Enable Audio before connecting, unlock Android and tap Play audio if the browser suspended playback. |
+| Server checksum mismatch | Replace the file from the matching release or pass `-server PATH` to a verified copy. |
+
+## Build from source
+
+Use the Go version in [go.mod](go.mod). To build the capture server for USB or the APK, install Python 3.9+, Git, JDK 21 and the [Android SDK](docs/android.md#build) with platform 37.0 and build tools 37.0.0. Set `ANDROID_HOME`. The relay alone needs only Go. The same executable runs the USB gateway and cloud relay. The web client is embedded and needs no JavaScript build step. For the APK, see [Android builds](docs/android.md).
+
+```sh
+python3 scripts/build_server.py
+go build -trimpath -o wt-scrcpy .
+./wt-scrcpy -version
+./wt-scrcpy -check
+```
+
+USB modes verify the server's SHA-256. Keep the matching JAR next to the executable. The build script verifies the upstream source archive, applies the patch and verifies the result. For an offline build, pass `--source /path/to/scrcpy-5.2.tar.gz` to the script. The offline `-check` validates local configuration, ADB selection and server file in USB modes, or the origin, certificate and two keys on a relay. The first connection exercises the actual encoder and network.
+
+See [contributing](CONTRIBUTING.md) for browser and gateway tests and [release instructions](docs/releasing.md) for checksums and packaging.
+
+## License
+
+[Apache-2.0](LICENSE). wt-scrcpy is independent and has no official affiliation with Genymobile. Thanks to the [scrcpy](https://github.com/Genymobile/scrcpy), [quic-go](https://github.com/quic-go/quic-go) and [webtransport-go](https://github.com/quic-go/webtransport-go) contributors. See [NOTICE](NOTICE) and [scrcpy's license](licenses/scrcpy.txt).

@@ -1,0 +1,518 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"sync/atomic"
+	"time"
+
+	wt "github.com/quic-go/webtransport-go"
+)
+
+// scrcpy 5.2 uses three high bits in the first byte of a 12-byte BE
+// record. A session record carries two dimensions instead of PTS/length.
+const (
+	sessionFlag byte = 0x80
+	configFlag  byte = 0x40
+	keyFlag     byte = 0x20
+	maxPacket        = 8 << 20
+)
+
+type videoSource struct {
+	codec         string
+	width, height uint16
+	config        []byte
+	queue         captureQueue
+	tail          motionTail
+}
+
+// A nil record with no error begins a new capture session. Surface
+// creation and the first usable picture can be far apart.
+func (v *videoSource) next(r io.Reader) ([]byte, bool, error) {
+	var h [12]byte
+	for {
+		if _, err := io.ReadFull(r, h[:]); err != nil {
+			return nil, false, err
+		}
+		if h[0]&sessionFlag != 0 {
+			w, height := be.Uint32(h[4:]), be.Uint32(h[8:])
+			if w == 0 || height == 0 || w > 8192 || height > 8192 {
+				return nil, false, errors.New("invalid video dimensions")
+			}
+			v.width, v.height = uint16(w), uint16(height)
+			v.config = nil
+			v.queue = captureQueue{}
+			v.tail = motionTail{}
+			return nil, false, nil
+		}
+		n := int(be.Uint32(h[8:]))
+		if n <= 0 || n > maxPacket || v.width == 0 {
+			return nil, false, errors.New("invalid video packet")
+		}
+		if h[0]&configFlag != 0 {
+			if n > 64<<10 {
+				return nil, false, errors.New("oversized video configuration")
+			}
+			v.config = make([]byte, n)
+			if _, err := io.ReadFull(r, v.config); err != nil {
+				return nil, false, err
+			}
+			continue
+		}
+		key := h[0]&keyFlag != 0
+		// Reserve space in front of the payload so even large IDRs only need
+		// one allocation. Both lanes must be independently decodable.
+		const maxName = 48
+		var prefix []byte
+		reserve := 12
+		if key {
+			if v.codec != "av1" {
+				prefix = v.config
+			}
+			reserve += 13 + maxName + len(prefix)
+		}
+		buf := make([]byte, reserve+n)
+		payload := buf[reserve:]
+		if _, err := io.ReadFull(r, payload); err != nil {
+			return nil, false, err
+		}
+		var name string
+		if key {
+			params := v.config
+			if v.codec != "av1" {
+				if len(params) == 0 {
+					params = payload
+				}
+				if bytes.HasPrefix(payload, prefix) {
+					prefix = nil
+				}
+			}
+			var err error
+			name, err = codecString(v.codec, params)
+			if err != nil {
+				return nil, false, err
+			}
+			if len(name) > maxName {
+				return nil, false, errors.New("codec identifier too long")
+			}
+		}
+		start := reserve - 12 - len(prefix)
+		frame := buf[start:]
+		copy(frame, h[:])
+		frame[0] &= 0x1f
+		be.PutUint32(frame[8:], uint32(n+len(prefix)))
+		copy(frame[12:], prefix)
+		if key {
+			start -= 13 + len(name)
+			buf[start+12] = byte(len(name))
+			copy(buf[start+13:], name)
+		}
+		return buf[start:], key, nil
+	}
+}
+
+// scrcpy asks MediaCodec to repeat a still picture every 100 ms. Look for
+// two such intervals after a run of motion, using Android presentation
+// timestamps so that a delayed network read cannot look like a stop.
+type motionTail struct {
+	fast     int
+	repeated bool
+}
+
+func (m *motionTail) ended(deltaUS int64, key bool) bool {
+	const motion = 12
+	if deltaUS > 0 && deltaUS <= 50_000 {
+		m.fast = min(m.fast+1, motion)
+		m.repeated = false
+	} else if !key && deltaUS == 100_000 {
+		second := m.repeated
+		*m = motionTail{repeated: m.fast == motion}
+		return second
+	} else {
+		*m = motionTail{}
+	}
+	return false
+}
+
+type videoFrame struct {
+	group    uint32
+	key      bool
+	data     []byte
+	captured time.Time
+}
+
+// Compare intervals, never absolute clocks. If Android presentation times
+// advance more slowly than encoded frames reach the host, their difference
+// estimates added delay in capture, encoding and the local device connection.
+type captureQueue struct {
+	arrival    time.Time
+	pts, extra int64
+}
+
+func (q *captureQueue) sample(now time.Time, pts int64) int64 {
+	elapsed := now.Sub(q.arrival).Microseconds()
+	advance := pts - q.pts
+	// A long wait followed by a small step in presentation time is
+	// evidence of a stalled encoder. Preserve it during motion only.
+	gap := elapsed > 1_000_000 || elapsed > 250_000 && advance > 50_000
+	if q.pts <= 0 || advance <= 0 || advance > 250_000 || gap {
+		q.extra = 0
+	} else {
+		// Let the baseline follow slow clock drift. A late burst that
+		// catches up restores the baseline instead of counting twice.
+		q.extra = max(0, q.extra+elapsed-advance-elapsed/1000)
+	}
+	q.arrival, q.pts = now, pts
+	return q.extra
+}
+
+// Video is presented as soon as it decodes. Use a session-local time for its
+// WebCodecs timestamp, independent of device clocks and encoder restarts.
+// Publish even a frame we skip: the last frame on an idle screen can be lost.
+type videoClock struct {
+	start         time.Time
+	latest        atomic.Int64
+	hideAt        atomic.Int64 // 0 visible, >0 cutoff in µs, -1 skipped video
+	refine        atomic.Int64
+	captureUS     atomic.Int64
+	longEdge      atomic.Uint32
+	frames, drops atomic.Uint64
+	flush         atomic.Bool
+	pressure      chan uint32
+	paced         atomic.Uint32
+	relayed       atomic.Bool
+	audio         bool
+	windowRate    atomic.Uint32
+	broken        atomic.Uint32
+	group         atomic.Uint32
+}
+
+// A loss on either outgoing media hop can constrain the same stream.
+// Consume the smaller estimate once, at the next delivery report.
+func (v *videoClock) recordWindow(rate uint32) {
+	if rate == 0 || rate > maxWindowRate {
+		return
+	}
+	for {
+		old := v.windowRate.Load()
+		if old != 0 && old <= rate || v.windowRate.CompareAndSwap(old, rate) {
+			return
+		}
+	}
+}
+
+func (v *videoClock) drop(group uint32) {
+	v.drops.Add(1)
+	// Capture and write deadlines can report drops out of order.
+	// Keep the newest group until the next delivery report.
+	for {
+		old := v.broken.Load()
+		if group <= old || v.broken.CompareAndSwap(old, group) {
+			return
+		}
+	}
+}
+
+func (v *videoClock) needsKey() bool {
+	group := v.broken.Swap(0)
+	return group != 0 && group == v.group.Load()
+}
+
+func (v *videoClock) mark(record []byte, at time.Time) int64 {
+	us := max(at.Sub(v.start).Microseconds(), v.latest.Load()+1)
+	be.PutUint64(record, uint64(us))
+	v.frames.Add(1)
+	v.latest.Store(us)
+	return us
+}
+
+// Keep brief app switches warm. A visible probe only needs to repair
+// the stream if the reader actually suppressed part of a prediction chain.
+func (v *videoClock) visibility(hidden bool, now time.Duration) string {
+	if hidden {
+		v.hideAt.CompareAndSwap(0, (now + 1500*time.Millisecond).Microseconds())
+		return ""
+	}
+	if v.hideAt.Swap(0) != -1 {
+		return ""
+	}
+	// A sync request needs another input frame. Restart a still capture
+	// instead if it changed in the background and has since gone quiet.
+	if now.Microseconds()-v.latest.Load() > 150_000 {
+		return "refresh"
+	}
+	return "sync"
+}
+
+// Always drain ADB. Otherwise a slow QUIC write makes stale frames accumulate
+// inside the device and TCP buffers even if the browser decoder is idle.
+func readVideo(ctx context.Context, r io.Reader, codec string, q chan videoFrame, clock *videoClock) error {
+	v := videoSource{codec: codec}
+	var group uint32
+	skip := true
+	for {
+		data, key, err := v.next(r)
+		if err != nil {
+			return err
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if data == nil {
+			// Even a same-size reset invalidates the picture. Advance the
+			// minimum marker by one tick without counting a captured frame.
+			// The browser can now detect a missing first picture on a live
+			// control connection, and the next key starts its own group.
+			clock.latest.Add(1)
+			skip = true
+			continue
+		}
+		captured := time.Now()
+		frame := data
+		if key {
+			frame = data[13+int(data[12]):]
+			clock.longEdge.Store(uint32(max(v.width, v.height)))
+			group++
+			clock.group.Store(group)
+			be.PutUint32(data, group|1<<31)
+			be.PutUint32(data[4:], uint32(v.width))
+			be.PutUint32(data[8:], uint32(v.height))
+			skip = false
+			// A queued frame from the previous GOP cannot improve freshness.
+			for len(q) > 0 {
+				select {
+				case <-q:
+				default:
+				}
+			}
+		}
+		pts := int64(be.Uint64(frame))
+		refine := v.queue.pts > 0 && v.tail.ended(pts-v.queue.pts, key)
+		clock.captureUS.Store(v.queue.sample(captured, pts))
+		mark := clock.mark(frame, captured)
+		// Mark even suppressed frames so a foreground heartbeat cannot
+		// unlock input on the last image from before the app switch.
+		if cutoff := clock.hideAt.Load(); cutoff < 0 || cutoff > 0 && mark >= cutoff && clock.hideAt.CompareAndSwap(cutoff, -1) {
+			skip = true
+		}
+		if skip {
+			continue
+		}
+		select {
+		case q <- videoFrame{group, key, data, captured}:
+			if refine {
+				clock.refine.Store(mark)
+			}
+		default:
+			clock.drop(group)
+			skip = true // do not deliver deltas after a dropped reference
+		}
+	}
+}
+
+// Alternate GOPs on two persistent unidirectional streams. WebKit can keep
+// returning receive credit, while a delayed GOP cannot block the next one.
+func sendVideo(ctx context.Context, s *wt.Session, r io.Reader, codec string, fps int, clock *videoClock) error {
+	q := make(chan videoFrame, 6)
+	done := make(chan error, 1)
+	go func() { done <- readVideo(ctx, r, codec, q, clock) }()
+	var lanes [2]*wt.SendStream
+	abandon := func() {
+		for i, out := range lanes {
+			if out != nil {
+				out.CancelWrite(1)
+				lanes[i] = nil
+			}
+		}
+	}
+	defer abandon()
+	var current, retiring uint32
+	path := mediaPath(ctx)
+	var quiet, next time.Time
+	for {
+		var f videoFrame
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case err := <-done:
+			return err
+		case f = <-q:
+		}
+		// Stop feeding a congested path as soon as the receiver confirms a
+		// backlog. Do not wait for the next key frame to retire old bytes.
+		if !f.key && current != 0 && clock.flush.Load() {
+			abandon()
+			current = 0
+			continue
+		}
+		if f.key && (clock.flush.Swap(false) || retiring != 0 && f.group != retiring) {
+			abandon()
+			retiring = 0
+		}
+		if !f.key && f.group != current {
+			continue
+		}
+		// Let a short burst drain before admitting the next large
+		// frame. If Android already supplied a replacement key, keep
+		// its full prediction chain and skip the superseded picture.
+		relayed := clock.relayed.Swap(false)
+		rising := relayed
+		if !relayed {
+			var rate uint32
+			rising, rate = path.inspect(ctx)
+			clock.recordWindow(rate)
+		}
+		if rising && f.captured.After(quiet) {
+			quiet = f.captured.Add(time.Second)
+			select {
+			case clock.pressure <- f.group:
+			default:
+			}
+			if relayed {
+				// The relay is already draining the second hop. Give the
+				// encoder one frame for a replacement, then retire buffered
+				// data on the old stream as soon as the new key arrives.
+				retiring = f.group
+				pauseVideo(ctx, time.Second/time.Duration(fps))
+			} else {
+				// Include any early pause in the per-frame write budget.
+				if wait := time.Until(f.captured.Add(burstPause)); wait > 0 {
+					pauseVideo(ctx, wait)
+				}
+			}
+			next = time.Time{}
+		}
+		// A large cut may not take effect until the next periodic key.
+		// Space out only the old prediction chain. Releasing it at once
+		// here would refill the queue before the new rate reaches the wire.
+		if f.group == clock.paced.Load() {
+			if dt := time.Until(next); dt > 0 {
+				pauseVideo(ctx, dt)
+			}
+			next = time.Now().Add(2 * time.Second / time.Duration(fps))
+		}
+		if f.group != clock.group.Load() {
+			continue
+		}
+		i := f.group % 2
+		out := lanes[i]
+		if f.key {
+			current = f.group
+			if out == nil {
+				open, stop := context.WithTimeout(ctx, 3*time.Second)
+				str, err := s.OpenUniStreamSync(open)
+				stop()
+				if err != nil {
+					return err
+				}
+				out = str
+				lanes[i] = out
+				out.SetWriteDeadline(time.Now().Add(2 * time.Second))
+				if _, err = out.Write([]byte{1}); err != nil {
+					return err
+				}
+			}
+		}
+		budget := 85 * time.Millisecond
+		if fps == 120 {
+			budget = 50 * time.Millisecond
+		}
+		if f.key {
+			budget = 240 * time.Millisecond
+		}
+		if f.group == 1 && f.key {
+			budget = 600 * time.Millisecond
+		}
+		deadline := f.captured.Add(budget)
+		if time.Now().After(deadline) {
+			clock.drop(f.group)
+			current = 0
+			continue
+		}
+		out.SetWriteDeadline(deadline)
+		if _, err := out.Write(f.data); err != nil {
+			clock.drop(f.group)
+			out.CancelWrite(1)
+			lanes[i] = nil
+			current = 0
+		}
+	}
+}
+
+// Leave room for the QUIC and HTTP/3 headers on a 1200-byte path.
+const audioDatagram = 1100
+
+// One previous AAC unit can hide a lost packet within the 24 ms playout lead.
+// The returned slice remains valid until the next call. SendDatagram copies it.
+type audioPair struct {
+	buf  [audioDatagram]byte
+	last []byte
+}
+
+func (p *audioPair) pack(record []byte) []byte {
+	if record[0]&configFlag != 0 || len(record) > len(p.buf) {
+		p.last = nil
+		return nil // configuration and oversized units need reliable delivery
+	}
+	data := p.buf[:0]
+	if len(p.last)+len(record) <= cap(data) {
+		data = append(data, p.last...)
+	}
+	packet := append(data, record...)
+	p.last = packet[len(data):]
+	return packet
+}
+
+// Normal AAC frames should not wait for stale retransmissions. The reliable
+// stream carries setup, oversized records and an end-of-audio signal.
+func sendAudio(ctx context.Context, s *wt.Session, r io.Reader) {
+	// Keep draining the device if the browser's audio channel closes early.
+	// A blocked ADB audio socket must not stall the scrcpy server.
+	defer func() {
+		if ctx.Err() == nil {
+			io.Copy(io.Discard, r)
+		}
+	}()
+	var id [4]byte
+	_, readErr := io.ReadFull(r, id[:])
+	out, err := s.OpenUniStreamSync(ctx)
+	if err != nil {
+		return
+	}
+	defer out.Close()
+	out.SetWriteDeadline(time.Now().Add(time.Second))
+	if readErr != nil || string(id[:]) != "\x00aac" {
+		out.Write([]byte{3})
+		return
+	}
+	if _, err = out.Write([]byte{2}); err != nil {
+		return
+	}
+	var pair audioPair
+	buf := make([]byte, 65536)
+	for {
+		if _, err = io.ReadFull(r, buf[:12]); err != nil {
+			return
+		}
+		n := int(be.Uint32(buf[8:12]))
+		if n <= 0 || n > len(buf)-12 {
+			return
+		}
+		if _, err = io.ReadFull(r, buf[12:12+n]); err != nil {
+			return
+		}
+		record := buf[:12+n]
+		if packet := pair.pack(record); packet != nil {
+			if err = s.SendDatagram(packet); err != nil {
+				return
+			}
+			continue
+		}
+		out.SetWriteDeadline(time.Now().Add(time.Second))
+		if _, err = out.Write(record); err != nil {
+			return
+		}
+	}
+}

@@ -1,0 +1,4 @@
+* text=auto eol=lf
+*.png binary
+# Unified diffs mark blank context lines with one space.
+capture/*.patch whitespace=-blank-at-eol

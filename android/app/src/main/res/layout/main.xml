@@ -1,0 +1,70 @@
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/surface" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:fillViewport="true" android:overScrollMode="ifContentScrolls">
+    <LinearLayout android:id="@+id/page" android:orientation="vertical"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:paddingHorizontal="22dp" android:paddingVertical="12dp" android:focusableInTouchMode="true">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:gravity="center_vertical" android:orientation="horizontal">
+            <ImageView android:layout_width="38dp" android:layout_height="38dp"
+                android:src="@drawable/ic_logo" android:contentDescription="@null"/>
+            <TextView style="@style/Label" android:layout_width="0dp" android:layout_weight="1"
+                android:layout_marginStart="10dp" android:text="@string/app_name" android:textSize="20sp"/>
+            <Button android:id="@+id/guide" style="@style/Action" android:text="@string/guide"/>
+        </LinearLayout>
+        <TextView android:id="@+id/status" style="@style/Label"
+            android:layout_marginTop="16dp" android:textSize="30sp" android:textStyle="bold"
+            android:accessibilityLiveRegion="polite" android:accessibilityHeading="true"/>
+        <TextView android:id="@+id/summary" style="@style/Note" android:layout_marginTop="6dp"/>
+        <LinearLayout android:id="@+id/setup" android:orientation="vertical"
+            android:layout_width="match_parent" android:layout_height="wrap_content">
+            <LinearLayout android:orientation="horizontal" android:gravity="center_vertical"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="16dp" android:background="@drawable/panel"
+                android:paddingStart="17dp" android:paddingEnd="9dp" android:paddingVertical="9dp">
+                <LinearLayout android:layout_width="0dp" android:layout_weight="1"
+                    android:layout_height="wrap_content" android:orientation="vertical">
+                    <TextView style="@style/Label" android:text="@string/permission"/>
+                    <TextView android:id="@+id/authState" style="@style/Note" android:layout_marginTop="2dp"/>
+                </LinearLayout>
+                <Button android:id="@+id/grant" style="@style/Action"/>
+            </LinearLayout>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="10dp" android:orientation="vertical" android:background="@drawable/panel"
+                android:paddingHorizontal="17dp" android:paddingTop="18dp" android:paddingBottom="8dp">
+                <TextView style="@style/Label" android:text="@string/host"/>
+                <EditText android:id="@+id/hostField" android:importantForAutofill="no" style="@style/Field" android:inputType="textUri"
+                    android:imeOptions="actionNext|flagForceAscii|flagNoPersonalizedLearning"
+                    android:hint="@string/host_hint" android:maxLength="264"/>
+                <TextView android:id="@+id/hostError" style="@style/FieldError" android:text="@string/bad_host"/>
+                <LinearLayout android:orientation="horizontal" android:gravity="center_vertical"
+                    android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="5dp">
+                    <TextView style="@style/Label" android:layout_width="0dp" android:layout_weight="1"
+                        android:text="@string/device_key"/>
+                    <Button android:id="@+id/importKey" style="@style/Action" android:text="@string/load_key"/>
+                </LinearLayout>
+                <EditText android:id="@+id/keyField" android:importantForAutofill="no" style="@style/Field" android:inputType="textPassword"
+                    android:layout_marginTop="0dp" android:hint="@string/key_hint" android:saveEnabled="false"
+                    android:maxLength="260" android:imeOptions="actionDone|flagNoPersonalizedLearning"/>
+                <TextView android:id="@+id/keyError" style="@style/FieldError" android:text="@string/bad_key"/>
+                <Button android:id="@+id/trust" style="@style/Action" android:text="@string/system_ca"/>
+            </LinearLayout>
+        </LinearLayout>
+        <LinearLayout android:id="@+id/live" android:visibility="gone" android:orientation="vertical"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="16dp" android:padding="18dp" android:background="@drawable/panel">
+            <TextView android:id="@+id/liveHeading" style="@style/Label" android:textSize="18sp"/>
+            <TextView android:id="@+id/liveBody" style="@style/Note" android:layout_marginTop="10dp"/>
+            <Button android:id="@+id/home" style="@style/Action" android:text="@string/home" android:layout_marginTop="6dp"/>
+        </LinearLayout>
+        <TextView android:id="@+id/warning" style="@style/Note" android:textColor="#AB3429"
+            android:layout_marginTop="12dp" android:accessibilityLiveRegion="assertive" android:visibility="gone"/>
+        <Button android:id="@+id/toggle" style="@style/Primary" android:text="@string/start"/>
+        <Button android:id="@+id/response" style="@style/Action" android:text="@string/response"
+            android:layout_gravity="center"/>
+        <TextView style="@style/Note" android:layout_marginTop="2dp" android:textSize="13sp"
+            android:text="@string/privacy"/>
+        <TextView android:id="@+id/version" style="@style/Note" android:layout_marginTop="8dp"
+            android:textSize="12sp" android:gravity="center"/>
+    </LinearLayout>
+</ScrollView>

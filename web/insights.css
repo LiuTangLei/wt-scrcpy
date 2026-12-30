@@ -1,0 +1,183 @@
+.sheet-links button { min-width: 0; flex: 1; position: relative; min-height: 48px }
+.sheet-links button + button::before {
+  position: absolute; content: ''; left: 0; height: 18px; width: 1px; background: var(--border)
+}
+/* Keep the tabs and close button under the same fingers as the content
+   changes height. Only the panel scrolls in a short viewport. */
+.live #infoDialog[open] {
+  display: flex; flex-direction: column; overflow: hidden;
+  --start: max(var(--top) + 12px, 50dvh - 370px);
+  margin-block-start: var(--start);
+  max-height: calc(100dvh - var(--start) - var(--bottom) - 12px)
+}
+#infoDialog > section { min-height: 0; overflow-y: auto; overscroll-behavior: contain }
+.info-switch { display: inline-flex; flex-shrink: 0; align-self: start; padding: 3px; gap: 3px; margin: -6px 37px 0 -4px; background: #0d1c21; border-radius: 14px }
+.info-switch button { flex: 1; font-size: 14px; font-weight: 580; color: var(--muted); min-height: 44px; padding: 0 15px; border-radius: 11px }
+.info-switch [aria-pressed=true] { background: #2b514c; color: #c1fff0 }
+#healthPanel, #testResult, #touchTrial { font-variant-numeric: tabular-nums }
+.sample-grid { display: grid; grid-template-columns: 1fr 1fr; margin: 20px 0 10px; font-size: 13px; color: var(--muted) }
+.sample-grid div + div { border-left: 1px solid var(--border); padding-left: 20px }
+.sample-grid strong { display: block; color: var(--ink); font-size: 26px; font-weight: 590; letter-spacing: -.6px; margin-top: 3px }
+.sample-grid div:first-child strong { color: var(--mint) }
+.trace { display: block; width: 100%; height: 64px; fill: none; color: var(--mint) }
+.trace path { stroke: var(--border); stroke-width: 1; stroke-dasharray: 3 3 }
+.trace polyline { stroke: currentColor; stroke-width: 2.5; stroke-linejoin: round }
+.trace circle { fill: currentColor; stroke: #17262b; stroke-width: 1 }
+.trace-caption { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin: 5px 0 17px }
+#healthPanel .details { --row: 10px; grid-template-columns: minmax(0,1fr) auto }
+#healthPanel dd { max-width: 173px }
+#advice { display: block; font-size: 14px; color: #b4f3e3; margin: 17px 0 11px; font-weight: 550; line-height: 1.45 }
+#responseTitle { margin-right: 32px }
+#responseDialog p { margin-top: 12px; line-height: 1.6 }
+#responseDialog .fine { font-size: 12px; border-top: 1px solid var(--border); padding-top: 12px }
+#testNotice { color: #ffd898 }
+#beginTrial { color: #062f2b; background: var(--mint); box-shadow: none; border-radius: 15px; margin-top: 16px }
+.target-preview { margin: 20px 0; height: 112px; border-radius: 18px; display: grid; grid-template-columns: repeat(5,1fr); place-items: center; background: linear-gradient(#dbf3ec,#f6f7f8) }
+.target-preview i { width: 28%; aspect-ratio: 1; background: #008979; border-radius: 50% }
+.target-preview i:nth-child(even) { width: 24%; background: #efa62a }
+.target-preview i:nth-child(3) { width: 96%; background: #246be3; box-shadow: 0 0 0 7px #d8e7ff }
+#touchTrial {
+  position: absolute; z-index: 3; top: 10px; left: 50%; transform: translateX(-50%);
+  padding: 8px 9px 14px 17px; width: min(308px,100% - 24px); display: flex; align-items: center; gap: 8px;
+  background: var(--glass); color: var(--ink); box-shadow: var(--shadow); border-radius: 20px; overflow: hidden
+}
+.immersive #touchTrial { top: calc(var(--top) + 10px) }
+#touchTrial b { display: block; font-size: 14px; font-weight: 550 }
+#touchProgress { display: block; font-size: 13px; color: var(--mint); margin-top: 3px }
+#stopTrial { margin-left: auto; border-radius: 15px; min-width: 52px; min-height: 44px; background: #ffffff13; padding: 0 10px; font-size: 14px }
+#touchBar {
+  appearance: none; position: absolute; inset: auto 0 0; width: 100%; height: 5px; background-color: #2e4748; border: none
+}
+#touchBar::-webkit-progress-bar { background-color: #2e4748 }
+#touchBar::-webkit-progress-value { background-color: var(--mint) }
+#touchBar::-moz-progress-bar { background-color: var(--mint) }
+#touchSeries { height: 64px; display: flex; align-items: end; gap: 5px }
+#testResult { --queued: #f3c191; --commit: #83baff }
+#touchSeries i {
+  flex: 1; max-width: 10%; border-radius: 5px;
+  background: linear-gradient(to top, var(--queued) var(--queue), var(--mint) var(--queue) var(--draw), var(--commit) var(--draw))
+}
+#touchPhases { display: grid; grid-template-columns: repeat(3,1fr); gap: 4px; text-align: center; font-size: 12px; color: var(--muted); margin-top: 15px }
+#touchPhases strong { display: block; margin-top: 4px; font-weight: 550; font-variant-numeric: tabular-nums; font-size: 16px }
+#touchDispatch { color: var(--queued) }
+#touchDrawn { color: var(--mint) }
+#touchCommit { color: var(--commit) }
+#touchCount { text-align: center; color: var(--muted); font-size: 13px }
+.measuring #tools,.measuring #edge,.measuring #stats,.measuring .device,.measuring .help { visibility: hidden }
+@media (max-width: 412px), (orientation:landscape) and (max-height:550px) {
+  .info-switch { margin-top: -3px }
+  .info-switch button { padding-inline: 10px; font-size: 13px }
+  .sample-grid strong { font-size: 22px }
+  .sheet-links button { gap: 4px; font-size: 13px }
+  #healthPanel .details { grid-template-columns: minmax(0,1fr) minmax(0,48%) }
+}
+@media (max-width: 374px), (orientation:landscape) and (max-height:550px) {
+  .sheet-links svg { display: none }
+  .info-switch button { font-size: 12px; padding-inline: 6px }
+  #healthPanel .details { font-size: 12px }
+}
+@media (max-height: 550px) and (orientation:landscape) {
+  .target-preview { display: none }
+  #responseDialog { width: min(650px,100vw - var(--left) - var(--right) - 12px); padding: 14px 18px }
+  #responseDialog p { font-size: 13px; margin-top: 7px }
+  #touchTrial { padding-block: 4px 9px }
+  .immersive #touchTrial { top: calc(var(--top) + 4px) }
+  #testResult { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; align-items: center }
+  #healthPanel { display: grid; grid-template-columns: 1fr 1fr; align-items: start; gap: 0 24px; padding-top: 10px }
+  .sample-grid { margin: 0 }
+  .trace { height: 50px }
+  .trace, .trace-caption, #advice { grid-column: 1 }
+  .trace-caption { margin-bottom: 0 }
+  #advice { font-size: 12px; margin: 7px 0 }
+  #healthPanel .details { grid-column: 2; grid-row: 1/4; --row: 7px; grid-template-columns: minmax(0,1fr) auto }
+  #healthPanel p { grid-column: 2; grid-row: 4/6; padding-top: 5px; margin-top: 0 }
+}
+#flow { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 3px; margin: 18px 0 12px; text-align: center; color: var(--muted); font-size: 13px }
+#flow span + span { border-left: 1px solid var(--border) }
+#flow b { display: block; font-size: 24px; letter-spacing: -.5px; color: var(--ink); font-weight: 580; margin-top: 2px }
+#flow #sourceFps { color: #acc4fd }
+#flow #drawFps { color: var(--mint) }
+/* Keep the scrubber and actions reachable together. Only the readings
+   need to scroll on a short display. */
+#motionPanel { display: flex; flex-direction: column; font-variant-numeric: tabular-nums }
+.motion-readings { overflow-y: auto; overscroll-behavior: contain }
+#motionPanel .sheet-links { flex-shrink: 0 }
+#motionPanel .sheet-links button { padding-inline: 4px; white-space: normal; line-height: 1.25 }
+#motionMode { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; color: var(--muted); font-size: 13px }
+#motionMode button { color: var(--mint); min-height: 44px; padding: 0 8px; font-weight: 600 }
+#motionMode:not([hidden]) + #flow { margin-top: 0 }
+:is(#motionBadge,#motionResult) {
+  position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 2;
+  display: flex; align-items: center; border-radius: 22px;
+  padding: 7px 12px; background: var(--glass); color: var(--ink); font-size: 13px; line-height: 1.35;
+  box-shadow: 0 1px 6px #0003; white-space: nowrap; font-variant-numeric: tabular-nums
+}
+#motionBadge { pointer-events: none }
+#motionResult { min-height: 44px; font-weight: 600; color: var(--mint) }
+#motionResult svg { width: 16px; height: 16px }
+#motionBadge::before { content: ''; margin-right: 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--mint) }
+.immersive :is(#motionBadge,#motionResult) { top: calc(var(--top) + 10px) }
+:is(.immersive.controls-open,.recovering) :is(#motionBadge,#motionResult) { visibility: hidden }
+#motionPanel .trace { height: 82px }
+.motion-plot { position: relative }
+.motion-plot:has(input:not([hidden])) { touch-action: pan-y; cursor: crosshair; -webkit-user-select: none; user-select: none }
+.motion-plot:has(:focus-visible) { outline: 2px solid var(--mint); outline-offset: -2px; border-radius: 6px }
+#motionRange { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; pointer-events: none }
+#captureTrend { stroke: #acc4fd; stroke-dasharray: 4 3; stroke-width: 2 }
+#drawTrend { stroke: currentColor; stroke-dasharray: none; stroke-width: 2.5; stroke-linejoin: round }
+#changeMarks { stroke: #acc4fd; stroke-width: 3; stroke-dasharray: none; stroke-linecap: round }
+#changeReason { color: #bcd0ff }
+#slowMarks { stroke: #ffbb78; stroke-width: 4; stroke-dasharray: none; stroke-linecap: round }
+#sampleCursor line { stroke: #e4fffb; stroke-width: 1; stroke-dasharray: 3 2 }
+#motionPanel .trace-caption { align-items: center; margin: 0 0 6px; min-height: 32px }
+#gapPick { min-height: 44px; font-weight: 600; font-size: 13px; padding-inline: 6px; color: var(--mint) }
+#motionPanel .details { --row: 7px; margin: 9px 0 4px }
+#infoDialog #motionHelp { padding-top: 9px; margin: 0; line-height: 1.5; text-wrap: pretty }
+#framePair {
+  display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); text-align: center;
+  padding: 9px 2px 11px; background: #0e1f24; border-radius: 12px;
+  font-size: 12px; color: var(--muted)
+}
+#pairAt { grid-column: 1 / -1; margin-bottom: 7px; color: #ffca93 }
+#framePair span + span { border-left: 1px solid var(--border) }
+#framePair b { display: block; font-size: 15px; font-weight: 550; color: var(--ink); margin-top: 3px }
+@media (max-height: 715px) {
+  #motionPanel .trace { height: 60px }
+  #motionPanel .details { --row: 6px; margin-bottom: 10px }
+  .motion-readings { mask-image: linear-gradient(black calc(100% - 10px), transparent) }
+  #motionPanel .trace-caption { margin: 0 }
+  #infoDialog #motionHelp { font-size: 12px; padding-top: 6px }
+  #framePair { padding-block: 5px 8px }
+  #pairAt { margin-bottom: 4px }
+}
+@media (max-width: 374px) {
+  #flow { font-size: 11px }
+  #motionPanel .details { font-size: 12px }
+}
+@media (orientation:landscape) and (max-height:550px) {
+  #motionPanel {
+    display: grid; grid-template-columns: repeat(2,minmax(0,1fr));
+    grid-template-rows: max-content max-content minmax(48px,1fr);
+    column-gap: clamp(14px,3vw,26px); padding-top: 8px
+  }
+  #flow { margin: 0 0 7px; font-size: 12px }
+  #motionMode {
+    position: absolute; top: 16px; right: 62px; margin: 0;
+    justify-content: end; gap: 12px
+  }
+  .motion-chart { grid-row: 2 }
+  .motion-readings { grid-column: 2; grid-row: 1/4; min-height: 0 }
+  #infoDialog #motionHelp { border-top: none; padding: 0 }
+  #motionPanel .trace { height: 55px }
+  #motionPanel .trace-caption { margin-bottom: 0 }
+  #framePair { padding-block: 4px 6px }
+  #pairAt { margin-bottom: 2px }
+  #infoDialog #motionPanel .details { --row: 3px; margin: 5px 0 10px; font-size: 12px }
+  #motionPanel .sheet-links { grid-column: 1; grid-row: 3; margin-top: 0; align-self: start }
+}
+@media (orientation:landscape) and (max-height: 360px) {
+  #motionPanel { padding-top: 5px }
+  #motionPanel .trace { height: 44px }
+  #flow b { font-size: 20px }
+  #flow { font-size: 11px; margin-bottom: 2px }
+}

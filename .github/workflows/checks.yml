@@ -1,0 +1,125 @@
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Gateway (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go mod verify
+      - run: go vet ./...
+      - run: go test -race -timeout 90s ./...
+      - name: Check source list and module files
+        if: runner.os == 'Linux'
+        run: |
+          python3 scripts/release.py --check-manifest
+          go mod tidy -diff
+      - name: Analyze gateway
+        if: runner.os == 'Linux'
+        run: |
+          go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+          go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+  android:
+    name: Android release build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Lint and build both Android ABIs
+        run: bash scripts/android-ci.sh app:lintRelease app:assembleRelease
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: capture-server
+          path: wt-server-v5.2.jar
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.ref_type == 'tag' && github.event_name == 'workflow_dispatch'
+        with:
+          name: android-unsigned
+          path: android/app/build/outputs/apk/release/app-release-unsigned.apk
+          retention-days: 1
+          if-no-files-found: error
+
+  browser:
+    needs: android
+    name: Packaged gateway (${{ matrix.engine }}, ${{ matrix.codec }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, target: linux-amd64, engine: chromium, channel: chrome, codec: h264, lang: en}
+          - {os: macos-15, target: darwin-arm64, engine: webkit, codec: h265, lang: zh}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Check web client
+        run: |
+          for file in web/*.js tests/browser/*.mjs; do node --check "$file"; done
+          node --test tests/*.test.mjs
+          npm ci --prefix tests/browser --ignore-scripts
+      - name: Install test media tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          google-chrome --version
+      - name: Install WebKit and test media tools
+        if: runner.os == 'macOS'
+        run: |
+          command -v ffmpeg || brew install ffmpeg
+          tests/browser/node_modules/.bin/playwright-core install webkit
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: capture-server
+      - name: Exercise control and media from the ZIP
+        env:
+          TARGET: ${{ matrix.target }}
+          BROWSER: ${{ matrix.engine }}
+          BROWSER_CHANNEL: ${{ matrix.channel }}
+          CODEC: ${{ matrix.codec }}
+          LANG_TEST: ${{ matrix.lang }}
+        run: |
+          python3 scripts/release.py --target "$TARGET"
+          unzip -q dist/*-"$TARGET".zip -d "$RUNNER_TEMP/package"
+          node tests/browser/smoke.mjs "$RUNNER_TEMP"/package/*/wt-scrcpy
+          ROUTE=relay node tests/browser/auto.mjs "$RUNNER_TEMP"/package/*/wt-scrcpy
+          LINK=device CODEC=h264 node tests/browser/handoff.mjs "$RUNNER_TEMP"/package/*/wt-scrcpy
+          CODEC=h264 node tests/browser/handoff.mjs "$RUNNER_TEMP"/package/*/wt-scrcpy
+          if [[ "$RUNNER_OS" == Linux ]]; then CODEC=av1; fi
+          ROUTE=relay node tests/browser/smoke.mjs "$RUNNER_TEMP"/package/*/wt-scrcpy

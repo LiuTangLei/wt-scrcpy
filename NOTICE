@@ -1,0 +1,27 @@
+wt-scrcpy
+Copyright 2026 wt-scrcpy contributors
+
+This independent project uses the scrcpy server by Genymobile and Romain Vimont.
+wt-server-v5.2.jar is built from the scrcpy v5.2 server sources at
+https://github.com/Genymobile/scrcpy/tree/v5.2/server
+Modified by wt-scrcpy contributors in 2026 for single-process USB encoder
+selection, live bitrate and size control, sync frame requests, touch
+cancellation and limiting the input queue on overloaded software encoders.
+See capture/scrcpy-5.2.patch
+(scrcpy-5.2.patch in the APK assets).
+
+scrcpy
+Copyright (C) 2018 Genymobile
+Copyright (C) 2018-2026 Romain Vimont
+Licensed under the Apache License, Version 2.0. See licenses/scrcpy.txt.
+
+The Go runtime and third-party modules linked into each binary are identified
+in modules.json. Their license and patent notices accompany the binary in
+licenses/. Android SDK Platform Tools are distributed separately by Google.
+
+The Android app links Shizuku API, provider, shared and AIDL 13.1.5
+(Copyright 2021 RikkaW, MIT, see licenses/shizuku-api.txt) and AndroidX
+Annotation 1.3.0 (The Android Open Source Project, Apache License 2.0,
+see LICENSE). The Shizuku manager is installed separately.
+
+wt-scrcpy is not an official scrcpy or Genymobile release.

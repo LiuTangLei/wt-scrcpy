@@ -1,0 +1,14 @@
+{
+  "id": "/",
+  "name": "wt-scrcpy · Android remote",
+  "short_name": "wt-scrcpy",
+  "lang": "en",
+  "start_url": "/?lang=en",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#e3f5ef",
+  "background_color": "#e3f5ef",
+  "icons": [
+    { "src": "/icon.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

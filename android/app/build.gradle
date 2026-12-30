@@ -1,0 +1,61 @@
+plugins {
+    id 'com.android.application' version '9.5.3'
+}
+
+def repo = rootDir.parentFile
+def pins = new File(repo, 'version.go').text
+def pin = { name -> (pins =~ /(?m)^\s*($name)\s*=\s*"([^"]+)"/)[0][2] }
+def nativeDir = layout.buildDirectory.dir('generated/wt')
+def prepareNative = tasks.register('prepareGateway', Exec) {
+    inputs.files(fileTree(repo) {
+        include '*.go', '*.c', '*.h', 'go.mod', 'go.sum', 'scripts/android.py', 'scripts/release.py', 'web/*', 'capture/*', 'licenses/*', 'NOTICE', 'LICENSE'
+        include 'scripts/source-files.txt', 'android/app/src/main/**', 'android/app/build.gradle', 'android/settings.gradle', 'android/gradle.properties'
+        exclude '*_test.go'
+    })
+    def server = providers.gradleProperty('scrcpyServer').orNull
+    inputs.file(server ? file(server) : new File(repo, "wt-server-v${pin('scrcpyVersion')}.jar"))
+    outputs.dir(nativeDir)
+    // This task owns only build/generated/wt. Remove obsolete assets when
+    // server versions, ABI sets or transitive license files change.
+    doFirst { nativeDir.get().asFile.deleteDir() }
+    workingDir repo
+    commandLine 'python3', 'scripts/android.py', '--output', nativeDir.get().asFile.absolutePath
+    if (server) args '--server', file(server).absolutePath
+}
+
+android {
+    namespace = 'dev.wt.scrcpy'
+    compileSdk = 37
+    ndkVersion = '27.1.12297006'
+    defaultConfig {
+        applicationId = 'dev.wt.scrcpy'
+        minSdk = 30
+        targetSdk = 37
+        versionCode = 4
+        versionName = pin('appVersion')
+        buildConfigField 'String', 'SERVER_SHA256', '"' + pin('serverSHA256') + '"'
+        buildConfigField 'String', 'SCRCPY_VERSION', '"' + pin('scrcpyVersion') + '"'
+    }
+    buildFeatures {
+        aidl = true
+        buildConfig = true
+    }
+    sourceSets.main {
+        assets.srcDir(nativeDir.get().dir('assets').asFile)
+        jniLibs.srcDir(nativeDir.get().dir('libs').asFile)
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    lint {
+        abortOnError = true
+    }
+}
+tasks.named('preBuild').configure { dependsOn prepareNative }
+
+dependencies {
+    compileOnly 'androidx.annotation:annotation:1.11.0'
+    implementation 'dev.rikka.shizuku:api:13.1.5'
+    implementation 'dev.rikka.shizuku:provider:13.1.5'
+}

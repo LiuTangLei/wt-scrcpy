@@ -1,0 +1,90 @@
+# Release notes
+
+## v0.3.0
+
+Control an Android phone from Safari or Chrome with WebTransport. For an iPhone, add the page to the Home Screen and start with Fast, Auto codec and Auto FPS. [English guide](README.md) · [中文说明](README.zh-CN.md)
+
+- **Connect from home.** Use a USB computer, or run the Android 11+ APK with Shizuku. Both can dial out to a [trusted relay](docs/relay.md) behind a domain you control. No inbound port is needed at home. The relay can read media and input. Keep ADB private.
+- **Keep motion smooth.** Auto prefers hardware encoders and decoders. It can select H.265, AV1 or H.264. Congestion lowers bitrate first and can reduce resolution while retaining the FPS limit. Auto now handles the first picture arriving before the codec list. Manual selections stay fixed.
+- **Operate with one hand.** Use multi-touch, side-handle gestures, rotation, a movable view and keyboard input. Optional 48 kHz stereo AAC carries Android audio to the browser.
+- **Measure on your setup.** Inspect both network legs, record a 30-second motion sample or measure touch response with the APK. A 120 FPS request depends on source motion, encoder, network, browser and display. A browser draw count alone cannot establish a physical refresh rate.
+
+Choose a ZIP for macOS, Windows or Linux on ARM64 or x64. Keep the included modified scrcpy 5.2 JAR beside the executable. The Android APK supports arm64-v8a and x86_64. Check [the signing certificate](SECURITY.md#android-release-identity) and `SHA256SUMS`. The desktop builds lack Apple notarization and Windows Authenticode signatures. This is an independent project.
+
+For a previous test build, update the USB host or APK, relay and web page together. Close any pinned Home Screen window and reopen it.
+
+## v0.3.0-rc.2
+
+Update the APK or USB host and relay together for the new `/device/v4` protocol. The capture JAR still uses scrcpy 5.2, with a new [patch](capture/scrcpy-5.2.patch) and digest. Reopen any pinned Home Screen window after upgrading.
+
+- **Release builds.** Packaging checks the signed APK's build input digest, including the Go sources shared with the desktop host. Rebuild the APK when updating this release.
+- **Launch.** Safari can reuse versioned scripts and styles when reopening the Home Screen app. The entry page and connection settings still load from the gateway. If you paste a key and press Go while video support is still being checked, the page shows a cancellable request and connects once ready. The Guide can check configuration and WebTransport connectivity before you enter a key or bring the device online.
+- **Phone controls.** A software keyboard can cover the Connect button on an iPhone. In portrait the button moves next to the key. The keyboard Go action can start sound directly. Landscape controls fit beside a portrait image when space allows. The browser remembers working video choices. Returning to an app checks the current picture before accepting touch. Movements use 24-byte datagrams. A held finger repeats its final position once to cover packet loss. Taps and drags can cross a capture resize while the display stays in the same orientation.
+- **Video.** Codec menus mark formats the browser cannot decode before you enter the key. Auto can move to another mutually supported codec on a video startup failure. Manual choices stay fixed. The USB host unlinks the loaded JAR, selects an encoder and starts it in one Android process. Android hardware performance points inform encoder selection at the requested resolution and FPS. A dedicated worker handles WebTransport, WebCodecs and drawing. After a retransmission the worker gives the decoder up to 6 ms to free a slot before discarding a group. Live feedback and rising round-trip times can lower the bitrate before a video backlog builds. The controller protects ongoing gestures and keeps the FPS ceiling. It recognizes a second bandwidth drop during recovery. QUIC loss and a contracting send window on either hop can trigger a bitrate reduction before a queue builds. During recovery the browser measures three key frames to help restore detail without extra test traffic. Both FPS limits can use a 550 kbps video target when necessary. After a fast scroll the host can request a single key frame to clear residual compression artifacts without restarting capture. A confirmed still page can regain resolution after the encoder has cooled down. Local controls postpone this change until the page has been idle for 2.5 seconds. Changing presets can skip a capture restart when the display or a rejected encoder size already limits the picture.
+- **Capture delays.** Motion reports show estimated queue growth before transmission. Blue ticks on the completed chart identify quality adjustments and their triggers. A burst during a new capture stall can keep the current bitrate when delivery is healthy. Arm a 30-second test, start it with a real touch, and compare the saved result with live data. A sustained backlog can lower resolution independently of bitrate. When the encoder falls far behind, the host can skip an intermediate resize. Changing presets preserves active bandwidth and capture limits. The settings panel and motion chart distinguish the long-edge target from the actual picture. Android can reuse the virtual display across size changes and skip a restart when the encoder already uses the requested limit. If the first frame after a change never arrives, the browser requests a fresh capture. On supported Android software encoders, the lowest tier replaces stale input before encoding.
+- **Touch under packet loss.** On both relay legs, taps and lifts use a reliable input stream independent of periodic probes. One delayed copy of each press and lift can fill the next missing command before a retransmission arrives. Cumulative playback feedback and time-limited contact confirmations use datagrams. The [input test](CONTRIBUTING.md#measure-input-during-packet-loss) drops outgoing browser traffic around a heartbeat and checks the final position of each drag.
+- **Network changes.** An authenticated page can replace its own lost connection. Another window cannot take over. The host expires delayed input. An interrupted press, an expired lift or a silent path triggers one Android `ACTION_CANCEL` for the whole gesture. Sound can recover across a gap without another tap when the browser keeps audio unlocked.
+- **App switching.** A hidden page pauses video uploads after 1.5 seconds. On return, the host requests a fresh image if frames were skipped. Audio can continue while the connection stays open.
+- **Sound.** Android gets a real-time priority request for AAC encoding. AAC decoding feeds an AudioWorklet with a bounded stereo buffer. Short waveform crossfades handle timing changes and smooth over a burst of discarded audio. Diagnostics separate startup overflow from later drops. Nearby gaps share a reserve. A sustained stereo waveform can cover up to one additional AAC unit when the buffer is about to run out. Redundant copies cannot crowd out distinct packets while the decoder starts. Local reports distinguish interruptions, discarded units by cause, recovered units and time added or removed.
+- **Measurement.** Open a completed run with a tap. Jump to the longest gap or drag the motion chart to compare the same two frames at the host, on arrival and at draw time. View first-frame timing, separate input queueing, touch-to-draw time and page readback, and distinguish a current but idle display from a stalled stream. The [browser tests](CONTRIBUTING.md#measure-the-video-path) cover UI stalls, bandwidth changes on either relay leg and added propagation delay.
+
+120 FPS depends on the source, encoder, browser and display. Remote control still requires an authorized phone and a trusted gateway or relay with UDP access. See [setup](README.md) or [中文使用说明](README.zh-CN.md).
+
+## v0.3.0-rc.1
+
+Update the relay, host and web client together. Device connections use `/device/v2`. The matching `wt-server-v5.2.jar` is built from verified scrcpy sources and a [published patch](capture/scrcpy-5.2.patch). USB hosts now load the JAR locally. See the [build instructions](README.md#build-from-source) for source builds.
+
+- Keep the FPS limit through congestion. Adjust the Android encoder bitrate in response to delivery feedback, defer size changes during touch, and restore quality up to the size Android delivered. Reproduce a bandwidth drop with the [loopback test](CONTRIBUTING.md#measure-a-bandwidth-drop).
+- Switch quality while keeping control and audio alive. Change codec and FPS during a session with a short restart. Request a fresh picture and suspend input if video falls behind a working control channel.
+- Hold the side handle to reach the top of the display with one thumb. The web app and Android host both use the name wt-scrcpy.
+- Check frame pacing, control round trips and playback buffering. Run a 30-second motion test or measure touch response with the Android app. Export a local report without images, keys, addresses or device names.
+- Send AAC over low-latency datagrams with single-packet loss recovery when frames fit. Bound the playback queue and adjust scheduling after underruns.
+
+## v0.2.0-rc.1
+
+Reach a phone behind home NAT or CGNAT from a domain you control. A trusted server accepts outbound WebTransport from the device and the browser. Start with the [relay guide](docs/relay.md) or [中文部署指南](docs/relay.zh-CN.md).
+
+- Use the USB host for unattended operation, or install the standalone Android 11+ APK and authorize Shizuku over wireless debugging. The app has a visible stop action and needs a manual restart after reboot.
+- Share a server with existing HTTPS sites using Nginx on TCP 443 and wt-scrcpy on UDP 8443. Templates also cover a dedicated TCP/UDP entry point, systemd and Compose.
+- Generate independent browser and device keys. Export the device configuration for import from the Android document picker. Only an authenticated operator starts capture.
+- Inspect both network legs from the iPhone status bar. Change the requested frame rate or quality while keeping the audio output, mute setting and immersive view. A deliberate device stop ends browser authorization.
+- Packages include six desktop/server builds, Android for arm64-v8a and x86_64 in one APK, and source. The supported server is scrcpy 5.2.
+
+The relay can read media and input. Both clients need outbound UDP. One phone and one operator can use a relay at a time. Hardware acceleration and 120 FPS depend on the endpoints. Physical device performance and Internet latency require measurement in the intended environment.
+
+## v0.1.0-rc.2
+
+Control Android from Safari or Chrome. Use the ZIP matching the computer that runs ADB. Keep the included scrcpy server beside the executable. Install Android SDK Platform Tools separately, authorize the device, then run `./wt-scrcpy -check` and `./wt-scrcpy`. On that computer, open `http://127.0.0.1:8787`. For an iPhone, configure a trusted HTTPS origin as described in the included guide.
+
+### What changed on phones
+
+- Launch from the iPhone Home Screen to hide Safari’s address bar. The default view protects the cutout and home indicator. The edge option fills more of the window.
+- Move the handle to either side. Tap for controls, swipe inward for Back, angle up for Home or down for Recents. Slide back to cancel.
+- Turn the picture locally when portrait lock gets in the way. Android keeps its own orientation and taps follow the picture.
+- Type above the iOS keyboard, zoom in on the last touch and move the visible section with a slider. Sending is explicit. Separate buttons send Backspace and Enter to Android.
+- Change quality and FPS from **More**. Capture restarts in place with the current mute and full-screen choices. A lost connection also recovers in place, with a cancel button and up to two retries.
+
+### Included
+
+- Official scrcpy 5.2 server with a pinned SHA-256 and direct compressed video forwarding over WebTransport.
+- Hardware-aware H.265, AV1 and H.264 selection, three quality presets, and automatic, 60 or 120 FPS limits.
+- Multi-touch input, mouse, keyboard, explicit text paste, device controls, rotation, draggable full-screen controls and a screen wake lock when available.
+- Optional 48 kHz stereo AAC playback with mute, bounded buffering and independent audio failure handling.
+- English and Simplified Chinese UI, live stream details and limited reconnects.
+- Local ephemeral credentials and a separate HTTPS deployment mode with private key files, exact origin checks and one active operator.
+- ZIPs for macOS, Linux and Windows on amd64 and arm64, source ZIP, checksums and bundled dependency notices.
+
+### Limits
+
+- Remote access needs trusted HTTPS and a working UDP path for HTTP/3. ADB requires authorization on the phone.
+- Browser codec support and hardware acceleration vary. 120 FPS is a requested limit. Actual frame rate and physical input latency depend on both devices and the network.
+- Audio forwarding requires Android 11 or later and browser AAC support. Some content cannot be captured. Browser microphone forwarding is outside this release.
+- Simulator and local browser testing cover the main flows. High-refresh physical devices and public Internet paths still need field validation. These builds have no Apple notarization or Windows publisher signature.
+
+### 中文摘要
+
+本次重点改进 iPhone 全屏操作。通过 Safari 添加到主屏幕后，可以在独立窗口里用侧边手柄返回、回到主屏或打开最近任务。「更多」里能换手、切换安全区、侧转画面、调整画质和帧率。键盘上方可放大刚才点过的输入位置。切换画质时会短暂重启投屏，保留全屏与静音选择。网络中断时可原地重连两次，也可随时取消。
+
+支持硬件优先的 H.265、AV1 和 H.264、最高 120 FPS 的请求上限、多点触控、AAC 声音及中文输入。请选择运行 ADB 的电脑所对应的压缩包。解压后保留随附的 scrcpy 服务端，按中文说明完成 USB 调试授权和密钥配置。
+
+跨设备访问需要可信 HTTPS 和畅通的 UDP。实际帧率取决于设备和网络。实体高刷手机、公网手感、Apple 公证和 Windows 发布者签名仍待核验或办理。

@@ -1,0 +1,21 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:orientation="vertical" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/backdrop">
+    <LinearLayout android:orientation="vertical" android:gravity="bottom|center_horizontal"
+        android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:paddingHorizontal="26dp">
+        <TextView style="@style/Label" android:gravity="center" android:textSize="23sp"
+            android:textStyle="bold" android:text="@string/response"/>
+        <TextView style="@style/Note" android:gravity="center" android:layout_marginTop="10dp"
+            android:text="@string/response_help"/>
+    </LinearLayout>
+    <FrameLayout android:id="@+id/testPad" android:layout_width="match_parent"
+        android:layout_height="0dp" android:layout_weight="1"/>
+    <LinearLayout android:orientation="vertical" android:gravity="top|center_horizontal"
+        android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+        <TextView android:id="@+id/count" style="@style/Note" android:gravity="center"/>
+        <Button android:id="@+id/motion" style="@style/Action" android:text="@string/motion"
+            android:layout_marginTop="8dp"/>
+        <Button android:id="@+id/finish" style="@style/Action" android:text="@string/close" />
+    </LinearLayout>
+</LinearLayout>

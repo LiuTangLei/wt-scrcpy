@@ -1,0 +1,239 @@
+package main
+
+import (
+	"encoding/binary"
+	"io"
+	"math"
+	"time"
+)
+
+var be = binary.BigEndian
+
+type input struct {
+	Type       string
+	ID, Seq    uint32
+	Order      uint32
+	Hidden     bool
+	StillUS    int64
+	UntilUS    int64
+	X, Y, W, H int
+	DX, DY     float64
+	Key, Text  string
+	Quality    string
+}
+
+// All touch datagrams have the same position, sequence and expiry
+// layout. Only a press or lift repeats an ordered stream action.
+const (
+	moveSize = 24
+	edgeSize = moveSize + 5
+)
+
+func readPoint(data []byte) (input, bool) {
+	kind, order := "move", uint32(0)
+	switch len(data) {
+	case moveSize:
+	case edgeSize:
+		switch data[24] {
+		case 0:
+			kind = "down"
+		case 1:
+			kind = "up"
+		default:
+			return input{}, false
+		}
+		order = be.Uint32(data[25:])
+	default:
+		return input{}, false
+	}
+	return input{
+		Type: kind, Order: order,
+		ID: be.Uint32(data), Seq: be.Uint32(data[4:]),
+		X: int(be.Uint16(data[8:])), Y: int(be.Uint16(data[10:])),
+		W: int(be.Uint16(data[12:])), H: int(be.Uint16(data[14:])),
+		UntilUS: int64(be.Uint64(data[16:])),
+	}, true
+}
+
+// An early press or lift may stand in for the next reliable action only.
+// A copy arriving before a missing command cannot skip over that command.
+type actionOrder uint32
+
+func (n *actionOrder) accept(e input) bool {
+	if e.Type == "move" || e.Type == "ping" {
+		return true
+	}
+	if e.Order != uint32(*n)+1 {
+		return false
+	}
+	*n = actionOrder(e.Order)
+	return true
+}
+
+type controller struct {
+	out       io.Writer
+	fingers   map[uint32]input
+	lastReset time.Time
+	lastSync  time.Time
+}
+
+var keycodes = map[string]uint32{
+	"Home": 3, "Back": 4, "Recent": 187, "Power": 26, "VolumeUp": 24, "VolumeDown": 25,
+	"Enter": 66, "Backspace": 67, "Delete": 112, "Space": 62,
+	"ArrowUp": 19, "ArrowDown": 20, "ArrowLeft": 21, "ArrowRight": 22, "PageUp": 92, "PageDown": 93,
+}
+
+// Discrete operations expire in the capture host's monotonic time. A late
+// lift cancels the gesture so it cannot commit a tap on the old target.
+func (e *input) current(nowUS int64) bool {
+	switch e.Type {
+	case "release", "sync", "refresh":
+		return true
+	case "up":
+		if e.UntilUS <= nowUS {
+			e.W = 0
+		}
+		return true
+	}
+	return e.UntilUS > nowUS
+}
+
+func (e input) validPoint() bool {
+	return e.W > 0 && e.W <= 8192 && e.H > 0 && e.H <= 8192 && e.X >= 0 && e.X < e.W && e.Y >= 0 && e.Y < e.H
+}
+
+func (e input) position(p []byte) {
+	be.PutUint32(p, uint32(e.X))
+	be.PutUint32(p[4:], uint32(e.Y))
+	be.PutUint16(p[8:], uint16(e.W))
+	be.PutUint16(p[10:], uint16(e.H))
+}
+
+func (c *controller) touch(e input, action byte) error {
+	var b [32]byte
+	b[0], b[1] = 2, action
+	be.PutUint64(b[2:], uint64(e.ID))
+	e.position(b[10:])
+	if action == 0 || action == 2 {
+		be.PutUint16(b[22:], 65535)
+	}
+	_, err := c.out.Write(b[:])
+	return err
+}
+
+// ACTION_CANCEL ends the entire Android gesture. The capture server
+// supplies all active pointers and their last mapped positions.
+func (c *controller) cancelAll() error {
+	for _, e := range c.fingers {
+		clear(c.fingers)
+		return c.touch(e, 3)
+	}
+	return nil
+}
+
+func scroll(v float64) uint16 {
+	// scrcpy encodes [-16, 16] as a signed 16-bit fixed-point value.
+	return uint16(int16(max(-32768, min(32767, math.Round(v*2048)))))
+}
+
+func (c *controller) handle(e input) error {
+	var packet []byte
+	switch e.Type {
+	case "down":
+		if !e.validPoint() || e.ID == 0 || len(c.fingers) >= 10 {
+			return nil
+		}
+		if _, held := c.fingers[e.ID]; held {
+			return nil
+		}
+		c.fingers[e.ID] = e
+		return c.touch(e, 0)
+	case "move":
+		// A gesture gets a new ID on every press. A reordered datagram
+		// can neither recreate a released finger nor roll a drag back.
+		old, held := c.fingers[e.ID]
+		if !held || e.Seq <= old.Seq || e.W != old.W || e.H != old.H || !e.validPoint() {
+			return nil
+		}
+		c.fingers[e.ID] = e
+		return c.touch(e, 2)
+	case "up":
+		old, held := c.fingers[e.ID]
+		if !held {
+			return nil
+		}
+		if e.W != old.W || e.H != old.H || !e.validPoint() {
+			return c.cancelAll()
+		}
+		delete(c.fingers, e.ID)
+		if e.Seq > old.Seq && (e.X != old.X || e.Y != old.Y) {
+			// The final move may have crossed the reliable release in flight.
+			if err := c.touch(e, 2); err != nil {
+				return err
+			}
+		}
+		return c.touch(e, 1)
+	case "release":
+		return c.cancelAll()
+	case "scroll":
+		if !e.validPoint() {
+			return nil
+		}
+		packet = make([]byte, 21)
+		packet[0] = 3
+		e.position(packet[1:])
+		be.PutUint16(packet[13:], scroll(e.DX))
+		be.PutUint16(packet[15:], scroll(e.DY))
+	case "key":
+		code, ok := keycodes[e.Key]
+		if !ok {
+			return nil
+		}
+		packet = make([]byte, 28)
+		packet[15] = 1
+		be.PutUint32(packet[2:], code)
+		be.PutUint32(packet[16:], code)
+	case "text":
+		if len(e.Text) == 0 || len(e.Text) > 300 {
+			return nil
+		}
+		packet = make([]byte, 5+len(e.Text))
+		packet[0] = 1
+		be.PutUint32(packet[1:], uint32(len(e.Text)))
+		copy(packet[5:], e.Text)
+	case "paste":
+		// Explicit user action only. Zero sequence disables the ack.
+		if len(e.Text) == 0 || len(e.Text) > 8192 {
+			return nil
+		}
+		packet = make([]byte, 14+len(e.Text))
+		packet[0], packet[9] = 9, 1
+		be.PutUint32(packet[10:], uint32(len(e.Text)))
+		copy(packet[14:], e.Text)
+	case "rotate":
+		if err := c.cancelAll(); err != nil {
+			return err
+		}
+		packet = []byte{11}
+	case "notifications":
+		packet = []byte{5}
+	case "sync":
+		// Coalesce simultaneous network and decoder recovery requests.
+		if time.Since(c.lastSync) < 250*time.Millisecond {
+			return nil
+		}
+		c.lastSync = time.Now()
+		packet = []byte{0x71}
+	case "refresh":
+		if time.Since(c.lastReset) < time.Second {
+			return nil
+		}
+		c.lastReset = time.Now()
+		c.lastSync = c.lastReset
+		packet = []byte{17}
+	default:
+		return nil
+	}
+	_, err := c.out.Write(packet)
+	return err
+}

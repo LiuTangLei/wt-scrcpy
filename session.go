@@ -1,0 +1,517 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"time"
+
+	"github.com/quic-go/quic-go"
+	wt "github.com/quic-go/webtransport-go"
+)
+
+type hello struct {
+	Token    string `json:"token,omitempty"`
+	Session  string `json:"session,omitempty"`
+	Quality  string
+	Audio    bool
+	FPS      int // 0 selects the limit after encoder negotiation
+	Decoders []decoderOffer
+}
+
+func (h hello) validVideo() bool {
+	if h.FPS != 0 && h.FPS != 60 && h.FPS != 120 || len(h.Decoders) < 1 || len(h.Decoders) > 3 {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, d := range h.Decoders {
+		if seen[d.Codec] || (d.Codec != "h264" && d.Codec != "h265" && d.Codec != "av1") {
+			return false
+		}
+		seen[d.Codec] = true
+	}
+	return true
+}
+
+func (h hello) frameRate(enc videoEncoder) int {
+	if h.FPS != 0 {
+		return h.FPS
+	}
+	if enc.Kind == "hw" {
+		for _, d := range h.Decoders {
+			if d.Codec == enc.Codec && (d.PreferHardware || d.Efficient) {
+				return 120
+			}
+		}
+	}
+	return 60
+}
+
+func (g *gateway) validOriginHeader(r *http.Request) bool {
+	expected := g.origin
+	if r.URL.Path == devicePath {
+		expected = "https://" + g.udpHost
+	}
+	return len(r.Header.Values("Origin")) == 1 && r.Header.Get("Origin") == expected
+}
+
+func (g *gateway) validConnect(r *http.Request, path string) bool {
+	return r.Method == "CONNECT" && r.ProtoMajor == 3 && r.URL.RequestURI() == path &&
+		g.validOriginHeader(r) && r.TLS != nil && r.TLS.HandshakeComplete
+}
+
+func (g *gateway) connect(w http.ResponseWriter, r *http.Request) {
+	if !g.validConnect(r, "/control") {
+		http.Error(w, "Invalid WebTransport request", http.StatusForbidden)
+		return
+	}
+	select {
+	case g.pending <- struct{}{}:
+		defer func() { <-g.pending }()
+	default:
+		http.Error(w, "Too many sessions", http.StatusTooManyRequests)
+		return
+	}
+	s, err := g.transport.Upgrade(w, r)
+	if err != nil {
+		http.Error(w, "WebTransport required", http.StatusBadRequest)
+		return
+	}
+	g.session(s)
+}
+
+func messages(stream io.Reader) *bufio.Scanner {
+	scanner := bufio.NewScanner(stream)
+	scanner.Buffer(make([]byte, 1024), 32<<10)
+	return scanner
+}
+
+// Some user agents surface only a transport error if the CONNECT stream
+// closes before the control stream is read. Deliver a structured rejection
+// first, then bound the time spent waiting for the client to close.
+func reject(s *wt.Session, stream *wt.Stream, code wt.SessionErrorCode, reason string, alternatives ...string) {
+	stream.SetWriteDeadline(time.Now().Add(500 * time.Millisecond))
+	msg := map[string]any{"type": "error", "code": code}
+	if len(alternatives) > 0 {
+		msg["alternatives"] = alternatives
+	}
+	if json.NewEncoder(stream).Encode(msg) == nil {
+		select {
+		case <-s.Context().Done():
+			return
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+	s.CloseWithError(code, reason)
+}
+
+// A reconnect must authenticate again. Its random, in-memory identifier
+// only lets the same page retire its previous path after a network change.
+type operator struct {
+	id   [32]byte
+	conn *wt.Session
+	done chan struct{}
+}
+
+func (g *gateway) acquire(ctx context.Context, next *operator) bool {
+	if g.operator.CompareAndSwap(nil, next) {
+		return true
+	}
+	if prior := g.operator.Load(); prior != nil {
+		if subtle.ConstantTimeCompare(prior.id[:], next.id[:]) != 1 {
+			return false
+		}
+		prior.conn.CloseWithError(409, "reconnected")
+		select {
+		case <-prior.done:
+		case <-ctx.Done():
+			return false
+		}
+	}
+	return ctx.Err() == nil && g.operator.CompareAndSwap(nil, next)
+}
+
+func (g *gateway) session(s *wt.Session) {
+	ctx, cancel := context.WithTimeout(s.Context(), 6*time.Second)
+	defer cancel()
+	stream, err := s.AcceptStream(ctx)
+	if err != nil {
+		s.CloseWithError(401, "auth")
+		return
+	}
+	scanner := messages(stream)
+	deadline, _ := ctx.Deadline()
+	stream.SetDeadline(deadline)
+	var h hello
+	if !scanner.Scan() || json.Unmarshal(scanner.Bytes(), &h) != nil {
+		s.CloseWithError(401, "auth")
+		return
+	}
+	hash := sha256.Sum256([]byte(h.Token))
+	h.Token = ""
+	if subtle.ConstantTimeCompare(hash[:], g.tokenHash[:]) != 1 {
+		reject(s, stream, 401, "auth")
+		return
+	}
+	q, ok := profiles[h.Quality]
+	if !ok || !h.validVideo() || !validKey(h.Session) {
+		reject(s, stream, 400, "video")
+		return
+	}
+	owner := &operator{id: sha256.Sum256([]byte(h.Session)), conn: s, done: make(chan struct{})}
+	h.Session = ""
+	if !g.acquire(ctx, owner) {
+		reject(s, stream, 409, "busy")
+		return
+	}
+	// A clean close acknowledges the control stream FIN. Only acknowledge
+	// after mirror cleanup, so the browser can immediately change profiles.
+	graceful := false
+	defer func() {
+		g.operator.Store(nil)
+		close(owner.done)
+		if graceful {
+			s.CloseWithError(0, "closed")
+		}
+	}()
+	cancel()
+	stream.SetDeadline(time.Time{})
+	if g.relay != nil {
+		graceful = g.relay.forward(s, stream, scanner, h)
+	} else {
+		graceful = runMirror(s.Context(), g.startMirror, s, stream, scanner, q, h)
+	}
+}
+
+func runMirror(ctx context.Context, start mirrorStarter, s *wt.Session, stream *wt.Stream, scanner *bufio.Scanner, q profile, h hello) bool {
+	stream.SetWriteDeadline(time.Now().Add(3 * time.Second))
+	if _, err := io.WriteString(stream, "{\"type\":\"starting\"}\n"); err != nil {
+		reject(s, stream, 500, "stream")
+		return false
+	}
+	rejectCapture := func(err error, code wt.SessionErrorCode, reason string) {
+		log.Printf("Android: %v", err)
+		if problem, ok := err.(*encoderFailure); ok {
+			reject(s, stream, 422, "video startup", problem.alternatives...)
+		} else {
+			reject(s, stream, code, reason)
+		}
+	}
+	m, err := start(ctx, q, h)
+	if err != nil {
+		if ctx.Err() != nil {
+			return false
+		}
+		if errors.Is(err, errNoEncoder) {
+			reject(s, stream, 415, "encoder")
+			return false
+		}
+		rejectCapture(err, 503, "device")
+		return false
+	}
+	defer m.close()
+	stream.SetWriteDeadline(time.Now().Add(3 * time.Second))
+	if err = json.NewEncoder(stream).Encode(map[string]any{"type": "ready", "name": m.name, "codec": m.encoder.Codec, "encoder": m.encoder.Name, "kind": m.encoder.Kind, "fps": m.fps, "alternatives": m.alternatives}); err != nil {
+		s.CloseWithError(500, "stream")
+		return false
+	}
+	err = serveMirror(ctx, s, m, stream, scanner, q)
+	// A connection close (including Ctrl+C) can reach a stream before the
+	// session context is cancelled. No channel remains to send a rejection.
+	var ended *wt.SessionError
+	var closed *quic.ApplicationError
+	if ctx.Err() != nil || errors.As(err, &ended) || errors.As(err, &closed) {
+		return false
+	}
+	var reset *wt.StreamError
+	if err != nil && !(errors.As(err, &reset) && reset.ErrorCode == 0) {
+		rejectCapture(err, 502, "interrupted")
+		return false
+	}
+	return true
+}
+
+type heartbeat struct {
+	Type           string `json:"type"`
+	ID             uint32 `json:"id"`
+	FrameUS        int64  `json:"frameUs"`
+	ClockUS        int64  `json:"clockUs"`
+	Frames         uint64 `json:"frames"`
+	Drops          uint64 `json:"drops"`
+	CaptureQueueMS int64  `json:"captureQueueMs"`
+	TargetRate     int    `json:"targetRate"`
+	TargetSize     int    `json:"targetSize"`
+	Changes        int    `json:"changes"`
+	LastAdjustment string `json:"lastAdjustment,omitempty"`
+	DeviceRTT      *int64 `json:"deviceRTT,omitempty"`
+}
+
+// Heartbeats and user actions are independently ordered. The probe stream
+// owns session liveness and only its FIN signals a graceful disconnect.
+func readProbes(ctx context.Context, stream *wt.Stream, scanner *bufio.Scanner, events chan<- input) error {
+	// Allow time for codec startup or a suspended page.
+	const grace = 12 * time.Second
+	silence := grace
+	for {
+		stream.SetReadDeadline(time.Now().Add(silence))
+		if !scanner.Scan() {
+			if err := scanner.Err(); err != nil {
+				return fmt.Errorf("browser control: %w", err)
+			}
+			return nil
+		}
+		var e input
+		if json.Unmarshal(scanner.Bytes(), &e) != nil || e.Type != "ping" {
+			return errors.New("invalid probe")
+		}
+		silence = 2800 * time.Millisecond
+		if e.Hidden {
+			silence = grace
+		}
+		select {
+		case events <- e:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+func readActions(ctx context.Context, s *wt.Session, events chan<- input) error {
+	in, err := s.AcceptUniStream(ctx)
+	if err != nil {
+		return err
+	}
+	lines := messages(in)
+	var order uint32
+	for lines.Scan() {
+		order++
+		var e input
+		if json.Unmarshal(lines.Bytes(), &e) != nil || e.Type == "move" || e.Type == "ping" || e.Order != order {
+			return errors.New("invalid input")
+		}
+		select {
+		case events <- e:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	if err := lines.Err(); err != nil {
+		return fmt.Errorf("browser input: %w", err)
+	}
+	return errors.New("input stream ended")
+}
+
+func readDatagrams(ctx context.Context, s *wt.Session, clock *videoClock, points chan<- input, reports chan<- feedback) {
+	for {
+		b, err := s.ReceiveDatagram(ctx)
+		if err != nil {
+			return
+		}
+		if len(b) == 1 && b[0] == queueHint {
+			clock.relayed.Store(true)
+			continue
+		}
+		if len(b) == 5 && b[0] == windowHint {
+			clock.recordWindow(be.Uint32(b[1:]))
+			continue
+		}
+		if len(b) == feedbackSize {
+			// Never make a finger wait for the adaptation loop.
+			select {
+			case reports <- readFeedback(b):
+			default:
+			}
+			continue
+		}
+		point, ok := readPoint(b)
+		if !ok {
+			continue
+		}
+		select {
+		case points <- point:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+func serveMirror(parent context.Context, s *wt.Session, m *mirror, stream *wt.Stream, scanner *bufio.Scanner, q profile) error {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	done := make(chan error, 4)
+	clock := &videoClock{start: time.Now(), pressure: make(chan uint32, 1), audio: m.audio != nil}
+	// MediaCodec may open the control socket and send its stream header
+	// before the first dequeue fails. Either Android socket can close first.
+	sourceEnded := func(err error) {
+		if clock.frames.Load() == 0 && ctx.Err() == nil {
+			err = &encoderFailure{err, m.alternatives}
+		}
+		done <- err
+	}
+	go func() {
+		err := sendVideo(ctx, s, m.video, m.encoder.Codec, m.fps, clock)
+		sourceEnded(fmt.Errorf("video: %w", err))
+	}()
+	if m.audio != nil {
+		go sendAudio(ctx, s, m.audio)
+	}
+	go func() {
+		// Clipboard autosync is off. Drain device messages, never forward
+		// clipboard contents or use them as control input.
+		_, err := io.Copy(io.Discard, m.control)
+		if err == nil {
+			err = io.EOF
+		}
+		sourceEnded(fmt.Errorf("device control: %w", err))
+	}()
+	events := make(chan input, 8)
+	go func() { done <- readProbes(ctx, stream, scanner, events) }()
+	go func() { done <- readActions(ctx, s, events) }()
+	points := make(chan input, 4)
+	reports := make(chan feedback, 1)
+	go readDatagrams(ctx, s, clock, points, reports)
+	c := controller{out: m.control, fingers: make(map[uint32]input)}
+	defer func() {
+		m.control.SetWriteDeadline(time.Now().Add(300 * time.Millisecond))
+		c.cancelAll()
+	}()
+	// A lost path must not leave a long press on Android. While a contact
+	// is down the browser confirms it every 50 ms, even on a still screen.
+	const holdLimit = 400 * time.Millisecond
+	var lastReport uint32
+	var order actionOrder
+	contact := time.NewTimer(0)
+	contact.Stop()
+	defer contact.Stop()
+	rates := newRateControl(q, m.fps)
+	reply := json.NewEncoder(stream)
+	for {
+		var e input
+		select {
+		case <-ctx.Done():
+			return nil
+		case err := <-done:
+			return err
+		case group := <-clock.pressure:
+			prior := rates.target.bitrate
+			if !rates.early(time.Since(clock.start), clock.audio) {
+				continue
+			}
+			if rates.target.bitrate*2 <= prior {
+				clock.paced.Store(group)
+			}
+			m.control.SetWriteDeadline(time.Now().Add(time.Second))
+			if err := rates.target.apply(m.control, false); err != nil {
+				return fmt.Errorf("video limits: %w", err)
+			}
+			if err := c.handle(input{Type: "sync"}); err != nil {
+				return fmt.Errorf("request video sync: %w", err)
+			}
+			continue
+		case <-contact.C:
+			m.control.SetWriteDeadline(time.Now().Add(300 * time.Millisecond))
+			if err := c.cancelAll(); err != nil {
+				return err
+			}
+			continue
+		case e = <-events:
+		case e = <-points:
+		case sample := <-reports:
+			if sample.sequence <= lastReport {
+				continue
+			}
+			lastReport = sample.sequence
+			now, idle := time.Since(clock.start), len(c.fingers) == 0
+			if _, held := c.fingers[sample.contact]; held && sample.untilUS > now.Microseconds() {
+				contact.Reset(holdLimit)
+			}
+			if sample.Mark == 0 {
+				continue
+			}
+			wasFlushed := rates.flushed
+			changed, resize := rates.observe(now, clock, sample.delivery, idle)
+			if changed {
+				m.control.SetWriteDeadline(time.Now().Add(time.Second))
+				if err := rates.target.apply(m.control, resize); err != nil {
+					return fmt.Errorf("video limits: %w", err)
+				}
+			}
+			// A rate-only cut and the end of motion can both use the
+			// existing surface. A resize already produces a fresh key frame.
+			cut := !resize && !wasFlushed && rates.flushed && clock.flush.Load()
+			// A local drop breaks prediction even during the cooldown
+			// after a bitrate change. A newer key supersedes it.
+			missing := clock.needsKey() && !resize
+			if rates.refineStill(now, clock, idle && !changed) || cut || missing {
+				m.control.SetWriteDeadline(time.Now().Add(time.Second))
+				if err := c.handle(input{Type: "sync"}); err != nil {
+					return fmt.Errorf("request video sync: %w", err)
+				}
+			}
+			continue
+		}
+		if !order.accept(e) {
+			continue
+		}
+		if e.Type == "quality" {
+			requested, ok := profiles[e.Quality]
+			if !ok || requested == q {
+				continue
+			}
+			m.control.SetWriteDeadline(time.Now().Add(time.Second))
+			if err := c.cancelAll(); err != nil {
+				return err
+			}
+			q = requested
+			if changed, resize := rates.preset(q, time.Since(clock.start)); changed {
+				if err := rates.target.apply(m.control, resize); err != nil {
+					return fmt.Errorf("video profile: %w", err)
+				}
+			}
+			continue
+		}
+		if e.Type == "ping" {
+			now := time.Since(clock.start)
+			if !e.Hidden && len(c.fingers) == 0 && rates.recoverStill(now, clock, e.StillUS) {
+				m.control.SetWriteDeadline(time.Now().Add(time.Second))
+				if err := rates.target.apply(m.control, true); err != nil {
+					return fmt.Errorf("restore detail: %w", err)
+				}
+			}
+			resume := clock.visibility(e.Hidden, now)
+			stream.SetWriteDeadline(time.Now().Add(2 * time.Second))
+			pong := heartbeat{Type: "pong", ID: e.ID, FrameUS: clock.latest.Load(), ClockUS: time.Since(clock.start).Microseconds(),
+				Frames: clock.frames.Load(), Drops: clock.drops.Load(), CaptureQueueMS: (clock.captureUS.Load() + 500) / 1000,
+				TargetRate: rates.target.bitrate, TargetSize: rates.target.size, Changes: rates.changes, LastAdjustment: rates.lastAdjustment}
+			if err := reply.Encode(pong); err != nil {
+				return fmt.Errorf("heartbeat: %w", err)
+			}
+			if resume != "" {
+				m.control.SetWriteDeadline(time.Now().Add(time.Second))
+				if err := c.handle(input{Type: resume}); err != nil {
+					return fmt.Errorf("resume video: %w", err)
+				}
+			}
+			continue
+		}
+		if !e.current(time.Since(clock.start).Microseconds()) {
+			continue
+		}
+		m.control.SetWriteDeadline(time.Now().Add(time.Second))
+		if err := c.handle(e); err != nil {
+			return fmt.Errorf("device input: %w", err)
+		}
+		if len(c.fingers) == 0 {
+			contact.Stop()
+		} else if e.Type == "down" {
+			contact.Reset(holdLimit)
+		}
+	}
+}
