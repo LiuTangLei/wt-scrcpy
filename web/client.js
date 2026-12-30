@@ -50,6 +50,10 @@ export function prepareMedia(canvas, ready, failed) {
     failed('需要支持 WebTransport 和 WebCodecs 的浏览器，请使用 HTTPS 或本机回环地址打开。')
     return
   }
+  if (typeof globalThis.WebTransportDatagramDuplexStream?.prototype.createWritable !== 'function') {
+    failed('请升级到 Safari 26.4、Chrome 159 或更新版本，此浏览器缺少 WebTransport 数据报写入接口。')
+    return
+  }
   try {
     const worker = new Worker(new URL('./transport.js', import.meta.url), {type:'module', name:'wt-scrcpy'})
     const formats = availableDecoders()

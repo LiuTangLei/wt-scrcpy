@@ -221,7 +221,7 @@ class Link {
       this.control = stream.writable.getWriter()
       this.input = input.getWriter()
       if (typeof wt.datagrams.createWritable !== 'function') {
-        return this.fail('浏览器不支持所需的 WebTransport 数据报')
+        return this.fail('请升级到 Safari 26.4、Chrome 159 或更新版本，此浏览器缺少 WebTransport 数据报写入接口。')
       }
       if ('outgoingMaxAge' in wt.datagrams) wt.datagrams.outgoingMaxAge = 40
       this.datagrams = wt.datagrams.createWritable().getWriter()

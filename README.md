@@ -46,7 +46,7 @@ The local page uses a loopback-only HTTP listener and pins a short-lived certifi
 
 ## Use Safari on another device
 
-Use a browser that implements [WebTransport](https://www.w3.org/TR/webtransport/) over HTTP/3, datagram writers, WebCodecs and an OffscreenCanvas in a dedicated worker. Audio also needs AAC decoding and AudioWorklet. Start with [Safari 26.4 or later](https://webkit.org/blog/17862/webkit-features-for-safari-26-4/) or recent Chrome. Capabilities vary with the OS and hardware.
+Use a browser that implements [WebTransport](https://www.w3.org/TR/webtransport/) over HTTP/3, [datagram writers](https://developer.mozilla.org/en-US/docs/Web/API/WebTransportDatagramDuplexStream/createWritable), WebCodecs and an OffscreenCanvas in a dedicated worker. Audio also needs AAC decoding and AudioWorklet. Start with [Safari 26.4 or later](https://webkit.org/blog/17862/webkit-features-for-safari-26-4/) or [Chrome 159 or later](https://chromestatus.com/release-notes/159). Capabilities vary with the OS and hardware.
 
 With a [cloud relay](docs/relay.md), open its page, enter the **browser key** and proceed to the iPhone full-screen instructions.
 

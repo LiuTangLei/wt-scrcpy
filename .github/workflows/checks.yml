@@ -76,7 +76,7 @@ jobs:
       matrix:
         include:
           - {os: ubuntu-24.04, target: linux-amd64, engine: chromium, channel: chrome, codec: h264, lang: en}
-          - {os: macos-15, target: darwin-arm64, engine: webkit, codec: h265, lang: zh}
+          - {os: macos-26, target: darwin-arm64, engine: webkit, codec: h265, lang: zh}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -98,6 +98,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ffmpeg
+          # Runner images may predate the WebTransport datagram writer.
+          tests/browser/node_modules/.bin/playwright-core install chrome
           google-chrome --version
       - name: Install WebKit and test media tools
         if: runner.os == 'macOS'

@@ -25,6 +25,21 @@ function generateColors({generate, encoder, format}) {
 
 await run(generateColors, async ({page, origin, language, engine, codec, relay, dir, read, token, errors}) => {
   const checkRestore = codec === 'h264' && engine === 'chromium'
+  if (checkRestore) {
+    const missing = await page.context().newPage()
+    try {
+      await missing.addInitScript(() => {
+        const api = globalThis.WebTransportDatagramDuplexStream
+        if (api) delete api.prototype.createWritable
+      })
+      await missing.goto(origin + '/?lang=' + language)
+      await missing.locator('#error').waitFor()
+      assert.match(await missing.textContent('#error'), /Chrome 159/)
+      assert(await missing.locator('#submit').isDisabled())
+    } finally {
+      await missing.close()
+    }
+  }
   if (checkRestore) await page.addInitScript(() => {
     const gate = new Promise(resolve => { window.proceed = resolve })
     const probe = VideoDecoder.isConfigSupported.bind(VideoDecoder)
@@ -34,6 +49,12 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
     }
   })
   await page.goto(origin + '/?lang=' + language)
+  const capabilities = await page.evaluate(() => ({
+    secure: isSecureContext, transport: Boolean(window.WebTransport),
+    datagrams: typeof globalThis.WebTransportDatagramDuplexStream?.prototype.createWritable === 'function',
+    decoder: Boolean(window.VideoDecoder), offscreen: Boolean(HTMLCanvasElement.prototype.transferControlToOffscreen),
+  }))
+  assert.deepEqual(capabilities, {secure:true, transport:true, datagrams:true, decoder:true, offscreen:true})
   const media = page.workers().find(worker => worker.url().endsWith('/transport.js'))
     || await page.waitForEvent('worker', worker => worker.url().endsWith('/transport.js'))
   if (checkRestore) await media.evaluate(() => {
@@ -103,7 +124,8 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
   await loc('#token').fill(token)
   await tap('#help')
   await tap('#runCheck')
-  await loc('#checkNote[data-state="ok"]').waitFor()
+  await loc('#checkNote[data-state="ok"], #checkNote[data-state="error"]').waitFor()
+  assert.equal(await loc('#checkNote').getAttribute('data-state'), 'ok', await loc('#checkNote').textContent())
   assert.match(await loc('#checkPort').textContent(), /^UDP \d+$/)
   assert.match(await loc('#handshake').textContent(), /^\d+ ms$/)
   assert.equal(await loc('#checkRoute').textContent(), relay

@@ -642,7 +642,7 @@ $('runCheck').onclick = async () => {
     })
     $('handshake').textContent = result.ms + ' ms'
     note.dataset.state = result.datagrams ? 'ok' : 'error'
-    note.textContent = t(result.datagrams ? 'WebTransport 握手成功。此项不检查密钥或手机状态。' : '浏览器不支持所需的 WebTransport 数据报')
+    note.textContent = t(result.datagrams ? 'WebTransport 握手成功。此项不检查密钥或手机状态。' : '请升级到 Safari 26.4、Chrome 159 或更新版本，此浏览器缺少 WebTransport 数据报写入接口。')
   } catch {
     if (!guide.open) return
     $('handshake').textContent = '–'

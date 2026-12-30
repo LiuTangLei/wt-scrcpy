@@ -39,7 +39,7 @@ The automatic selection test makes the preferred encoder fail before its codec t
 
 Relay tests require OpenSSL. The test harness starts the packaged relay and a second packaged process as the outbound USB host, with separate HTTPS and WebTransport ports. Both browsers pin the temporary loopback certificate for WebTransport. For the page itself, Chromium uses a temporary public key pin. WebKit loads the page through a test route that fetches GET requests from this loopback origin with Node HTTPS and the temporary certificate. The local gateway may also log a rejected TLS connection from WebKit during navigation. No system trust settings are changed.
 
-With installed Chrome, set `BROWSER=chromium BROWSER_CHANNEL=chrome CODEC=h264`. [Media codec availability](https://playwright.dev/docs/browsers#media-codecs) varies by platform. Use macOS WebKit for HEVC. Linux may require Playwright's documented OS dependencies.
+With Chrome 159 or later installed, set `BROWSER=chromium BROWSER_CHANNEL=chrome CODEC=h264`. [Media codec availability](https://playwright.dev/docs/browsers#media-codecs) varies by platform. Use macOS WebKit for HEVC. Linux may require Playwright's documented OS dependencies.
 
 The test starts the unpacked release executable with a synthetic ADB process scoped to that child. FFmpeg generates color frames and a test tone. The harness samples decoded audio without using the speakers. It checks rejection before device access, touch-to-color changes, navigation gestures, explicit Unicode paste, magnification, safe areas, rotated coordinates, changing capture settings, interrupted sessions, mute and disconnect. It never starts the host's real ADB client.
 

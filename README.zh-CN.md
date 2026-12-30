@@ -46,7 +46,7 @@ adb devices
 
 ## 从 iPhone 或其他设备访问
 
-建议使用 [Safari 26.4 或更新版本](https://webkit.org/blog/17862/webkit-features-for-safari-26-4/)，或近期的 Chrome。浏览器需要支持 HTTP/3 上的 [WebTransport](https://www.w3.org/TR/webtransport/)、数据报写入接口，以及在独立线程运行的 WebCodecs 和 OffscreenCanvas。声音还需要 AAC 解码和 AudioWorklet。可用编解码格式取决于操作系统和硬件。
+建议使用 [Safari 26.4 或更新版本](https://webkit.org/blog/17862/webkit-features-for-safari-26-4/)，或 [Chrome 159 或更新版本](https://chromestatus.com/release-notes/159)。浏览器需要支持 HTTP/3 上的 [WebTransport](https://www.w3.org/TR/webtransport/)、[数据报写入接口](https://developer.mozilla.org/en-US/docs/Web/API/WebTransportDatagramDuplexStream/createWritable)，以及在独立线程运行的 WebCodecs 和 OffscreenCanvas。声音还需要 AAC 解码和 AudioWorklet。可用编解码格式取决于操作系统和硬件。
 
 已部署[云端中继](docs/relay.zh-CN.md)时，直接访问中继的网页地址，输入**浏览器密钥**，然后按下文设置全屏。
 
