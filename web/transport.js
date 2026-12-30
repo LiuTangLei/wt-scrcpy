@@ -94,7 +94,7 @@ class Link {
         this.history.draw(stamp, now)
         this.cadence.draw(now)
         this.run?.draw(now, stamp)
-        if (this.target) this.checkTarget(now)
+        if (this.target?.waiting) this.checkTarget(now)
       },
       firstFrame: () => {
         clearTimeout(this.timer)
@@ -120,8 +120,12 @@ class Link {
         this.armed = data.enabled && this.streaming && !this.hidden
       }
       if (data.op === 'target') {
+        clearInterval(this.targetPoll)
         this.target = data.color ? {read:targetReader(surface), color:data.color} : null
-        if (this.target) this.checkTarget(performance.now())
+        if (this.target) {
+          this.checkTarget(performance.now())
+          this.targetPoll = setInterval(() => this.checkTarget(performance.now()), 125)
+        }
       }
       if (data.op === 'visibility') {
         this.hidden = data.hidden
@@ -136,11 +140,15 @@ class Link {
       }
       if (data.op !== 'input' || !this.streaming) return
       const message = data.value
-      if (message.type !== 'release' && (this.guard.blocked || this.hidden || this.target?.invalid)) return
-      if (message.type !== 'release' && message.type !== 'quality') {
-        message.untilUs = this.deadline(data.at - performance.timeOrigin)
+      if (message.type !== 'release') {
+        if (this.guard.blocked || this.hidden) return
+        if (this.target) {
+          this.checkTarget(performance.now())
+          if (this.target.invalid) return
+          if (message.type === 'down') this.target.waiting = true
+        }
+        if (message.type !== 'quality') message.untilUs = this.deadline(data.at - performance.timeOrigin)
       }
-      if (this.target && message.type === 'down') this.target.waiting = true
       this.send(message)
       if (this.armed && (message.type === 'down' || message.type === 'scroll')) this.startRun()
     }
@@ -182,12 +190,13 @@ class Link {
     clearTimeout(this.runTimer)
   }
 
-  // Validate new frames only during an explicit touch trial. This keeps
-  // synchronous GPU readback off the down-event path and stops a gesture
-  // reaching a different app if the pad disappears between taps.
+  // Reading back even five pixels can stall the GPU. Between taps check
+  // at 8 Hz and always validate the latest picture before sending input.
+  // While waiting for a response, check every draw to time the first change.
   checkTarget(now) {
     const pad = this.target
-    if (pad.invalid) return
+    if (pad.invalid || pad.frame === this.player.drawnAt) return
+    pad.frame = this.player.drawnAt
     const color = pad.read()
     if (color === pad.color) return
     if (!color || !pad.waiting) {
@@ -462,6 +471,7 @@ class Link {
     clearTimeout(this.closeTimer)
     clearInterval(this.tick)
     clearInterval(this.report)
+    clearInterval(this.targetPoll)
     this.stopRun()
     this.guard.reset()
     this.clearContacts()
