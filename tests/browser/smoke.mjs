@@ -414,6 +414,18 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
   // soon as the trial exits, including when the target guard rejected it.
   for (let i=1; i<=10; i++) {
     try {
+      if (checkRestore && i === 5) {
+        // Lose video while the control channel stays healthy. Keep the pad
+        // guard active across the lock, with no delivery or replay behind it.
+        await media.evaluate(() => { self.holdVideo = true })
+        await loc('#recovery').waitFor()
+        assert(await loc('#viewport').evaluate(el => el.inert))
+        await page.touchscreen.tap(pad.x + pad.width/2, pad.y + pad.height/2 - 32)
+        await media.evaluate(() => { self.holdVideo = false })
+        await wait(() => !document.body.classList.contains('recovering'))
+        assert.equal(await loc('#touchBar').evaluate(el => el.value), i-1)
+        assert.equal(read('events').split('touch 0').length, initialTouches+i-1)
+      }
       // Separate single taps as a person following the color prompt would.
       // Every physical tap must be counted on the first attempt.
       await page.waitForTimeout(250)
@@ -422,7 +434,11 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
       await page.waitForFunction(n => document.querySelector('#touchTrial').hidden ||
         document.querySelector('#touchBar').value === n, i, {timeout:3500})
       if (i < 10) assert.equal(await loc('#touchBar').evaluate(el => el.value), i)
-      else assert(await loc('#testResult').isVisible())
+      else {
+        assert(await loc('#testResult').isVisible())
+        assert((await loc('#touchCount').textContent()).includes('10 / 10'))
+      }
+      assert.equal(read('events').split('touch 0').length, initialTouches+i)
     } catch (error) {
       const state = await page.evaluate(() => ({
         done: document.querySelector('#touchBar').value,
@@ -442,8 +458,6 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
     }
   }
   await page.evaluate(() => window.endTrialWatch())
-  assert.equal(read('events').split('touch 0').length, initialTouches+10)
-  assert((await loc('#touchCount').textContent()).includes('10 / 10'))
   for (const id of ['touchDispatch','touchDrawn','touchCommit']) {
     assert.match(await loc('#'+id).textContent(), /^\d+ ms$/)
   }

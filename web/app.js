@@ -382,7 +382,9 @@ function connect({released, output, previous, offers, restored, began} = {}) {
       if (session !== attempt) return
       if (blocked) {
         release()
-        clearOverlays()
+        // Keep the target guard and sample timer alive during a short
+        // picture refresh. The viewport is inert until fresh video returns.
+        if ($('touchTrial').hidden) clearOverlays()
       }
       recovering(blocked)
       if (blocked) {

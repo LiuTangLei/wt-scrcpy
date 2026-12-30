@@ -365,7 +365,7 @@ export function bindInsights({canvas, getSession, release, prepare, openInfo}) {
   }
   $('beginTrial').onclick = async () => {
     const active = getSession()
-    if (!active?.streaming) return
+    if (!active?.streaming || active.blocked) return
     const capture = targetReader(canvas)
     const deadline = performance.now() + 150
     $('beginTrial').disabled = true
@@ -376,7 +376,7 @@ export function bindInsights({canvas, getSession, release, prepare, openInfo}) {
       color = capture()
     }
     $('beginTrial').disabled = false
-    if (!result.open || active !== getSession() || !active.streaming) return
+    if (!result.open || active !== getSession() || !active.streaming || active.blocked) return
     if (!color) {
       $('testIntro').hidden = false
       $('testNotice').hidden = false
@@ -411,7 +411,8 @@ export function bindInsights({canvas, getSession, release, prepare, openInfo}) {
     const now = performance.now()
     const rect = canvas.getBoundingClientRect()
     const distance = Math.hypot(e.clientX - rect.left - rect.width / 2, e.clientY - rect.top - rect.height / 2)
-    if (started != null || e.button !== 0 || !e.isPrimary || distance > Math.min(rect.width, rect.height) * .16) {
+    if (started != null || getSession()?.blocked || e.button !== 0 || !e.isPrimary ||
+        distance > Math.min(rect.width, rect.height) * .16) {
       e.preventDefault()
       e.stopImmediatePropagation()
       return
