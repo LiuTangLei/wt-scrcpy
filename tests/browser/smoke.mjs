@@ -365,11 +365,29 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
   await loc('#touchTrial').waitFor()
   const pad = await loc('#display').boundingBox()
   const initialTouches = read('events').split('touch 0').length
+  // A brief picture lock, app switch or surface resize can cancel a trial
+  // before the next Playwright call. Keep just those transitions for diagnosis.
+  await page.evaluate(() => {
+    window.trialEvents = []
+    const watch = new MutationObserver(changes => {
+      for (const {target, attributeName, oldValue} of changes) {
+        window.trialEvents.push([target.id, attributeName, oldValue, target.getAttribute(attributeName)])
+      }
+    })
+    for (const id of ['recovery','display','touchTrial','workspace']) {
+      watch.observe(document.getElementById(id), {attributeFilter:['width','height','hidden'], attributeOldValue:true})
+    }
+    document.addEventListener('visibilitychange', () => window.trialEvents.push(document.visibilityState), {once:true})
+    window.endTrialWatch = () => watch.disconnect()
+  })
   await page.touchscreen.tap(pad.x+20,pad.y+20)
   // Resolve the visible center after layout settles on each tap. Stop as
   // soon as the trial exits, including when the target guard rejected it.
   for (let i=1; i<=10; i++) {
     try {
+      // Separate single taps as a person following the color prompt would.
+      // Every physical tap must be counted on the first attempt.
+      await page.waitForTimeout(250)
       await tap('#display')
       await page.waitForFunction(n => document.querySelector('#touchTrial').hidden ||
         document.querySelector('#touchBar').value === n, i, {timeout:3500})
@@ -379,14 +397,16 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
       const state = await page.evaluate(() => ({
         done: document.querySelector('#touchBar').value,
         prompt: document.querySelector('#touchPrompt').textContent,
-        notice: document.querySelector('#testNotice').innerText,
+        notice: document.querySelector('#responseDialog').open ? document.querySelector('#testNotice').innerText : null,
+        transitions: window.trialEvents.slice(-12),
         trial: !document.querySelector('#touchTrial').hidden,
         recovering: document.body.classList.contains('recovering'),
       }))
-      console.error('Touch trial', {i, ...state, delivered:read('events').split('touch 0').length-initialTouches})
+      console.error('Touch trial', {i, ...state, errors, delivered:read('events').split('touch 0').length-initialTouches})
       throw error
     }
   }
+  await page.evaluate(() => window.endTrialWatch())
   assert.equal(read('events').split('touch 0').length, initialTouches+10)
   assert((await loc('#touchCount').textContent()).includes('10 / 10'))
   for (const id of ['touchDispatch','touchDrawn','touchCommit']) {
