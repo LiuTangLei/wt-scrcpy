@@ -366,11 +366,27 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
   const pad = await loc('#display').boundingBox()
   const initialTouches = read('events').split('touch 0').length
   await page.touchscreen.tap(pad.x+20,pad.y+20)
+  // Resolve the visible center after layout settles on each tap. Stop as
+  // soon as the trial exits, including when the target guard rejected it.
   for (let i=1; i<=10; i++) {
-    await page.touchscreen.tap(pad.x+pad.width/2,pad.y+pad.height/2)
-    if (i < 10) await page.waitForFunction(i => document.querySelector('#touchBar').value === i, i)
+    try {
+      await tap('#display')
+      await page.waitForFunction(n => document.querySelector('#touchTrial').hidden ||
+        document.querySelector('#touchBar').value === n, i, {timeout:3500})
+      if (i < 10) assert.equal(await loc('#touchBar').evaluate(el => el.value), i)
+      else assert(await loc('#testResult').isVisible())
+    } catch (error) {
+      const state = await page.evaluate(() => ({
+        done: document.querySelector('#touchBar').value,
+        prompt: document.querySelector('#touchPrompt').textContent,
+        notice: document.querySelector('#testNotice').innerText,
+        trial: !document.querySelector('#touchTrial').hidden,
+        recovering: document.body.classList.contains('recovering'),
+      }))
+      console.error('Touch trial', {i, ...state, delivered:read('events').split('touch 0').length-initialTouches})
+      throw error
+    }
   }
-  await loc('#testResult').waitFor()
   assert.equal(read('events').split('touch 0').length, initialTouches+10)
   assert((await loc('#touchCount').textContent()).includes('10 / 10'))
   for (const id of ['touchDispatch','touchDrawn','touchCommit']) {
