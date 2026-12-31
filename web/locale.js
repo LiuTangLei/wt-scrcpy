@@ -146,6 +146,8 @@ const english = {
   '画面恢复超时': 'Video recovery timed out.',
   '正在刷新画面': 'Refreshing video',
   '正在刷新画面，触控已暂停': 'Refreshing video. Touch paused.',
+  '画面刷新中，设备操作已暂停': 'Refreshing video. Device controls paused.',
+  '画面恢复后可应用设置': 'Apply settings when video resumes.',
   'wt-scrcpy · Android 远控': 'wt-scrcpy · Android remote',
   '待连接': 'Idle',
   '使用指南': 'Guide',

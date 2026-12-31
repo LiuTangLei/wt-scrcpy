@@ -639,6 +639,18 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
   assert.equal(await loc('#lensScale').textContent(),'3×')
   await checkGutters()
   await tap('#moreButton')
+  if (checkLock && !relay) {
+    // A stall can start between opening More and moving the handle.
+    await duringRefresh(async () => {
+      assert(await loc('#moreDialog').isVisible(), 'picture refresh dismissed local settings')
+      assert(await loc('#moreDialog .stream-pause').isVisible())
+      assert(await loc('#moreDialog [data-key=Power]').isDisabled())
+      assert(await loc('#moreDialog [data-action=rotate]').isDisabled())
+      assert(await loc('#moreDialog [name=side][value=left]').isEnabled())
+    })
+    assert(await loc('#moreDialog [data-key=Power]').isEnabled())
+    assert(await loc('#moreDialog .stream-pause').isHidden())
+  }
   await tap('[name=side][value=left]')
   await tap('#moreDialog .close')
   await showControls()
@@ -961,6 +973,16 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
   await tap('#tune [name=quality][value=detail]')
   // The selection is still a draft. This line describes the active stream.
   assert.match(await loc('#tuneLive').textContent(), /1024 px/)
+  if (checkLock && !relay) {
+    await duringRefresh(async () => {
+      assert(await loc('#tuneDialog').isVisible(), 'picture refresh discarded the quality draft')
+      assert(await loc('#tuneDialog .stream-pause').isVisible())
+      assert(await loc('#applyTune').isDisabled())
+    })
+    assert(await loc('#tune [name=quality][value=detail]').isChecked())
+    assert(await loc('#applyTune').isEnabled())
+    assert.match(await loc('#tuneLive').textContent(), /1024 px/)
+  }
   // This assertion exercises an immediate, healthy-link upgrade. A rate
   // cut during the earlier video stalls deliberately survives a preset
   // change (TestPresetRespectsPressure). Wait for actual encoder recovery.

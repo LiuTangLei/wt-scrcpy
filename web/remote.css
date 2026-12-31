@@ -315,7 +315,9 @@ canvas.turned { transform: rotate(90deg) }
 .sheet-links button { flex: 1; color: var(--mint); font-size: 14px; gap: 6px }
 .sheet-links svg { width: 18px; height: 18px }
 #tuneTitle { margin-right: 42px }
-#tuneLive { font-size: 13px; line-height: 1.4; font-variant-numeric: tabular-nums }
+#tuneLive, #tuneDialog .stream-pause { font-size: 13px; line-height: 1.4; font-variant-numeric: tabular-nums }
+body:not(.recovering) .stream-pause, .recovering :is(#moreSummary, #tuneLive) { display: none }
+.live .stream-pause { color: var(--mint) }
 #tune .quality span { padding: 10px 0; color: var(--ink) }
 #tune small, #tune .frame-rate span { color: var(--muted) }
 #tune .frame-rate { height: 52px; background: #0e1b20 }

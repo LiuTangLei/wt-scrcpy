@@ -226,7 +226,8 @@
   <dialog id="moreDialog" aria-labelledby="moreTitle">
     <div class="sheet-title">
       <h2 id="moreTitle">设备控制</h2>
-      <p><span id="moreDevice"></span> · <span id="moreCodec"></span></p>
+      <p id="moreSummary"><span id="moreDevice"></span> · <span id="moreCodec"></span></p>
+      <p class="stream-pause" role="status">画面刷新中，设备操作已暂停</p>
       <button class="close" aria-label="关闭"><svg><use href="#cross"/></svg></button>
     </div>
     <div class="actions">
@@ -275,6 +276,7 @@
     <button class="close" aria-label="关闭"><svg><use href="#cross"/></svg></button>
     <h2 id="tuneTitle">画质与编码</h2>
     <p id="tuneLive"></p>
+    <p class="stream-pause" role="status">画面恢复后可应用设置</p>
     <form id="tune">
       <fieldset><legend>画面质量</legend><div class="quality"></div></fieldset>
       <label for="tuneCodec">视频编码<select name="codec" id="tuneCodec"></select></label>

@@ -59,11 +59,14 @@ function showStreamSize() {
   $('tuneLive').textContent = t('实收 {size} · 长边上限 {edge}')
     .replace('{size}', $('videoDimensions').textContent).replace('{edge}', edge ? edge + ' px' : '–')
 }
+let tuneRevision = 0
 function updateTune() {
+  // A new selection or picture lock cancels a pending capability check.
+  tuneRevision++
   showRates(tune)
   $('tuneError').hidden = true
   const reconnect = needsReconnect()
-  $('applyTune').disabled = !reconnect && tune.elements.quality.value === form.elements.quality.value
+  $('applyTune').disabled = session.locked || (!reconnect && tune.elements.quality.value === form.elements.quality.value)
   $('applyTune').textContent = t(reconnect ? '应用并重连' : '应用画质')
   $('tuneHint').textContent = t(reconnect ? '画面会短暂停顿，全屏和静音设置保持不变。' :
     session.fastSoftware && tune.elements.quality.value === 'fast' ? '手机用软件编码时，120 FPS 流畅档会缩小画面。试试 H.264，或选均衡查看小字。' :
@@ -314,6 +317,11 @@ function recovering(on, switching = false) {
   $('recovery').hidden = !on
   $('retryNow').hidden = true
   for (const id of ['viewport', 'edge', 'lens', 'tools', 'stats']) $(id).inert = on
+  // The two settings sheets stay local. Keep selection, focus and scroll
+  // while disabling anything that needs a current picture.
+  for (const button of document.querySelectorAll('#moreDialog .actions button, #lensButton, #reachButton')) {
+    button.disabled = on
+  }
   composer.pause(on)
   if (on) {
     $('recoverLabel').textContent = t(switching ? '正在应用画质设置' : '正在恢复连接')
@@ -614,9 +622,8 @@ function connect({released, output, previous, offers, restored, began, restartin
         // recovering() hides and disables the toolbar. Pause its timer so
         // a brief stall doesn't cost a second tap to open it again.
         clearTimeout(hideControls)
-        $('moreDialog').close()
-        $('tuneDialog').close()
       }
+      if ($('tuneDialog').open) updateTune()
       if ($('responseDialog').open) insights.updateTrialAction()
       recovering(blocked)
       if (blocked) {
@@ -796,7 +803,7 @@ $('motionTune').onclick = $('tuneButton').onclick = () => {
 }
 tune.onsubmit = async event => {
   event.preventDefault()
-  if (!session?.streaming || $('applyTune').disabled) return
+  if (!session?.streaming || session.blocked || $('applyTune').disabled) return
   const next = {quality: tune.elements.quality.value, fps: Number(tune.elements.fps.value), codec: tune.elements.codec.value}
   if (!needsReconnect()) {
     release()
@@ -807,11 +814,10 @@ tune.onsubmit = async event => {
     send({type:'quality', quality:next.quality})
     return
   }
-  const current = session
+  const current = session, revision = tuneRevision
   $('applyTune').disabled = true
   const offers = await decoderOffers(next.codec, next.quality, next.fps).catch(() => [])
-  if (!current.streaming || session !== current || !$('tuneDialog').open ||
-      Object.keys(next).some(key => String(next[key]) !== tune.elements[key].value)) return
+  if (!current.streaming || session !== current || !$('tuneDialog').open || revision !== tuneRevision) return
   if (!offers.length) {
     $('tuneError').textContent = t('浏览器无法解码此设置，当前连接保持不变。')
     $('tuneError').hidden = false

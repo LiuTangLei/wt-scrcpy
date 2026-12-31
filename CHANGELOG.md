@@ -12,7 +12,7 @@
 - Pair the Android app or desktop USB host with the complete `device.wt-device` file. The device uses the paired relay identity for this connection only. The operator imports `browser.wt-browser`. The signing file `transport.key` stays on the relay.
 - Reduce the APK size by leaving the desktop launcher, relay server and web interface out of both Android native libraries.
 - Cancel a slow file import or paste a key while waiting. A late file read cannot replace a manual entry.
-- Keep an open toolbar through a picture refresh or a foreground reconnect. Controls stay disabled until a fresh frame arrives.
+- Keep an open toolbar through a picture refresh or a foreground reconnect. During a picture refresh you can keep editing local settings. Device commands and Apply stay disabled until a fresh frame arrives.
 - Recognize handle taps when Safari delays pointer release or skips the click. Preserve zoom and pan when a late tap crosses the long-press threshold.
 - Send a pending heartbeat on a new frame if the browser delays timers during playback.
 - Move Disconnect away from the center during recovery. Enter and Space no longer end the session when the screen locks for a refresh.
