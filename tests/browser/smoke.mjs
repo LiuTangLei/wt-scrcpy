@@ -590,8 +590,10 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
   const tabBar = () => loc('.info-switch').boundingBox()
   const tabs = await tabBar()
   await tap('#motionTab')
-  await wait(() => Number(document.querySelector('#sourceFps').textContent) > 0)
-  assert(Number(await loc('#drawFps').textContent()) > 0)
+  // The last complete second can still be the forced picture stall.
+  // Wait for one sample showing progress across the whole video path.
+  await wait(() => ['sourceFps', 'inFps', 'decodedFps', 'drawFps'].every(id =>
+    Number(document.getElementById(id).textContent) > 0))
   assert.match(await loc('#captureQueue').textContent(), /^\d+ ms$/)
   assert.deepEqual(await tabBar(), tabs)
   const priorTouches = read('events').split('touch 0').length
