@@ -42,6 +42,10 @@ await run(generateColors, async fixture => {
     // A picture lock can end long before an assertion times out. Keep the
     // last media samples even when the transport failed outside the tap test.
     const {page, errors} = fixture
+    if (existsSync(join(fixture.dir,'events'))) {
+      const contacts = fixture.read('events').split('\n').filter(line => /^touch [0-3] /.test(line))
+      console.error('Last simulated device contacts', contacts.slice(-8))
+    }
     const worker = page.workers().find(w => w.url().endsWith('/transport.js'))
     console.error('UI', errors, await page.evaluate(() => ({
       time: Math.round(performance.now()), visibility: document.visibilityState,
@@ -119,6 +123,7 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
         const now = performance.now()
         if (drawnAt != null) longestGap = Math.max(longestGap, now - drawnAt)
         drawnAt = now
+        self.nextDraw?.()
       }
       return result
     }
@@ -169,6 +174,41 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
     const rgba = ctx.getImageData(0,0,1,1).data
     return rgba[channel] > 185 && rgba[3-channel] < 80
   },i)
+  // The test video is continuous. After a layout change, start the next
+  // gesture on a newly drawn frame, never the last image of a stalled link.
+  async function freshPicture() {
+    await media.evaluate(() => new Promise((resolve,reject) => {
+      const timer = setTimeout(() => reject(new Error('No fresh test picture')), 2800)
+      self.nextDraw = () => {
+        self.nextDraw = null
+        clearTimeout(timer)
+        resolve()
+      }
+    }))
+    await loc('body.live:not(.recovering) #display').waitFor()
+  }
+  // Geometry checks need the contact that Android received. Reading pixels
+  // synchronously while holding can starve WebKit's input heartbeat. Verify
+  // the new press and its own release, never a match from an earlier gesture.
+  async function pressAt(x, y) {
+    await page.mouse.move(x,y)
+    await freshPicture()
+    const start = read('events').length
+    const touches = () => read('events').slice(start).split('\n').filter(line => line.startsWith('touch '))
+    await page.mouse.down()
+    for (let i=0; i<100 && !touches().length; i++) await page.waitForTimeout(10)
+    const down = touches()
+    assert.equal(down.length,1,JSON.stringify(down))
+    assert.match(down[0],/^touch 0 1 /)
+    return async action => {
+      await page.mouse.up()
+      for (let i=0; i<100 && touches().length<2; i++) await page.waitForTimeout(10)
+      const all = touches()
+      assert.equal(all.length,2,JSON.stringify(all))
+      assert(all[1].startsWith('touch ' + action + ' 0 '),JSON.stringify(all))
+      return down[0]
+    }
+  }
   assert.equal(await loc('html').getAttribute('lang'), language === 'en' ? 'en' : 'zh-CN')
   const manifest = await page.evaluate(async () => (await fetch(document.querySelector('link[rel=manifest]').href)).json())
   assert.equal(manifest.start_url, '/?lang=' + language)
@@ -334,6 +374,7 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
   // Exercise the drag before synchronously reading pixels from the GPU.
   // A stalled main thread during a quiet hold deliberately cancels it.
   await page.mouse.move(box.x+box.width/2,box.y+box.height/2)
+  await freshPicture()
   await page.mouse.down()
   await page.mouse.move(box.x+box.width*.75,box.y+box.height/2)
   for (let i=0; i<50 && !read('events').includes('touch 2 1'); i++) await page.waitForTimeout(10)
@@ -380,12 +421,9 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
   const reach = await loc('#display').boundingBox()
   assert(reach.height < box.height * .7 && reach.x > box.x && reach.y > box.y)
   assert(reach.x + reach.width <= startGrip.x + .5, 'handle covers the one-handed picture')
-  await page.mouse.move(reach.x + reach.width * .5, reach.y + reach.height * .5)
-  await page.mouse.down()
-  await color(1)
-  await page.mouse.up()
+  const releaseReach = await pressAt(reach.x + reach.width * .5, reach.y + reach.height * .5)
+  assert.match(await releaseReach(1), /touch 0 1 (79|80) (159|160) 160 320/)
   await color(2)
-  assert.match(read('events'), /touch 0 1 (79|80) (159|160) 160 320/)
   await tap('#restoreSize')
   await wait(() => !document.body.classList.contains('reach'))
   if (checkRestore) {
@@ -460,21 +498,15 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
   assert.deepEqual(read('events').match(/key \d+/g), ['key 4', 'key 3', 'key 187'])
   // The viewport can change while Android keeps the same frame size.
   // Do not reinterpret a held portrait contact in landscape coordinates.
-  const logStart = read('events').length
-  await page.mouse.move(box.x+box.width*.34,box.y+box.height*.42)
-  await page.mouse.down()
-  await color(1)
+  const releasePortrait = await pressAt(box.x+box.width*.34,box.y+box.height*.42)
   const insets = values => page.evaluate(v => {
     for (const [side, px] of Object.entries(v)) document.body.style.setProperty('--'+side, px+'px')
   },values)
   await insets({left:47,right:47,top:0,bottom:21})
   await page.setViewportSize({width:874,height:402})
   await wait(() => document.querySelector('#workspace.side-controls'))
+  assert.match(await releasePortrait(3), /touch 0 1 (53|54|55) (133|134|135) 160 320/)
   await color(2)
-  await page.mouse.up()
-  const resized = read('events').slice(logStart)
-  assert.match(resized, /touch 0 1 [^\n]+\ntouch 3 0 /)
-  assert.doesNotMatch(resized,/touch [12] /)
   await showControls()
   const portrait = await loc('#display').boundingBox()
   const keys = await loc('#tools').boundingBox()
@@ -534,12 +566,9 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
   await page.mouse.move(map.x + map.width/2,grab+4)
   await page.mouse.up()
   assert.equal(read('events').split('touch 0 ').length, beforePan)
-  await page.mouse.move(portrait.x + portrait.width / 2,portrait.y + portrait.height / 2)
-  await page.mouse.down()
-  await color(1)
-  await page.mouse.up()
+  const releaseZoom = await pressAt(portrait.x + portrait.width / 2,portrait.y + portrait.height / 2)
+  assert.match(await releaseZoom(1), /touch 0 1 (79|80) (239|240) 160 320/)
   await color(2)
-  assert.match(read('events'), /touch 0 1 (79|80) (239|240) 160 320/)
   assert(await loc('#lensMap').isHidden())
   await showControls()
   await tap('#lensScale')
