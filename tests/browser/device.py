@@ -103,6 +103,9 @@ def mirror(port, opts):
         packet(sound, 1 << 62, b"\x11\x90")
     motion = root / "motion.json"
     ladder = root / "ladder.json"
+    colors = root / "colors.json"
+    clips = {name: sequence(name, index) for name, index in json.loads(colors.read_text()).items()} if colors.exists() else {}
+    clip = None
     tracks = {}
     measure_input = (root / "control-clock").exists()
     fps = 120 if measure_input else 24
@@ -188,6 +191,7 @@ def mirror(port, opts):
                         limit = edge
                     print("limits", rate, edge, file=log)
                 elif kind == 17:
+                    clip = None
                     previous_pad = None
                     if wait_for_reset:
                         wait_for_reset = False
@@ -195,6 +199,7 @@ def mirror(port, opts):
                         print("surface-reset", file=log)
                     print("repair", file=log)
                 elif kind == 0x71:
+                    clip = None
                     # Start the next independent picture early, preserving
                     # the sender clock. Some real encoders defer this request.
                     if tracks and not (root / "scheduled-only").exists():
@@ -236,8 +241,16 @@ def mirror(port, opts):
                     if not target or target != previous_pad or animate_pad.exists():
                         color = target or ("green" if taps else "blue")
                         source = codec if stage else f"{w}-{color}"
-                        picture = (root / source).read_bytes()
-                        packet(video, (1 << 61) | (video_index * 1000000 // fps), picture)
+                        # Color, orientation and repair each start a new GOP.
+                        # The static touch target still emits a single IDR.
+                        if source != clip:
+                            clip, first = source, video_index
+                        if source in clips:
+                            group = clips[source]
+                            key, picture = group[(video_index - first) % len(group)]
+                        else:
+                            key, picture = True, (root / source).read_bytes()
+                        packet(video, (int(key) << 61) | (video_index * 1000000 // fps), picture)
                     previous_pad = target
                 video_index += 1
             if sound and elapsed >= audio_index * 1024 / 48000:

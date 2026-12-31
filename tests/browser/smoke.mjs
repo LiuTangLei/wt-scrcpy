@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import { existsSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { run } from './fixture.mjs'
+import { indexFrames } from './sequence.mjs'
 
-function generateColors({generate, encoder, format}) {
+function generateColors({generate, encoder, format, dir, codec}) {
   // The four registration marks and the blue/pink center of the Android
   // response pad must survive a real encode, worker draw and DOM commit.
   // Match Android's max-bframes=0. A decoder waiting for reordering would
@@ -16,16 +17,48 @@ function generateColors({generate, encoder, format}) {
     generate('-i', 'color=c=' + color + ':size=160x320,' + marks,
       '-frames:v','1','-c:v',encoder,'-bf','0','-pix_fmt','yuv420p','-threads','2','-f',format,'160-'+name)
   }
+  // Use an inter-coded second per state, like a live capture. Feeding
+  // 24 identical keyframes/s continuously opens fresh QUIC groups and
+  // never tests decoding the deltas between independent pictures.
+  const clips = {}
+  const options = codec === 'av1' ? ['-preset','11','-svtav1-params','pred-struct=1:lp=2']
+    : ['-preset','ultrafast','-tune','zerolatency', ...(codec === 'h265' ? ['-x265-params','pools=2'] : [])]
   for (const [w,h] of [[160,320], [320,160]]) {
     for (const color of ['blue', 'green']) {
-      generate('-i', 'color=c=' + (color === 'green' ? 'lime' : 'blue') + ':size=' + w + 'x' + h,
-        '-frames:v', '1', '-c:v', encoder, '-bf', '0', '-pix_fmt', 'yuv420p', '-threads', '2',
-        '-f', format, w + '-' + color)
+      const name = w + '-' + color
+      generate('-i', 'color=c=' + (color === 'green' ? 'lime' : 'blue') + ':size=' + w + 'x' + h + ':rate=24',
+        '-frames:v','24','-c:v',encoder,'-bf','0','-g','24','-pix_fmt','yuv420p','-threads','2',
+        ...options, '-f',format,name)
+      clips[name] = indexFrames(dir, format, name, 24)
     }
   }
+  writeFileSync(join(dir,'colors.json'), JSON.stringify(clips))
 }
 
-await run(generateColors, async ({page, origin, language, engine, codec, relay, dir, read, token, errors, restartRelay}) => {
+await run(generateColors, async fixture => {
+  try {
+    await exercise(fixture)
+  } catch (error) {
+    // A picture lock can end long before an assertion times out. Keep the
+    // last media samples even when the transport failed outside the tap test.
+    const {page, errors} = fixture
+    const worker = page.workers().find(w => w.url().endsWith('/transport.js'))
+    console.error('UI', errors, await page.evaluate(() => ({
+      time: Math.round(performance.now()), visibility: document.visibilityState,
+      state: document.body.className, dialog: document.querySelector('dialog[open]')?.id,
+      tab: document.querySelector('.info-switch [aria-pressed=true]')?.id,
+      source: document.getElementById('sourceFps')?.textContent,
+      drawn: document.getElementById('drawFps')?.textContent,
+    })).catch(() => 'closed'))
+    if (worker) {
+      console.error('Time, event, values, draw age and largest gap in ms. Stats show received, decoded, drawn, repairs and RTT.')
+      console.error(JSON.stringify(await worker.evaluate(() => self.streamLog).catch(() => 'closed')))
+    }
+    throw error
+  }
+})
+
+async function exercise({page, origin, language, engine, codec, relay, dir, read, token, errors, restartRelay}) {
   const checkRestore = codec === 'h264' && engine === 'chromium'
   const checkLock = checkRestore || (engine === 'webkit' && !relay)
   if (checkRestore) {
@@ -305,7 +338,7 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
   await page.mouse.move(box.x+box.width*.75,box.y+box.height/2)
   for (let i=0; i<50 && !read('events').includes('touch 2 1'); i++) await page.waitForTimeout(10)
   if (!read('events').includes('touch 2 1')) {
-    console.error('Missing held movement', await media.evaluate(() => ({copies:self.moveSamples.length, log:self.streamLog})))
+    console.error('Missing held movement, packet count', await media.evaluate(() => self.moveSamples.length))
   }
   assert.match(read('events'), /touch 2 1 (119|120) (159|160) 160 320/)
   const [lost, copy] = await media.evaluate(() => self.moveSamples)
@@ -675,8 +708,6 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
       const events = read('events')
       console.error('Touch trial', {i, ...state, errors, delivered:events.split('touch 0').length-initialTouches})
       console.error('Host', events.trim().split('\n').slice(-8))
-      console.error('Time, event, values, draw age and largest gap in ms. Stats show received, decoded, drawn, repairs and RTT.')
-      console.error(JSON.stringify(await media.evaluate(() => self.streamLog)))
       throw error
     }
   }
@@ -934,4 +965,4 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
   assert.equal(read('events').match(/start \w+ 120 true 1600 6000000/g).length,3)
   assert.deepEqual(errors,[])
   console.log(engine, codec, language, relay ? 'relay' : 'direct', 'auth, audio, gestures, reach, paste, health, live quality, stalled surface, rotation, reconnect and disconnect passed')
-})
+}

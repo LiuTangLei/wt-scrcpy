@@ -21,7 +21,7 @@ The relay tests join a real browser-side WebTransport client to a second outboun
 
 ## Browser tests
 
-Run on macOS or Linux. Install FFmpeg with the encoder needed by the selected test (`libx264`, `libx265` or `libsvtav1`) and its AAC encoder. Build the [capture server](docs/android.md#build) using the SDK, JDK 21 and Git. Install the locked test-only dependencies. These commands assume an empty `dist/` and an Apple silicon Mac. On Linux use `linux-amd64` or `linux-arm64` as appropriate.
+Run on macOS or Linux. Install FFmpeg with `ffprobe`, its AAC encoder and the video encoder for the selected test (`libx264`, `libx265` or `libsvtav1`). Build the [capture server](docs/android.md#build) using the SDK, JDK 21 and Git. Install the locked test-only dependencies. These commands assume an empty `dist/` and an Apple silicon Mac. On Linux use `linux-amd64` or `linux-arm64` as appropriate.
 
 ```sh
 python3 scripts/build_server.py
@@ -37,6 +37,8 @@ ROUTE=relay BROWSER=webkit CODEC=h264 node tests/browser/arrival.mjs local/test/
 BROWSER_CHANNEL=chrome CODEC=h264 node tests/browser/desktop.mjs local/test/*/wt-scrcpy
 BROWSER_CHANNEL=chrome CODEC=h264 node tests/browser/passkey.mjs local/test/*/wt-scrcpy
 ```
+
+The smoke test streams one-second groups of pictures. A press, release, rotation or sync request starts a fresh group. The touch test pad sends just one frame per color change so a decoder buffering the final frame cannot pass on a later repeat.
 
 The arrival test starts the device after the operator and checks cancellation. The desktop test uses a fake URL opener with a child process to confirm a browser instance at the terminal. The passkey test uses a Chrome virtual platform authenticator. It covers an interrupted unlock, protected local storage and expired fullscreen activation without interacting with the host credential manager.
 
