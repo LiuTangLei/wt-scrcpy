@@ -346,7 +346,8 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 	}
 	prev := r.previous
 	r.previous, r.captured, r.drops, r.checked = d, frames, drops, now
-	lag := max(0, now-time.Duration(d.Mark)*time.Microsecond-time.Duration(d.HeldMS)*time.Millisecond)
+	age := now - time.Duration(d.Mark)*time.Microsecond
+	lag := max(0, age-time.Duration(d.HeldMS)*time.Millisecond)
 	if prev.Mark == 0 || dt > 2*time.Second {
 		r.base = lag
 		if d.RTT > 0 {
@@ -366,12 +367,23 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 	// report confirm a backlog. A loss or busy source acts immediately.
 	paused := dt > 300*time.Millisecond && d.Mark == prev.Mark && windowRate == 0 &&
 		produced <= uint64(dt/(50*time.Millisecond)) && lag-r.base < 30*time.Millisecond
-	if !lost && (produced == 0 || (produced == 1 && dt >= 80*time.Millisecond) || dt > time.Second || paused) {
-		r.stable, r.stressed, r.slow, r.flushed, r.lastBps = 0, 0, 0, false, 0
-		r.renderStart, r.renderBase, r.decoderSlow = now, d, false
-		return false, false
-	}
 	received := d.Received - prev.Received
+	sparse := produced == 0 || produced == 1 && dt >= 80*time.Millisecond
+	// At 10–24 FPS a 50 ms report can fall between pictures, or a
+	// picture can arrive one report after it was produced. Keep the
+	// recovery window across a short gap, but credit only real progress.
+	// Bound the gap by the host's frame clock, even on repeated reports.
+	if !lost && (sparse && windowRate == 0 || dt > time.Second || paused) {
+		const gap = 150 * time.Millisecond
+		if dt > gap || age-r.base > gap || lag-r.base > 30*time.Millisecond {
+			r.stable, r.stressed, r.slow, r.flushed, r.lastBps = 0, 0, 0, false, 0
+			r.renderStart, r.renderBase, r.decoderSlow = now, d, false
+			return false, false
+		}
+		if received == 0 || d.Mark == prev.Mark {
+			return false, false
+		}
+	}
 	r.captureStall = r.captureSince == now && uint64(received) > produced
 	// A longer route can add the same delay to control and media
 	// without reducing capacity. Allow one frame of sampling skew.

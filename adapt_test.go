@@ -122,6 +122,65 @@ func TestRateControlRejectsInvalidReportsAndIgnoresStillFrames(t *testing.T) {
 	}
 }
 
+// A 50 ms delivery report can legitimately arrive between two consecutive
+// pictures. The same picture can also cross a report boundary in transit.
+func TestRecoveryBetweenPictures(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		hz, rtt, tick, jitter int
+	}{
+		{"repeat", 10, 2, 50, 0},
+		{"delayed repeat", 10, 64, 50, 0},
+		{"slower feedback", 10, 4, 100, 0},
+		{"motion", 15, 10, 50, 0},
+		{"uneven feedback", 24, 4, 50, 15},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRateControl(profiles["fast"], 120)
+			r.target.bitrate = minVideoRate
+			var clock videoClock
+			for i := 1; i*tc.tick <= 12000; i++ {
+				ms := 1000 + i*tc.tick - i%2*tc.jitter
+				captured := ms * tc.hz / 1000
+				delivered := (ms - tc.rtt) * tc.hz / 1000
+				clock.frames.Store(uint64(captured))
+				clock.latest.Store(int64(captured * 1_000_000 / tc.hz))
+				d := delivery{
+					Mark: int64(delivered * 1_000_000 / tc.hz), HeldMS: ms - tc.rtt - delivered*1000/tc.hz,
+					RTT: tc.rtt, Bytes: int64(delivered * 1000), Received: int64(delivered), Drawn: int64(delivered),
+				}
+				prev := r.target
+				if _, resize := r.observe(time.Duration(ms)*time.Millisecond, &clock, d, true); resize || r.target.bitrate < prev.bitrate {
+					t.Fatalf("healthy stream reduced at %d ms: %+v", ms, r.target)
+				}
+			}
+			if r.target != r.limit {
+				t.Fatalf("delivering %d FPS for 12 s did not restore %d bps, got %d", tc.hz, r.limit.bitrate, r.target.bitrate)
+			}
+		})
+	}
+}
+
+func TestIdleFeedbackCannotEarnAProbe(t *testing.T) {
+	r := newRateControl(profiles["fast"], 120)
+	var s motionSample
+	for range 10 {
+		s.step(r, 10*time.Millisecond, 15, true)
+	}
+	r.target.bitrate = minVideoRate
+	for i := 1; i <= 20; i++ {
+		s.now += 50 * time.Millisecond
+		s.report.HeldMS = i * 50
+		if changed, _ := r.observe(s.now, &s.clock, s.report, true); changed {
+			t.Fatal("a repeated report triggered a probe")
+		}
+	}
+	s.report.HeldMS = 0
+	if changed, _ := s.step(r, 10*time.Millisecond, 15, true); changed {
+		t.Fatal("a long freeze counted as stable delivery")
+	}
+}
+
 func TestDecoderOverloadReducesPixelsBeforeTouchingRate(t *testing.T) {
 	r := newRateControl(profiles["fast"], 60)
 	var s motionSample
@@ -371,6 +430,12 @@ func TestWindowContractionOnLoss(t *testing.T) {
 	s.clock.recordWindow(16_000_000)
 	if changed, _ := s.step(r, 20*time.Millisecond, 15, true); changed {
 		t.Fatal("a window estimate may not grant more bandwidth")
+	}
+	// A contraction can arrive just after the corresponding frame.
+	s.clock.recordWindow(2_000_000)
+	s.report.HeldMS = 50
+	if changed, resize := r.observe(s.now+50*time.Millisecond, &s.clock, s.report, false); !changed || resize || r.target.bitrate != 1_100_000 {
+		t.Fatalf("lost a second window cut between frames: %+v", r.target)
 	}
 }
 

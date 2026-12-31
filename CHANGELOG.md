@@ -13,6 +13,8 @@
 - Cancel a slow file import or paste a key while waiting. A late file read cannot replace a manual entry.
 - Keep an open toolbar through a brief picture refresh. Controls stay disabled until a fresh frame arrives.
 - Recover faster when a proxy briefly loses its upstream. Reuse the unlocked audio output and its worklet when the transport closes just after the sound stream.
+- Restore detail after congestion even when capture slows to 10–24 FPS. A short gap between pictures no longer restarts the bitrate recovery timer.
+- Keep the audio lead that just absorbed a late packet until delivery settles. Regular playback still starts with a 24 ms lead.
 
 **Deployment changes** — This version removes built-in ACME and the old installer options. Use [the upgrade instructions](docs/relay.md#upgrades-rotation-and-shutdown) before replacing a running relay. Moving to proxy mode requires fresh files, a private HTTP upstream and updated clients. Back up your configuration first. With direct HTTPS, specify both certificate paths explicitly. Local USB startup is unchanged.
 

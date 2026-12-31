@@ -55,7 +55,7 @@ await run(generateColors, async fixture => {
       drawn: document.getElementById('drawFps')?.textContent,
     })).catch(() => 'closed'))
     if (worker) {
-      console.error('Time, event, values, draw age and largest gap in ms. Stats show received, decoded, drawn, repairs and RTT.')
+      console.error('Time, event, values, draw age and largest gap in ms. Stats show received, decoded, drawn, repairs, RTT, bitrate and adjustment.')
       console.error(JSON.stringify(await worker.evaluate(() => self.streamLog).catch(() => 'closed')))
     }
     throw error
@@ -131,7 +131,8 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
       if (['stats','target','locked','failed'].includes(msg?.op)) {
         const now = performance.now()
         const state = msg.op === 'stats'
-          ? [msg.metrics.received, msg.metrics.decoded, msg.metrics.frames, msg.metrics.repairs, msg.value.rtt]
+          ? [msg.metrics.received, msg.metrics.decoded, msg.metrics.frames, msg.metrics.repairs, msg.value.rtt,
+            msg.metrics.limits?.bitrate, msg.metrics.limits?.lastAdjustment]
           : [msg.color ?? msg.value ?? msg.reason]
         log.push([Math.round(now), msg.op, ...state, Math.round(now - drawnAt), Math.round(longestGap)])
         if (msg.op === 'stats') longestGap = 0

@@ -39,7 +39,8 @@ class Playout extends AudioWorkletProcessor {
     this.period = this.start === null ? 0 : period
     // Replenish 80 ms per second on the audio clock. A pair of close
     // bursts can share the reserve, but a single tail cannot use it all.
-    this.reserve = Math.min(2 * unitLimit, this.reserve + (currentFrame - this.refill) * .08)
+    const elapsed = currentFrame - this.refill
+    this.reserve = Math.min(2 * unitLimit, this.reserve + elapsed * .08)
     this.refill = currentFrame
     this.budget = Math.min(unitLimit, this.reserve)
     this.extra = stable ? unitFrames : 0
@@ -53,6 +54,11 @@ class Playout extends AudioWorkletProcessor {
         Math.max(currentFrame + minLead, this.gapAt + this.lead)
       this.decayAt = currentFrame + 72000
       this.low = 0
+    } else if (elapsed >= 2 * unitFrames) {
+      // The existing lead just covered a missing or delayed unit. Give
+      // delivery three quiet seconds before shrinking it again. This
+      // never adds a wait or changes the lead on a healthy stream.
+      this.decayAt = currentFrame + 144000
     }
     if (this.length + n > capacity) {
       // Discard the oldest unit. Keeping it would play pre-stall audio

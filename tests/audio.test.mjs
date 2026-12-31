@@ -212,6 +212,35 @@ test('a sustained backlog drains without changing stereo phase or steady tone fr
   assert(maxStep < .14)
 })
 
+test('repeated packet gaps keep the learned lead until delivery settles', () => {
+  const {queue,play} = setup()
+  const port = {postMessage:data => queue.port.onmessage({data})}
+  const sink = new AudioSink(port)
+  queue.port.postMessage = data => port.onmessage({data})
+  // A short transient cannot use tone extension to mask a late packet.
+  const samples = {numberOfFrames:1024, numberOfChannels:1, sampleRate:48000,
+    copyTo(out) {out[600] = .25}}
+  let due = 0
+  function run(until, jitter) {
+    while (currentFrame < until * 48000) {
+      // Delay one packet by 35 ms every 750 ms. Its successors wait
+      // behind it and arrive together in presentation order.
+      while (due <= currentFrame) {
+        if (jitter && due > 96000 && (due - 96000) % 36000 < 1024 && currentFrame < due + 1680) break
+        sink.forward(samples)
+        due += 1024
+      }
+      play()
+    }
+  }
+  run(8, true)
+  assert.equal(queue.underruns, 1)
+  assert.equal(queue.dropped, 0)
+  run(20, false)
+  assert.equal(queue.underruns, 1)
+  assert.equal(queue.lead, 1152)
+})
+
 test('late packets use a bounded matched tail without a pitch jump or stereo drift', () => {
   const {queue,play} = setup()
   const sink = new AudioSink({postMessage:data => queue.port.onmessage({data})})
