@@ -18,7 +18,7 @@
 - Move Disconnect away from the center during recovery. Enter and Space no longer end the session when the screen locks for a refresh.
 - If a recovered picture drops again, use the remaining reconnect attempt immediately while online. Keep the delay after a failed attempt.
 - Show the confirmed capture limit as soon as the device replies after a return to the app or a quality adjustment.
-- Keep a drag responsive when the last movement packet is lost and the browser delays timers while video is still playing.
+- Send live movement in datagrams and confirm the final point once on the reliable input stream after a 32 ms pause. A video frame can trigger the confirmation if the browser delays timers.
 - Recover faster when a proxy briefly loses its upstream. Reuse the unlocked audio output and its worklet when the transport closes just after the sound stream.
 - Restore detail after congestion even when capture slows to 10–24 FPS. A short gap between pictures no longer restarts the bitrate recovery timer.
 - Keep the audio lead that just absorbed a late packet until delivery settles. Regular playback still starts with a 24 ms lead.

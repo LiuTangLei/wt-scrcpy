@@ -64,10 +64,15 @@ func TestGestureOrderingAndRelease(t *testing.T) {
 	event("move", 1, 1, 10) // overtook down
 	event("down", 1, 0, 50)
 	event("down", 2, 0, 332)
+	event("settle", 1, 1, 10) // the first move arrived before its press
+	event("move", 1, 1, 10)
 	event("move", 1, 4, 90)
+	event("settle", 1, 4, 90)
+	event("settle", 1, 3, 80)
 	event("move", 1, 3, 80)
 	event("up", 1, 5, 110) // last movement datagram still in flight
 	event("move", 1, 5, 110)
+	event("settle", 1, 5, 110)
 	late := input{Type: "up", ID: 2, Seq: 1, W: 720, H: 1600, X: 690, Y: 100, UntilUS: 4}
 	if !late.current(5) {
 		t.Fatal("a late lift must still cancel the gesture")
@@ -79,7 +84,7 @@ func TestGestureOrderingAndRelease(t *testing.T) {
 		action byte
 		id     uint64
 		x      uint32
-	}{{0, 1, 50}, {0, 2, 332}, {2, 1, 90}, {2, 1, 110}, {1, 1, 110}, {3, 2, 332}}
+	}{{0, 1, 50}, {0, 2, 332}, {2, 1, 10}, {2, 1, 90}, {2, 1, 110}, {1, 1, 110}, {3, 2, 332}}
 	if b.Len() != len(want)*32 || len(c.fingers) != 0 {
 		t.Fatalf("%d bytes, held %v", b.Len(), c.fingers)
 	}

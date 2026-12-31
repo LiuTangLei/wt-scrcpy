@@ -152,9 +152,9 @@ func (c *controller) handle(e input) error {
 		}
 		c.fingers[e.ID] = e
 		return c.touch(e, 0)
-	case "move":
-		// A gesture gets a new ID on every press. A reordered datagram
-		// can neither recreate a released finger nor roll a drag back.
+	case "move", "settle":
+		// A reliable final position shares the movement sequence. Neither
+		// path can recreate a released finger or roll a drag back.
 		old, held := c.fingers[e.ID]
 		if !held || e.Seq <= old.Seq || e.W != old.W || e.H != old.H || !e.validPoint() {
 			return nil

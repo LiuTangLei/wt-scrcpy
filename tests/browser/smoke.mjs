@@ -386,8 +386,8 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
   // contacts. Finish that layout before starting a fresh gesture.
   await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
   const box = await loc('#display').boundingBox()
-  // Lose the one datagram for the new position. A held finger should
-  // arrive before pointerup, with the same sequence and expiry.
+  // Drop every movement datagram. The last point of a held drag must
+  // arrive on the action stream before pointerup, without a new expiry.
   await media.evaluate(delay => {
     const writer = WritableStreamDefaultWriter.prototype
     const write = writer.write
@@ -410,17 +410,24 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
     const decoder = new TextDecoder()
     writer.write = function(chunk) {
       if (chunk[0] === 123 && chunk.at(-1) === 10) {
-        record(JSON.parse(decoder.decode(chunk)).type)
+        const event = JSON.parse(decoder.decode(chunk))
+        record(event.type)
+        if (event.type === 'settle') {
+          const {id,seq,x,y,w,h,untilUs} = event
+          self.moveSamples.push({id,seq,x,y,w,h,untilUs})
+        }
       } else if (chunk.byteLength === 56 && new DataView(chunk.buffer,chunk.byteOffset).getUint32(40)) {
         record('hold')
       }
       if (chunk.byteLength === 24 && chunk[0] === 0) {
-        record(self.moveSamples.length ? 'repeat' : 'drop')
-        self.moveSamples.push([...chunk])
-        if (self.moveSamples.length === 1) {
-          if (delay) self.delayUntil = performance.now() + 520
-          return Promise.resolve()
-        }
+        record('drop')
+        const view = new DataView(chunk.buffer,chunk.byteOffset)
+        self.moveSamples.push({
+          id:view.getUint32(0), seq:view.getUint32(4), x:view.getUint16(8), y:view.getUint16(10),
+          w:view.getUint16(12), h:view.getUint16(14), untilUs:Number(view.getBigInt64(16)),
+        })
+        if (delay) self.delayUntil = performance.now() + 520
+        return Promise.resolve()
       }
       return write.call(this, chunk)
     }
@@ -441,9 +448,9 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
     assert(await media.evaluate(() => self.missedTicks > 0))
     assert(!read('events').includes('touch 3 0'), 'live page lost its contact during timer delay')
   }
-  const [lost, copy, extra] = await media.evaluate(() => self.finishMove())
+  const [lost, settled, extra] = await media.evaluate(() => self.finishMove())
   assert(lost)
-  assert.deepEqual(copy, lost)
+  assert.deepEqual(settled, lost)
   assert.equal(extra, undefined)
   // A second thumb at the handle's height must still land on the
   // picture. Inspect hit testing while the first contact is captured.

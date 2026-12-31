@@ -106,7 +106,7 @@ The default safe area leaves room for the camera cutout and home indicator. **Mo
 
 | Action | Gesture or shortcut |
 | --- | --- |
-| Tap, hold, drag, pinch | Use one or more fingers directly on the screen. If a drag stops with the finger still down, the browser sends the position once more after 32 ms to cover a lost packet. A drag can continue across a resolution change when the picture keeps its shape. A mouse supports click, drag and wheel scrolling. |
+| Tap, hold, drag, pinch | Use one or more fingers directly on the screen. While dragging, positions travel in datagrams. Pause for 32 ms with your finger down and the browser confirms the last point once on the reliable input stream. A drag can continue across a resolution change when the picture keeps its shape. A mouse supports click, drag and wheel scrolling. |
 | Back, Home, Recents | Toolbar, or Esc / Home / End when the browser passes the key through. Right-click also goes back. |
 | Enlarge part of the display | **More → Zoom in**. Drag the frame on the small map to pan. Tap the scale for 2×, 3× or 1.5×. A pinch on the picture still goes to Android. Tap the handle to bring the map back. |
 | Paste from a computer | With focus on the picture press ⌘/Ctrl + V. Review the draft, then choose **Send**. |

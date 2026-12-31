@@ -356,25 +356,25 @@ class Link {
       const {id} = message
       const contact = this.contacts.get(id)
       if (!contact || !Number.isSafeInteger(message.untilUs)) return
-      const packet = pointPacket(message)
-      // A dropped last move leaves a held finger behind until pointerup.
-      // Send one copy only after motion stops, with the same expiry.
+      // Keep continuous motion off the reliable stream. A pause commits
+      // only the latest point, with its original sequence and deadline.
       clearTimeout(contact.timer)
-      contact.packet = packet
+      contact.latest = message
       contact.due = performance.now() + 32
-      contact.timer = setTimeout(contact.repeat, 32)
-      this.queuePacket(id, packet)
+      contact.timer = setTimeout(contact.settle, 32)
+      this.queuePacket(id, pointPacket(message))
       return
     }
     if (message.type === 'down') {
       const {id} = message
-      const contact = {packet:null, timer:0}
-      contact.repeat = (now = performance.now()) => {
-        if (!contact.packet) return
+      const contact = {latest:null, timer:0}
+      contact.settle = (now = performance.now()) => {
+        if (!contact.latest) return
         if (now - this.lastActivity > 200) return this.send({type:'release'})
         clearTimeout(contact.timer)
-        this.queuePacket(id, contact.packet)
-        contact.packet = null
+        this.pendingPackets.delete(id)
+        this.send({...contact.latest, type:'settle'})
+        contact.latest = null
       }
       this.contacts.set(id, contact)
     }
@@ -471,7 +471,7 @@ class Link {
     }
     if (id && now - this.lastActivity > 60) this.post({op:'checkInput'})
     for (const contact of this.contacts.values()) {
-      if (contact.packet && now >= contact.due) contact.repeat(now)
+      if (contact.latest && now >= contact.due) contact.settle(now)
     }
     const packet = new Uint8Array(56)
     const view = new DataView(packet.buffer)
