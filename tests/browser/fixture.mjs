@@ -93,6 +93,11 @@ export async function run(prepare, test, {network, manualDevice = false, localho
     const origin = (relay ? 'https://' : 'http://') + host + ':' + addr.split(':')[1]
     const serve = ['-listen', addr]
     const launch = {channel: process.env.BROWSER_CHANNEL || undefined}
+    // Exercise foreground gestures in a real window on the macOS runner.
+    // Local tests stay headless and never take over a developer's desktop.
+    if (engine === 'webkit' && process.platform === 'darwin' && process.env.GITHUB_ACTIONS === 'true') {
+      launch.headless = false
+    }
     let trust
     if (relay) {
       const udp = createSocket(ipv6 ? 'udp6' : 'udp4')
@@ -175,6 +180,7 @@ export async function run(prepare, test, {network, manualDevice = false, localho
       })
     }
     const page = await context.newPage()
+    if (launch.headless === false) await page.bringToFront()
     // Trust only this run's loopback leaf. QUIC uses a separate trust path.
     if (trust) await context.addInitScript(({url, hash}) => {
       const json = Response.prototype.json

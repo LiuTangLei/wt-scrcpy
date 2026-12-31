@@ -362,8 +362,18 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
     const writer = WritableStreamDefaultWriter.prototype
     const write = writer.write
     self.moveSamples = []
+    const start = performance.now()
+    const events = self.moveEvents = []
+    const record = type => events.push([Math.round(performance.now()-start), type])
+    const decoder = new TextDecoder()
     writer.write = function(chunk) {
+      if (chunk[0] === 123 && chunk.at(-1) === 10) {
+        record(JSON.parse(decoder.decode(chunk)).type)
+      } else if (chunk.byteLength === 56 && new DataView(chunk.buffer,chunk.byteOffset).getUint32(40)) {
+        record('hold')
+      }
       if (chunk.byteLength === 24 && chunk[0] === 0) {
+        record(self.moveSamples.length ? 'repeat' : 'drop')
         self.moveSamples.push([...chunk])
         if (self.moveSamples.length === 1) return Promise.resolve()
         writer.write = write
@@ -379,7 +389,7 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
   await page.mouse.move(box.x+box.width*.75,box.y+box.height/2)
   for (let i=0; i<50 && !read('events').includes('touch 2 1'); i++) await page.waitForTimeout(10)
   if (!read('events').includes('touch 2 1')) {
-    console.error('Missing held movement, packet count', await media.evaluate(() => self.moveSamples.length))
+    console.error('Missing held movement. Worker writes in ms', await media.evaluate(() => self.moveEvents))
   }
   assert.match(read('events'), /touch 2 1 (119|120) (159|160) 160 320/)
   const [lost, copy] = await media.evaluate(() => self.moveSamples)

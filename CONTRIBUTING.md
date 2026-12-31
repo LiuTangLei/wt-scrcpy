@@ -40,6 +40,8 @@ BROWSER_CHANNEL=chrome CODEC=h264 node tests/browser/passkey.mjs local/test/*/wt
 
 The smoke test streams one-second groups of pictures. A press, release, rotation or sync request starts a fresh group. The touch test pad sends just one frame per color change so a decoder buffering the final frame cannot pass on a later repeat.
 
+GitHub's macOS runner opens a foreground WebKit window for gesture and media tests. Local runs stay headless. The held movement test discards the first position update and checks the repeated packet, including its original expiry. On failure the test prints write times and event types without payloads.
+
 The arrival test starts the device after the operator and checks cancellation. The desktop test uses a fake URL opener with a child process to confirm a browser instance at the terminal. The passkey test uses a Chrome virtual platform authenticator. It covers an interrupted unlock, protected local storage and expired fullscreen activation without interacting with the host credential manager.
 
 The automatic selection test makes the preferred encoder fail before its codec tag, after its stream header and during the actual WebCodecs configuration check. It verifies manual selection, a fast retry, the next supported codec, the explicit FPS request and AAC playback. WebKit uses HEVC and AVC. Chromium uses AV1 and AVC.
