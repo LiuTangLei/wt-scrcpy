@@ -65,6 +65,7 @@ await run(generateColors, async fixture => {
 async function exercise({page, origin, language, engine, codec, relay, dir, read, token, errors, restartRelay}) {
   const checkRestore = codec === 'h264' && engine === 'chromium'
   const checkLock = checkRestore || (engine === 'webkit' && !relay)
+  const delayTimers = checkRestore && !relay
   if (checkRestore) {
     const missing = await page.context().newPage()
     try {
@@ -97,6 +98,20 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
   assert.deepEqual(capabilities, {secure:true, transport:true, datagrams:true, decoder:true, offscreen:true})
   const media = page.workers().find(worker => worker.url().endsWith('/transport.js'))
     || await page.waitForEvent('worker', worker => worker.url().endsWith('/transport.js'))
+  // Keep frames and page messages flowing while the worker's feedback
+  // timer is suspended. Leave the other browsers and relay cases untouched.
+  if (delayTimers) await media.evaluate(() => {
+    const interval = self.setInterval
+    self.setInterval = (fn, ms, ...args) => {
+      if (ms !== 50) return interval(fn, ms, ...args)
+      self.setInterval = interval
+      return interval(() => {
+        if (performance.now() < self.delayUntil) self.missedTicks++
+        else fn(...args)
+      }, ms)
+    }
+    self.missedTicks = 0
+  })
   if (checkLock) await media.evaluate(() => {
     // Drop decoded output while transport and heartbeats remain healthy.
     self.outputs = 0
@@ -359,9 +374,21 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
   const box = await loc('#display').boundingBox()
   // Lose the one datagram for the new position. A held finger should
   // arrive before pointerup, with the same sequence and expiry.
-  await media.evaluate(() => {
+  await media.evaluate(delay => {
     const writer = WritableStreamDefaultWriter.prototype
     const write = writer.write
+    self.finishMove = () => {
+      writer.write = write
+      return self.moveSamples
+    }
+    if (delay) {
+      const later = self.setTimeout
+      self.setTimeout = (fn, ms, ...args) => {
+        if (ms !== 32) return later(fn, ms, ...args)
+        self.setTimeout = later
+        return later(fn, 620, ...args)
+      }
+    }
     self.moveSamples = []
     const start = performance.now()
     const events = self.moveEvents = []
@@ -376,12 +403,14 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
       if (chunk.byteLength === 24 && chunk[0] === 0) {
         record(self.moveSamples.length ? 'repeat' : 'drop')
         self.moveSamples.push([...chunk])
-        if (self.moveSamples.length === 1) return Promise.resolve()
-        writer.write = write
+        if (self.moveSamples.length === 1) {
+          if (delay) self.delayUntil = performance.now() + 520
+          return Promise.resolve()
+        }
       }
       return write.call(this, chunk)
     }
-  })
+  }, delayTimers)
   // Exercise the drag before synchronously reading pixels from the GPU.
   // A stalled main thread during a quiet hold deliberately cancels it.
   await page.mouse.move(box.x+box.width/2,box.y+box.height/2)
@@ -393,9 +422,15 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
     console.error('Missing held movement. Worker writes in ms', await media.evaluate(() => self.moveEvents))
   }
   assert.match(read('events'), /touch 2 1 (119|120) (159|160) 160 320/)
-  const [lost, copy] = await media.evaluate(() => self.moveSamples)
+  if (delayTimers) {
+    await page.waitForTimeout(680)
+    assert(await media.evaluate(() => self.missedTicks > 0))
+    assert(!read('events').includes('touch 3 0'), 'live page lost its contact during timer delay')
+  }
+  const [lost, copy, extra] = await media.evaluate(() => self.finishMove())
   assert(lost)
   assert.deepEqual(copy, lost)
+  assert.equal(extra, undefined)
   // A second thumb at the handle's height must still land on the
   // picture. Inspect hit testing while the first contact is captured.
   assert(await loc('#grip').evaluate(grip => {

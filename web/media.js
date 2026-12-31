@@ -184,8 +184,8 @@ export class Player {
           }
           this.ctx.drawImage(frame, 0, 0, width, height)
           this.drawnAt = frame.timestamp
-          this.callbacks.drawn?.(frame.timestamp)
           this.frames++
+          this.callbacks.drawn?.(frame.timestamp)
           // Draw immediately. rAF measures how many refresh callbacks saw
           // a new frame and never gates the decoder or the input path.
           if (!this.refreshTick) this.refreshTick = requestAnimationFrame(() => {

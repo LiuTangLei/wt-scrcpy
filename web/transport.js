@@ -100,6 +100,9 @@ class Link {
         const now = performance.now()
         this.history.draw(stamp, now)
         this.cadence.draw(now)
+        // WebKit can keep decoding while worker timers are delayed. Use
+        // that opportunity to check a held finger against the same clock.
+        if (this.contacts.size && now - this.reportAt >= 75) this.feedback(now)
         this.run?.draw(now, stamp)
         if (this.target?.waiting) this.checkTarget(now)
       },
@@ -350,18 +353,32 @@ class Link {
     if (this.closed || !this.control) return
     if (message.type === 'move') {
       const {id} = message
-      if (!this.contacts.has(id) || !Number.isSafeInteger(message.untilUs)) return
+      const contact = this.contacts.get(id)
+      if (!contact || !Number.isSafeInteger(message.untilUs)) return
       const packet = pointPacket(message)
       // A dropped last move leaves a held finger behind until pointerup.
       // Send one copy only after motion stops, with the same expiry.
-      clearTimeout(this.contacts.get(id))
-      this.contacts.set(id, setTimeout(() => this.queuePacket(id, packet), 32))
+      clearTimeout(contact.timer)
+      contact.packet = packet
+      contact.due = performance.now() + 32
+      contact.timer = setTimeout(contact.repeat, 32)
       this.queuePacket(id, packet)
       return
     }
-    if (message.type === 'down') this.contacts.set(message.id, 0)
+    if (message.type === 'down') {
+      const {id} = message
+      const contact = {packet:null, timer:0}
+      contact.repeat = (now = performance.now()) => {
+        if (!contact.packet) return
+        if (now - this.lastActivity > 200) return this.send({type:'release'})
+        clearTimeout(contact.timer)
+        this.queuePacket(id, contact.packet)
+        contact.packet = null
+      }
+      this.contacts.set(id, contact)
+    }
     if (message.type === 'up') {
-      clearTimeout(this.contacts.get(message.id))
+      clearTimeout(this.contacts.get(message.id)?.timer)
       this.contacts.delete(message.id)
       this.pendingPackets.delete(message.id)
     }
@@ -384,7 +401,7 @@ class Link {
   }
 
   clearContacts() {
-    for (const timer of this.contacts.values()) clearTimeout(timer)
+    for (const contact of this.contacts.values()) clearTimeout(contact.timer)
     this.contacts.clear()
     for (const timer of this.copies) clearTimeout(timer)
     this.copies.clear()
@@ -431,6 +448,15 @@ class Link {
   // Reliable input never waits for a lost delivery sample. A still
   // screen can carry just a contact confirmation. See readFeedback.
   feedback(now) {
+    if (this.hidden || this.guard.awaiting || now - this.reportAt < 25) return
+    this.reportAt = now
+    // Probe a silent path before any more interaction with a stale screen.
+    if (!this.guard.goal && now - this.lastPong > 1600) {
+      // A blocked reader can release several heartbeats together. Keep
+      // input gated, but let a fresh probe use the balance of the host's
+      // 2.8 s foreground silence allowance before replacing the path.
+      return this.resume(Math.min(1800, Math.max(1200, 3 * this.rtt)))
+    }
     const p = this.player
     const fresh = p.receivedAt && now - p.arrival <= 1250
     const id = this.contacts.keys().next().value
@@ -443,6 +469,9 @@ class Link {
       return
     }
     if (id && now - this.lastActivity > 60) this.post({op:'checkInput'})
+    for (const contact of this.contacts.values()) {
+      if (contact.packet && now >= contact.due) contact.repeat(now)
+    }
     const packet = new Uint8Array(56)
     const view = new DataView(packet.buffer)
     if (fresh) {
@@ -465,18 +494,8 @@ class Link {
   startStats() {
     let time = performance.now(), previous = counters(this.player)
     this.send({type: 'ping', id: Math.floor(time), hidden:this.hidden})
-    this.report = setInterval(() => {
-      if (this.hidden || this.guard.awaiting) return
-      const now = performance.now()
-      // Probe a silent path before any more interaction with a stale screen.
-      if (!this.guard.goal && now - this.lastPong > 1600) {
-        // A blocked reader can release several heartbeats together. Keep
-        // input gated, but let a fresh probe use the balance of the host's
-        // 2.8 s foreground silence allowance before replacing the path.
-        return this.resume(Math.min(1800, Math.max(1200, 3 * this.rtt)))
-      }
-      this.feedback(now)
-    }, 50)
+    this.reportAt = time
+    this.report = setInterval(() => this.feedback(performance.now()), 50)
     this.tick = setInterval(() => {
       const now = performance.now(), dt = (now - time) / 1000
       const p = this.player
