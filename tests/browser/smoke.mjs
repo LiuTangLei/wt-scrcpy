@@ -114,7 +114,8 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
     await wait(() => !document.body.classList.contains('recovering'))
   }
   const showControls = async () => {
-    if (!(await loc('#tools').isVisible())) await tap('#grip')
+    // A temporarily locked toolbar can be expanded but invisible.
+    if (await loc('#grip').getAttribute('aria-expanded') !== 'true') await tap('#grip')
     await loc('#tools').waitFor()
   }
   const dragHandle = async (dx, dy, retract = false) => {
@@ -219,18 +220,29 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
     assert.equal(await loc('#token').inputValue(),'')
     // Simulate a provider fetching an iCloud file. Tapping Reveal
     // during the wait must not reveal the key when it arrives.
-    await page.evaluate(() => {
+    const deferSelection = () => page.evaluate(() => {
       const read = File.prototype.text
       File.prototype.text = function() {
         File.prototype.text = read
-        return new Promise(resolve => { window.resumeFile = () => resolve(read.call(this)) })
+        return new Promise(resolve => { window.resumeFile = () => read.call(this).then(resolve) })
       }
     })
+    await deferSelection()
+    await pick.setInputFiles(join(dir,'relay','browser.wt-browser'))
+    await loc('#loadAccess[data-state=reading]').waitFor()
+    assert(await loc('#submit').isDisabled())
+    await tap('#loadAccess')
+    assert(await loc('#submit').isEnabled())
+    await loc('#token').fill('typed after cancel')
+    await page.evaluate(() => window.resumeFile())
+    assert.equal(await loc('#token').inputValue(), 'typed after cancel')
+    await deferSelection()
     await pick.setInputFiles(join(dir,'relay','browser.wt-browser'))
     await loc('#loadAccess[data-state=reading]').waitFor()
     await tap('#reveal')
     await page.evaluate(() => window.resumeFile())
     await loc('#loadAccess[data-state=loaded]').waitFor()
+    assert(await loc('#submit').isEnabled())
     assert(await loc('#error').isHidden())
     assert(await loc('#token').evaluate((el,key) => el.value===key && el.type==='password',token))
     assert.equal(await pick.inputValue(),'')
@@ -515,7 +527,16 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
   await page.setViewportSize({width:390,height:844})
   await wait(() => !document.querySelector('#workspace.side-controls'))
   await showControls()
-  await click('#fps')
+  if (checkLock) {
+    // The user just opened the controls to inspect a stutter. A picture
+    // refresh must lock them, then restore them without another gesture.
+    await duringRefresh(async () => {
+      assert(await loc('#stats').evaluate(el => el.inert))
+      assert(await loc('#tools').isHidden())
+    })
+    assert(await loc('#fps').isVisible(), 'open controls lost on a picture refresh')
+  }
+  await tap('#fps')
   const route = relay ? ['云端中继', 'Cloud relay'] : ['直连网关', 'Direct']
   assert.equal(await loc('#route').textContent(), route[language === 'zh' ? 0 : 1])
   assert.equal(await loc('#infoDialog dd[data-relay]:visible').count(), relay ? 2 : 0)

@@ -280,7 +280,7 @@ canvas.addEventListener('paste', event => {
   $('keyboardButton').click()
 })
 bindDialogs(() => {
-  if (!session?.streaming) return
+  if (!session?.streaming || session.blocked) return
   if (body.classList.contains('controls-open')) controls(true)
   if (!document.activeElement.matches('button:focus-visible')) focusDisplay()
 })
@@ -379,8 +379,10 @@ const loadAccess = $('loadAccess')
 const keyHint = token.placeholder
 function importState(loaded = false) {
   importID++
+  if (loadAccess.dataset.state === 'reading') $('submit').disabled = false
   token.placeholder = keyHint
   loadAccess.dataset.state = loaded ? 'loaded' : 'idle'
+  loadAccess.title = t('选择 browser.wt-browser')
   loadAccess.querySelector('span').textContent = t(loaded ? '已导入' : '导入配置')
   loadAccess.querySelector('use').setAttribute('href', loaded ? '#checkmark' : '#folder')
 }
@@ -388,7 +390,10 @@ token.addEventListener('input', () => {
   importState()
   if (!$('submit').disabled) $('error').hidden = true
 })
-loadAccess.onclick = () => $('accessFile').click()
+loadAccess.onclick = () => {
+  if (loadAccess.dataset.state === 'reading') clearInput()
+  else $('accessFile').click()
+}
 // A custom extension can be selectable in Browse but absent from iOS
 // Recents. A dismissed sheet must not replace an existing credential.
 $('accessFile').oncancel = () => {
@@ -446,9 +451,16 @@ async function importSetup(source) {
   const invalid = '请选用浏览器配置 browser.wt-browser。'
   const pasted = typeof source === 'string'
   if ((pasted ? source.length : source.size) > 1024) return fail(invalid)
-  loadAccess.dataset.state = 'reading'
-  loadAccess.querySelector('span').textContent = t('读取中…')
   try {
+    // iOS Files may need to download the selection first. Allow cancel
+    // or manual entry without submitting an empty key during the read.
+    if (!pasted) {
+      $('submit').disabled = true
+      token.placeholder = t('正在读取配置…')
+      loadAccess.dataset.state = 'reading'
+      loadAccess.title = loadAccess.querySelector('span').textContent = t('取消读取')
+      loadAccess.querySelector('use').setAttribute('href', '#cross')
+    }
     const data = pasted ? source : await source.text()
     if (id !== importID) return
     const parts = data.replaceAll('\r\n','\n').replace(/\n$/, '').split('\n')
@@ -583,7 +595,9 @@ function connect({released, output, previous, offers, restored, began} = {}) {
         // Cancel remote actions but retain local work across a picture
         // refresh. A reconnect still clears drafts and resets the view.
         handle.reset()
-        controls(false)
+        // recovering() hides and disables the toolbar. Pause its timer so
+        // a brief stall doesn't cost a second tap to open it again.
+        clearTimeout(hideControls)
         $('moreDialog').close()
         $('tuneDialog').close()
       }
@@ -592,7 +606,7 @@ function connect({released, output, previous, offers, restored, began} = {}) {
       if (blocked) {
         $('recoverLabel').textContent = t('正在刷新画面，触控已暂停')
         $('retryCount').hidden = true
-      }
+      } else if (body.classList.contains('controls-open')) controls(true)
     },
     device(name, msg, relay) {
       $('route').textContent = t(relay ? '云端中继' : '直连网关')
