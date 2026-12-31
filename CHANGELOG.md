@@ -12,6 +12,7 @@
 - Pair the Android app or desktop USB host with the complete `device.wt-device` file. The device uses the paired relay identity for this connection only. The operator imports `browser.wt-browser`. The signing file `transport.key` stays on the relay.
 - Cancel a slow file import or paste a key while waiting. A late file read cannot replace a manual entry.
 - Keep an open toolbar through a brief picture refresh. Controls stay disabled until a fresh frame arrives.
+- Show the confirmed capture limit as soon as the device replies after a return to the app or a quality adjustment.
 - Recover faster when a proxy briefly loses its upstream. Reuse the unlocked audio output and its worklet when the transport closes just after the sound stream.
 - Restore detail after congestion even when capture slows to 10–24 FPS. A short gap between pictures no longer restarts the bitrate recovery timer.
 - Keep the audio lead that just absorbed a late packet until delivery settles. Regular playback still starts with a 24 ms lead.

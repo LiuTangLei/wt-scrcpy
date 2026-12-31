@@ -323,6 +323,10 @@ class Link {
           this.lastPong = performance.now()
           this.rtt = Math.max(0, Math.round(this.lastPong - msg.id))
           if (!this.hidden) {
+            // The first foreground probe can unlock the toolbar. Deliver
+            // the confirmed ceiling first. Keep the performance readings
+            // together in their original one-second sample.
+            if (this.limits?.size !== msg.targetSize) this.post({op:'captureLimit', value:msg.targetSize})
             this.limits = {bitrate:msg.targetRate, size:msg.targetSize, changes:msg.changes, drops:msg.drops,
               captureQueueMs:msg.captureQueueMs,
               lastAdjustment:typeof msg.lastAdjustment === 'string' && Object.hasOwn(adjustmentLabels, msg.lastAdjustment)

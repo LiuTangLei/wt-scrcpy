@@ -187,6 +187,10 @@ export class Session {
       case 'paste': ui.paste(msg); break
       case 'target': this.onTarget?.(msg); break
       case 'checkInput': this.activity(); break
+      case 'captureLimit':
+        this.targetSize = msg.value
+        ui.captureLimit()
+        break
       case 'stats':
         msg.metrics.startup = this.metrics.startup
         this.metrics = msg.metrics

@@ -55,7 +55,7 @@ function needsReconnect() {
   return tune.elements.fps.value !== form.elements.fps.value || tune.elements.codec.value !== form.elements.codec.value
 }
 function showStreamSize() {
-  const edge = session.metrics.limits?.size
+  const edge = session.targetSize
   $('tuneLive').textContent = t('实收 {size} · 长边上限 {edge}')
     .replace('{size}', $('videoDimensions').textContent).replace('{edge}', edge ? edge + ' px' : '–')
 }
@@ -654,6 +654,9 @@ function connect({released, output, previous, offers, restored, began, restartin
       soundState()
       if (attempt.audio.failed) toast('设备声音不可用，继续显示画面')
     },
+    captureLimit() {
+      if ($('tuneDialog').open) showStreamSize()
+    },
     stats({fps, still, mbps, rtt, browserRTT, deviceRTT, received, decoded, updates}) {
       // A later outage gets a new budget after 30 foreground heartbeats.
       if (retries && attempt.metrics.link.values.length >= 30) retries = 0
@@ -661,7 +664,6 @@ function connect({released, output, previous, offers, restored, began, restartin
         soundState()
         insights.update()
       }
-      if ($('tuneDialog').open) showStreamSize()
       $('pipeline').textContent = [received, decoded, fps].join(' / ') + ' FPS'
       $('refreshRate').textContent = updates + ' FPS'
       $('stats').classList.toggle('still', still)
