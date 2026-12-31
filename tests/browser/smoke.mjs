@@ -50,6 +50,7 @@ await run(generateColors, async fixture => {
     console.error('UI', errors, await page.evaluate(() => ({
       time: Math.round(performance.now()), visibility: document.visibilityState,
       state: document.body.className, dialog: document.querySelector('dialog[open]')?.id,
+      online: navigator.onLine, recovery: document.getElementById('recoverLabel')?.textContent,
       tab: document.querySelector('.info-switch [aria-pressed=true]')?.id,
       source: document.getElementById('sourceFps')?.textContent,
       drawn: document.getElementById('drawFps')?.textContent,
@@ -203,27 +204,30 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
     }))
     await loc('body.live:not(.recovering) #display').waitFor()
   }
-  // Geometry checks need the contact that Android received. Reading pixels
-  // synchronously while holding can starve WebKit's input heartbeat. Verify
-  // the new press and its own release, never a match from an earlier gesture.
-  async function pressAt(x, y) {
-    await page.mouse.move(x,y)
+  // Let the browser send a complete tap without waiting for an Android
+  // round trip between down and up. Only rotation requires a held finger.
+  async function touchAt(x, y, rotate) {
+    if (rotate) await page.mouse.move(x,y)
     await freshPicture()
     const start = read('events').length
     const touches = () => read('events').slice(start).split('\n').filter(line => line.startsWith('touch '))
-    await page.mouse.down()
-    for (let i=0; i<100 && !touches().length; i++) await page.waitForTimeout(10)
-    const down = touches()
-    assert.equal(down.length,1,JSON.stringify(down))
-    assert.match(down[0],/^touch 0 1 /)
-    return async action => {
+    if (rotate) {
+      await page.mouse.down()
+      for (let i=0; i<100 && !touches().length; i++) await page.waitForTimeout(10)
+      const down = touches()
+      assert.equal(down.length,1,JSON.stringify(down))
+      assert.match(down[0],/^touch 0 1 /)
+      await rotate()
       await page.mouse.up()
-      for (let i=0; i<100 && touches().length<2; i++) await page.waitForTimeout(10)
-      const all = touches()
-      assert.equal(all.length,2,JSON.stringify(all))
-      assert(all[1].startsWith('touch ' + action + ' 0 '),JSON.stringify(all))
-      return down[0]
+    } else {
+      await page.touchscreen.tap(x,y)
     }
+    for (let i=0; i<100 && touches().length<2; i++) await page.waitForTimeout(10)
+    const all = touches()
+    assert.equal(all.length,2,JSON.stringify(all))
+    assert.match(all[0],/^touch 0 1 /)
+    assert.equal(all[1],all[0].replace('touch 0 1 ', rotate ? 'touch 3 0 ' : 'touch 1 0 '))
+    return all[0]
   }
   assert.equal(await loc('html').getAttribute('lang'), language === 'en' ? 'en' : 'zh-CN')
   const manifest = await page.evaluate(async () => (await fetch(document.querySelector('link[rel=manifest]').href)).json())
@@ -467,8 +471,8 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
   const reach = await loc('#display').boundingBox()
   assert(reach.height < box.height * .7 && reach.x > box.x && reach.y > box.y)
   assert(reach.x + reach.width <= startGrip.x + .5, 'handle covers the one-handed picture')
-  const releaseReach = await pressAt(reach.x + reach.width * .5, reach.y + reach.height * .5)
-  assert.match(await releaseReach(1), /touch 0 1 (79|80) (159|160) 160 320/)
+  const reachTap = await touchAt(reach.x + reach.width * .5, reach.y + reach.height * .5)
+  assert.match(reachTap, /touch 0 1 (79|80) (159|160) 160 320/)
   await color(2)
   await tap('#restoreSize')
   await wait(() => !document.body.classList.contains('reach'))
@@ -544,14 +548,15 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
   assert.deepEqual(read('events').match(/key \d+/g), ['key 4', 'key 3', 'key 187'])
   // The viewport can change while Android keeps the same frame size.
   // Do not reinterpret a held portrait contact in landscape coordinates.
-  const releasePortrait = await pressAt(box.x+box.width*.34,box.y+box.height*.42)
   const insets = values => page.evaluate(v => {
     for (const [side, px] of Object.entries(v)) document.body.style.setProperty('--'+side, px+'px')
   },values)
-  await insets({left:47,right:47,top:0,bottom:21})
-  await page.setViewportSize({width:874,height:402})
-  await wait(() => document.querySelector('#workspace.side-controls'))
-  assert.match(await releasePortrait(3), /touch 0 1 (53|54|55) (133|134|135) 160 320/)
+  const held = await touchAt(box.x+box.width*.34,box.y+box.height*.42, async () => {
+    await insets({left:47,right:47,top:0,bottom:21})
+    await page.setViewportSize({width:874,height:402})
+    await wait(() => document.querySelector('#workspace.side-controls'))
+  })
+  assert.match(held, /touch 0 1 (53|54|55) (133|134|135) 160 320/)
   await color(2)
   await showControls()
   const portrait = await loc('#display').boundingBox()
@@ -612,8 +617,8 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
   await page.mouse.move(map.x + map.width/2,grab+4)
   await page.mouse.up()
   assert.equal(read('events').split('touch 0 ').length, beforePan)
-  const releaseZoom = await pressAt(portrait.x + portrait.width / 2,portrait.y + portrait.height / 2)
-  assert.match(await releaseZoom(1), /touch 0 1 (79|80) (239|240) 160 320/)
+  const zoomTap = await touchAt(portrait.x + portrait.width / 2,portrait.y + portrait.height / 2)
+  assert.match(zoomTap, /touch 0 1 (79|80) (239|240) 160 320/)
   await color(2)
   assert(await loc('#lensMap').isHidden())
   await showControls()
@@ -649,6 +654,14 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
     await duringRefresh(async () => {
       assert(await loc('#stats').evaluate(el => el.inert))
       assert(await loc('#tools').isHidden())
+      // The old disconnect button occupied the center of the image and
+      // accepted Enter or Space intended for the remote application.
+      const stop = await loc('#stopRetry').boundingBox()
+      assert(stop.x > 195 && stop.y >= 59 && stop.y + stop.height < 211 && stop.height >= 44)
+      await page.keyboard.press('Enter')
+      await page.keyboard.press('Space')
+      await page.touchscreen.tap(195,464)
+      assert(await loc('#recovery').isVisible())
     })
     assert(await loc('#fps').isVisible(), 'open controls lost on a picture refresh')
   }
@@ -994,10 +1007,26 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
     while (taps().length < i+1 && Date.now() < deadline) await page.waitForTimeout(20)
     assert.equal(taps().length, i+1)
     await color(2)
-    writeFileSync(join(dir,'drop'), '')
-    await loc('#stopRetry').waitFor()
-    assert(await loc('body.live.immersive #viewport[inert]').count())
-    assert(!(await loc('#pairing').isVisible()))
+    // Pause only the public lookup so a fast reconnect cannot outrun
+    // inspection of the locked surface. Both drops follow a working frame.
+    await page.evaluate(() => {
+      const request = window.fetch
+      const wait = new Promise(resolve => { window.resumeConfig = resolve })
+      window.fetch = async (url, init) => {
+        if (url === '/config') {
+          window.fetch = request
+          await wait
+        }
+        return request(url, init)
+      }
+    })
+    try {
+      writeFileSync(join(dir,'drop'), '')
+      await loc('#stopRetry').waitFor()
+      assert(await loc('body.live.immersive #viewport[inert]').count())
+      assert(!(await loc('#pairing').isVisible()))
+      assert(await loc('#retryNow').isHidden(), 'a new outage inherited a failed attempt’s delay')
+    } finally { await page.evaluate(() => window.resumeConfig()) }
     await wait(() => document.querySelector('body.live.immersive:not(.recovering) #display:not(.turned)')?.width === 160)
     await showControls()
     assert.equal(await loc('#mute').getAttribute('title'), mutedTitle)

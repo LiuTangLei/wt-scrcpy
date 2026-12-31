@@ -213,15 +213,13 @@
       </div>
     </section>
     <div id="toast" role="status" hidden></div>
-    <div id="recovery" hidden>
+    <div id="recovery" role="group" aria-labelledby="recoverLabel" tabindex="-1" hidden>
       <div class="recover-card">
         <svg><use href="#signal"/></svg>
         <b role="status"><span id="recoverLabel">正在恢复连接</span> <span id="retryCount"></span></b>
-        <div class="retry-actions">
-          <button id="retryNow" hidden>立即重试</button>
-          <button id="stopRetry">断开连接</button>
-        </div>
+        <button id="retryNow" hidden>立即重试</button>
       </div>
+      <button id="stopRetry">断开连接</button>
     </div>
   </main>
 

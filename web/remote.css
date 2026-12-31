@@ -199,11 +199,19 @@ canvas.turned { transform: rotate(90deg) }
 #fan span { height: 42px; display: flex; align-items: center; justify-content: center; gap: 6px; transition: transform .1s }
 #fan span.selected { background: var(--mint); color: #092f2c; transform: scale(1.08); font-weight: 650 }
 #fan span.selected svg { stroke-width: 2.4 }
-#recovery { position:absolute; inset:0; display:grid; place-items:center; background:#02070bea; z-index: 6 }
-.recover-card { display: grid; justify-items: center; gap: 18px; padding: 24px; border-radius: 26px; background: #132327 }
+#recovery {
+  position: absolute; inset: 0; display: grid; place-items: center; overflow: auto;
+  grid-template: minmax(min-content,1fr) auto minmax(0,1fr) / minmax(0,1fr);
+  padding: max(10px,var(--top)) max(12px,var(--right)) var(--bottom) max(12px,var(--left));
+  background: #02070bea; z-index: 6; outline: none
+}
+.recover-card {
+  grid-area: 2 / 1; display: grid; justify-items: center; text-align: center;
+  gap: 18px; padding: 24px; border-radius: 26px; background: #132327
+}
 .recover-card svg { color: var(--mint); width: 26px; height: 26px; animation: pulse 1.2s ease-in-out alternate infinite }
-.retry-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px }
-.retry-actions button { min-height: 44px; padding: 0 16px; border-radius: 14px }
+#recovery button { min-height: 44px; padding: 0 16px; border-radius: 14px }
+#stopRetry { grid-area: 1 / 1; place-self: start end; margin-bottom: 8px }
 #retryNow { color: #10372f; background: var(--mint) }
 .recovering #edge, .recovering #stats, .recovering #tools { visibility:hidden }
 @keyframes pulse { to { opacity: .45 } }
@@ -213,9 +221,8 @@ canvas.turned { transform: rotate(90deg) }
 .editing #workspace { padding: 0; grid-template: minmax(0,1fr) auto/minmax(0,1fr) }
 .editing #viewport { padding: var(--top) var(--right) 0 var(--left) }
 .editing :is(#recovery, #toast) { grid-area: 1 / 1 / 2 / 2 }
-.editing #recovery { overflow: auto; place-items: safe center }
 .editing #toast { bottom: 10px }
-.editing .recover-card { margin-top: var(--top); padding: 9px 14px; gap: 6px; text-align: center }
+.editing .recover-card { padding: 9px 14px; gap: 6px }
 .editing .recover-card svg { display: none }
 .editing header, .editing #edge, .editing #workspace #tools, .editing #stats { display:none }
 #composer {

@@ -309,10 +309,11 @@ function recovering(on, switching = false) {
     $('recoverLabel').textContent = t(switching ? '正在应用画质设置' : '正在恢复连接')
     $('retryCount').hidden = switching
     $('retryCount').textContent = retries + ' / 2'
-    if ($('composer').hidden) $('stopRetry').focus({preventScroll:true})
+    // An Enter or Space already on its way to Android must not disconnect.
+    if ($('composer').hidden) $('recovery').focus({preventScroll:true})
   }
 }
-function scheduleRetry() {
+function scheduleRetry(wasStreaming) {
   clearOverlays()
   busy(true)
   retries++
@@ -320,12 +321,15 @@ function scheduleRetry() {
   // Only treat offline as a hint after a real failure. A LAN relay can
   // still be reachable, so allow an immediate manual attempt as well.
   const offline = navigator.onLine === false
-  const delay = offline ? 20000 : retries === 1 ? 0 : 3600
+  // Two interruptions can be separated by a working picture. Back off
+  // only if the previous connection attempt itself failed to show one.
+  const delay = offline ? 20000 : retries > 1 && !wasStreaming ? 3600 : 0
   const message = offline ? '等待网络恢复' : '连接中断，正在重连'
   status(message)
   $('recoverLabel').textContent = t(message)
   $('retryNow').hidden = !delay
-  retryTimer = setTimeout(retry, delay)
+  if (delay) retryTimer = setTimeout(retry, delay)
+  else retry()
 }
 
 function retry() {
@@ -673,13 +677,13 @@ function connect({released, output, previous, offers, restored, began, restartin
       $('browserRtt').textContent = (browserRTT ?? '–') + ' ms'
       $('deviceRtt').textContent = (deviceRTT ?? '–') + ' ms'
     },
-    failed(reason, retryable, output) {
+    failed(reason, retryable, output, wasStreaming) {
       if (attempt !== session) return
       release()
       heldAudio = output
       session = null
       if (retryable && hasConnected && retries < 2) {
-        scheduleRetry()
+        scheduleRetry(wasStreaming)
       } else disconnect(reason)
     },
   })

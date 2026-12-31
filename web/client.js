@@ -251,8 +251,9 @@ export class Session {
       }
     }
     const output = retryable ? this.audio?.takeContext() : null
+    const wasStreaming = this.streaming
     this.close()
-    this.ui.failed(reason, retryable, output)
+    this.ui.failed(reason, retryable, output, wasStreaming)
   }
 
   close(graceful = false) {
