@@ -19,7 +19,7 @@ const themes = Array.from(document.querySelectorAll('meta[name="theme-color"]'),
 let session, credentials, retryTimer, heldAudio, toastTimer, unlocking, retries = 0
 let mediaReady = false, canPlayAudio = false
 const picture = {width:1, height:1}
-let hasConnected = false, retryPaused = false, hinted = false
+let hasConnected = false, retryPaused = false, hinted = false, restoreControls = false
 
 // Keep the last working video settings across launches. Transient full
 // screen exits, sound, text and credentials are not preferences.
@@ -250,7 +250,17 @@ $('viewport').addEventListener('pointerdown', event => {
 portrait.addEventListener('change', () => reach(false))
 const handle = bindHandle({
   view,
-  hold: () => portrait.matches ? toggleReach() : toggleLens(),
+  hold() {
+    const restoreLens = lens.remember()
+    const wasSmall = body.classList.contains('reach')
+    const wasOpen = body.classList.contains('controls-open')
+    if (!(portrait.matches ? toggleReach() : toggleLens())) return
+    return () => {
+      reach(wasSmall)
+      restoreLens()
+      controls(wasOpen)
+    }
+  },
   toggle: () => controls(!body.classList.contains('controls-open')),
   navigate(key, stamp) {
     controls(false)
@@ -314,6 +324,7 @@ function recovering(on, switching = false) {
   }
 }
 function scheduleRetry(wasStreaming) {
+  restoreControls ||= body.classList.contains('controls-open') && !document.hidden
   clearOverlays()
   busy(true)
   retries++
@@ -346,6 +357,7 @@ $('retryNow').onclick = retry
 window.addEventListener('online', retry)
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
+    restoreControls = false
     insights.stop()
     session?.visibility(true)
     handle.reset()
@@ -514,7 +526,7 @@ function disconnect(message = '') {
   clearInput()
   quick.reset()
   retries = 0
-  hasConnected = hinted = false
+  hasConnected = hinted = restoreControls = false
   showWorkspace(false)
   busy(false)
   $('toast').hidden = true
@@ -648,6 +660,8 @@ function connect({released, output, previous, offers, restored, began, restartin
       showWorkspace(true)
       status('已连接')
       immersive(credentials.full)
+      if (restoreControls) controls(true)
+      restoreControls = false
       canvas.focus({preventScroll: true})
       soundState()
       if (restored) toast('新设置不可用，已恢复原画质')

@@ -100,7 +100,7 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
   const media = page.workers().find(worker => worker.url().endsWith('/transport.js'))
     || await page.waitForEvent('worker', worker => worker.url().endsWith('/transport.js'))
   // Keep frames and page messages flowing while the worker's feedback
-  // timer is suspended. Leave the other browsers and relay cases untouched.
+  // and heartbeat timers are delayed. Leave other cases untouched.
   if (delayTimers) await media.evaluate(() => {
     const interval = self.setInterval
     self.setInterval = (fn, ms, ...args) => {
@@ -112,6 +112,16 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
       }, ms)
     }
     self.missedTicks = 0
+    const later = self.setTimeout
+    self.setTimeout = (fn, ms, ...args) => {
+      if (ms !== 1000) return later(fn, ms, ...args)
+      self.setTimeout = later
+      self.delayedSample = true
+      return later(() => {
+        self.delayedSample = false
+        fn(...args)
+      }, 3800)
+    }
   })
   if (checkLock) await media.evaluate(() => {
     // Drop decoded output while transport and heartbeats remain healthy.
@@ -538,6 +548,9 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
     await page.keyboard.press('Tab')
     assert(await loc('#tools button').first().evaluate(el => el === document.activeElement))
   } else {
+    // A completed tap in mobile Safari can lack the follow-up click.
+    await loc('#grip').evaluate(el => el.addEventListener('click',
+      e => e.stopImmediatePropagation(), {capture:true, once:true}))
     await showControls()
   }
   for (const button of await loc('#tools button').all()) {
@@ -630,8 +643,6 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
   await tap('#moreDialog .close')
   await showControls()
   await checkGutters()
-  await tap('#lensClose')
-  assert(Math.abs((await loc('#display').boundingBox()).height - portrait.height) < 1)
   const longPress = async () => {
     const grip = await loc('#grip').boundingBox()
     await page.mouse.move(grip.x + grip.width/2,grip.y + grip.height/2)
@@ -639,6 +650,24 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
     await page.waitForTimeout(500)
     await page.mouse.up()
   }
+  if (delayTimers) {
+    assert(await media.evaluate(() => self.delayedSample && self.streamLog.some(e => e[1] === 'stats')),
+      'the first heartbeat waited for a delayed timer despite live video')
+    // A 67 ms tap delivered after the hold timer must preserve zoom and pan.
+    const zoomed = await loc('#display').boundingBox()
+    await loc('#grip').evaluate(el => {
+      let started
+      el.addEventListener('pointerdown', e => { started = e.timeStamp }, {once:true, capture:true})
+      el.addEventListener('pointerup', e => Object.defineProperty(e, 'timeStamp', {value:started+67}), {once:true, capture:true})
+    })
+    await longPress()
+    assert(await loc('#tools').isHidden())
+    await showControls()
+    assert.equal(await loc('#lensScale').textContent(), '3×')
+    assert.deepEqual(await loc('#display').boundingBox(), zoomed)
+  }
+  await tap('#lensClose')
+  assert(Math.abs((await loc('#display').boundingBox()).height - portrait.height) < 1)
   await longPress()
   assert(await loc('#lensMap').isVisible())
   await longPress()
@@ -1007,6 +1036,7 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
     while (taps().length < i+1 && Date.now() < deadline) await page.waitForTimeout(20)
     assert.equal(taps().length, i+1)
     await color(2)
+    await showControls()
     // Pause only the public lookup so a fast reconnect cannot outrun
     // inspection of the locked surface. Both drops follow a working frame.
     await page.evaluate(() => {
@@ -1028,7 +1058,7 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
       assert(await loc('#retryNow').isHidden(), 'a new outage inherited a failed attempt’s delay')
     } finally { await page.evaluate(() => window.resumeConfig()) }
     await wait(() => document.querySelector('body.live.immersive:not(.recovering) #display:not(.turned)')?.width === 160)
-    await showControls()
+    assert(await loc('#fps').isVisible(), 'open controls lost on a foreground reconnect')
     assert.equal(await loc('#mute').getAttribute('title'), mutedTitle)
   }
   const before = await page.evaluate(() => window.analysis.frames)

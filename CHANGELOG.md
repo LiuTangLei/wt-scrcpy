@@ -11,7 +11,9 @@
 - Identify the actual UDP destination in **Guide → Run test** before entering a key. The browser checks the endpoint and trust mode against the page. A process restart during setup can refresh changed transport pins before authentication.
 - Pair the Android app or desktop USB host with the complete `device.wt-device` file. The device uses the paired relay identity for this connection only. The operator imports `browser.wt-browser`. The signing file `transport.key` stays on the relay.
 - Cancel a slow file import or paste a key while waiting. A late file read cannot replace a manual entry.
-- Keep an open toolbar through a brief picture refresh. Controls stay disabled until a fresh frame arrives.
+- Keep an open toolbar through a picture refresh or a foreground reconnect. Controls stay disabled until a fresh frame arrives.
+- Recognize handle taps when Safari delays pointer release or skips the click. Preserve zoom and pan when a late tap crosses the long-press threshold.
+- Send a pending heartbeat on a new frame if the browser delays timers during playback.
 - Move Disconnect away from the center during recovery. Enter and Space no longer end the session when the screen locks for a refresh.
 - If a recovered picture drops again, use the remaining reconnect attempt immediately while online. Keep the delay after a failed attempt.
 - Show the confirmed capture limit as soon as the device replies after a return to the app or a quality adjustment.

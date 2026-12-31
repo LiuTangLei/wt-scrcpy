@@ -42,7 +42,8 @@ export function bindHandle({view, toggle, navigate, refit, hold}) {
   const fan = document.getElementById('fan')
   const hint = document.getElementById('hint')
   const turn = document.getElementById('turn')
-  let drag, ignoreClick = false, hintTimer
+  const holdMs = 430
+  let drag, hintTimer
 
   function position(y) {
     edge.style.setProperty('--y', clamp(y) * 100 + '%')
@@ -75,7 +76,6 @@ export function bindHandle({view, toggle, navigate, refit, hold}) {
   }
   function stop() {
     clearTimeout(drag?.timer)
-    if (drag) ignoreClick = true
     drag = null
     fan.hidden = true
     edge.classList.remove('dragging')
@@ -102,14 +102,15 @@ export function bindHandle({view, toggle, navigate, refit, hold}) {
     if (drag || !event.isPrimary || event.button !== 0) return
     dismissHint()
     grip.setPointerCapture(event.pointerId)
-    ignoreClick = false
     drag = {
-      id: event.pointerId, x: event.clientX, y: event.clientY,
+      id: event.pointerId, started: event.timeStamp, x: event.clientX, y: event.clientY,
       top: grip.offsetTop, height: edge.clientHeight, mode: null,
     }
     drag.timer = setTimeout(() => {
-      if (drag && !drag.mode && hold()) drag.mode = 'hold'
-    }, 430)
+      if (!drag || drag.mode) return
+      drag.undo = hold()
+      if (drag.undo) drag.mode = 'hold'
+    }, holdMs)
     edge.classList.add('dragging')
   }
   grip.onpointermove = event => {
@@ -117,11 +118,19 @@ export function bindHandle({view, toggle, navigate, refit, hold}) {
   }
   grip.onpointerup = event => {
     if (drag?.id !== event.pointerId) return
+    // Safari may deliver a quick lift after the hold timer and omit click.
+    // Use the actual contact duration, including when the timer itself lags.
+    const long = event.timeStamp - drag.started >= holdMs
+    if (!long && drag.mode === 'hold') {
+      drag.undo()
+      drag.mode = null
+    }
     track(event)
     const {mode, key, next} = drag
     stop()
-    ignoreClick = Boolean(mode)
-    if (mode === 'move') {
+    if (!mode) {
+      if (!long || !hold()) toggle()
+    } else if (mode === 'move') {
       view.y = next
       apply()
     } else if (key) navigate(key, event.timeStamp)
@@ -130,7 +139,7 @@ export function bindHandle({view, toggle, navigate, refit, hold}) {
     if (drag?.id === event.pointerId) stop()
   }
   grip.onclick = event => {
-    if (!ignoreClick || !event.detail) toggle()
+    if (!event.detail) toggle() // Keyboard and assistive activation.
   }
   window.addEventListener('blur', stop)
   window.addEventListener('resize', stop)

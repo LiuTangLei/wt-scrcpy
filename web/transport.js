@@ -103,6 +103,7 @@ class Link {
         // WebKit can keep decoding while worker timers are delayed. Use
         // that opportunity to check a held finger against the same clock.
         if (this.contacts.size && now - this.reportAt >= 75) this.feedback(now)
+        if (!this.hidden && now >= this.sampleDue) this.sample()
         this.run?.draw(now, stamp)
         if (this.target?.waiting) this.checkTarget(now)
       },
@@ -496,7 +497,15 @@ class Link {
     this.send({type: 'ping', id: Math.floor(time), hidden:this.hidden})
     this.reportAt = time
     this.report = setInterval(() => this.feedback(performance.now()), 50)
-    this.tick = setInterval(() => {
+    // Keep heartbeats flowing even if WebKit delays worker timers.
+    // A draw can take over the same sample after 100 ms of slack.
+    // Restart the timer from that sample so a resumed timer cannot double it.
+    const schedule = () => {
+      this.sampleDue = time + 1100
+      this.tick = setTimeout(this.sample, 1000)
+    }
+    this.sample = () => {
+      clearTimeout(this.tick)
       const now = performance.now(), dt = (now - time) / 1000
       const p = this.player
       if (now - this.lastPong > 8500) return this.fail('控制连接超时', true)
@@ -522,7 +531,9 @@ class Link {
       }})
       previous = counters(p)
       time = now
-    }, 1000)
+      schedule()
+    }
+    schedule()
   }
 
   streamEnded() {
@@ -544,7 +555,7 @@ class Link {
     this.streaming = false
     clearTimeout(this.timer)
     clearTimeout(this.closeTimer)
-    clearInterval(this.tick)
+    clearTimeout(this.tick)
     clearInterval(this.report)
     clearInterval(this.targetPoll)
     this.stopRun()

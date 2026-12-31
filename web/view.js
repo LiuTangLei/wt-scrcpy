@@ -80,6 +80,14 @@ export function bindLens(refit, controls) {
   }
   return {
     get dragging() { return Boolean(drag) },
+    remember() {
+      const {scale, x, y} = lens
+      return () => {
+        lens.x = x
+        lens.y = y
+        set(scale)
+      }
+    },
     toggle() { set(panel.hidden ? 2 : 1) },
     close() { if (!panel.hidden) set(1) },
   }
