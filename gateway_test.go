@@ -138,6 +138,8 @@ func checkMirrorLifecycle(t *testing.T, end string, reverse bool) {
 		FPS, ID, Code              int
 		ClockUs, FrameUs           int64
 		DeviceRTT                  *int64
+		Accepted                   bool
+		Text                       string
 	}
 	wantMsg := func(kind string) {
 		t.Helper()
@@ -242,6 +244,21 @@ func checkMirrorLifecycle(t *testing.T, end string, reverse bool) {
 			t.Fatal("bad HEVC frame")
 		}
 		stamp = be.Uint64(frame)
+	}
+	// Replies refer only to the submitted operation. Android clipboard
+	// contents must never flow back to the browser.
+	send(input{Type: "paste", Text: "note", ID: 7, UntilUS: int64(stamp) + 5_000_000})
+	if packet := read(control, 18); packet[0] != 9 || string(packet[14:]) != "note" {
+		t.Fatal("missing paste on Android control socket")
+	}
+	wantMsg("paste")
+	if msg.ID != 7 || !msg.Accepted || msg.Text != "" {
+		t.Fatal("bad paste receipt")
+	}
+	send(input{Type: "paste", Text: "old", ID: 8, UntilUS: 1})
+	wantMsg("paste")
+	if msg.ID != 8 || msg.Accepted || msg.Text != "" {
+		t.Fatal("expired paste must be rejected without echoing text")
 	}
 	// Late operations may survive in reliable QUIC buffers. They must
 	// never reach ADB ahead of the next current touch.

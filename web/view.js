@@ -128,16 +128,17 @@ export function layoutDisplay(canvas, picture) {
   workspace.classList.toggle('dock-lens', lens.scale > 1 && usable >= 320 && space >= 104)
 }
 
-export function bindComposer(send, changed, refit) {
+export function bindComposer(send, changed, refit, notify) {
   const box = $('composer')
   const text = $('text')
   const trigger = $('keyboardButton')
-  const paste = $('paste')
+  const paste = $('paste'), keys = box.querySelectorAll('[data-key]')
   const zoom = $('zoom'), pan = $('pan')
   const canvas = $('display')
   const viewport = window.visualViewport
   const body = document.body
-  let composing = false
+  let composing = false, paused = false, edited = false
+  let sequence = 0, pending = 0
   let focusY = .5
 
   canvas.addEventListener('pointerdown', event => {
@@ -172,14 +173,19 @@ export function bindComposer(send, changed, refit) {
   viewport?.addEventListener('scroll', place)
   window.addEventListener('scroll', place)
 
+  function updateSend() {
+    paste.disabled = paused || !text.value || composing || Boolean(pending)
+  }
   function update() {
     text.style.height = 'auto'
     text.style.height = Math.min(text.scrollHeight + 2, 92) + 'px'
-    paste.disabled = !text.value || composing
+    updateSend()
   }
   function close() {
     if (box.hidden) return
     composing = false
+    pending = 0
+    paste.removeAttribute('aria-busy')
     text.blur()
     text.value = ''
     paste.disabled = true
@@ -205,7 +211,7 @@ export function bindComposer(send, changed, refit) {
     text.focus({preventScroll:true})
   }
   $('done').onclick = close
-  text.oninput = update
+  text.oninput = () => { edited = true; update() }
   text.addEventListener('compositionstart', () => { composing = true; paste.disabled = true })
   text.addEventListener('compositionend', () => { composing = false; update() })
   text.onkeydown = event => {
@@ -222,20 +228,40 @@ export function bindComposer(send, changed, refit) {
   }
   paste.onclick = submit
   function submit(event) {
-    if (!text.value || composing) return
-    send({type: 'paste', text: text.value}, event.timeStamp)
-    text.value = ''
-    update()
+    if (paste.disabled) return
+    if (!send({type: 'paste', id:++sequence, text: text.value}, event.timeStamp)) return
+    // Only one paste can be outstanding. Never retry automatically or
+    // erase edits made while the host is writing to scrcpy.
+    pending = sequence
+    edited = false
+    paste.disabled = true
+    paste.setAttribute('aria-busy','true')
     text.focus({preventScroll:true})
   }
-  for (const button of box.querySelectorAll('[data-key]')) {
+  for (const button of keys) {
     button.onclick = event => {
       if (!composing) send({type: 'key', key: button.dataset.key}, event.timeStamp)
       text.focus({preventScroll:true})
     }
   }
   $('viewport').onclick = event => { if (event.target === $('viewport')) close() }
-  return {close, resetFocus() { focusY = .5 }}
+  return {
+    close,
+    resetFocus() { focusY = .5 },
+    receipt({id, accepted}) {
+      if (!pending || id !== pending) return
+      pending = 0
+      paste.removeAttribute('aria-busy')
+      if (!accepted) notify('文字未发送，请核对草稿后再试')
+      else if (!edited && !composing) text.value = ''
+      update()
+    },
+    pause(on) {
+      paused = on
+      for (const button of keys) button.disabled = on
+      updateSend()
+    },
+  }
 }
 
 // iOS picks a pixel-exact launch image when adding a site to the Home Screen.

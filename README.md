@@ -98,7 +98,7 @@ The default safe area leaves room for the camera cutout and home indicator. **Mo
 | Back, Home, Recents | Toolbar, or Esc / Home / End when the browser passes the key through. Right-click also goes back. |
 | Enlarge part of the display | **More → Zoom in**. Drag the frame on the small map to pan. Tap the scale for 2×, 3× or 1.5×. A pinch on the picture still goes to Android. Tap the handle to bring the map back. |
 | Paste from a computer | With focus on the picture press ⌘/Ctrl + V. Review the draft, then choose **Send**. |
-| Send text | Focus an Android field, tap **Type**, enter text and tap **Send** or use ⌘/Ctrl + Enter. Sending replaces the Android clipboard and pastes. Closing the bar clears the unsent draft. |
+| Send text | Focus an Android field, tap **Type**, enter text and tap **Send** or use ⌘/Ctrl + Enter. Sending replaces the Android clipboard and pastes. Closing the bar or reconnecting clears the draft. |
 | Read small text while typing | Tap the Android input field before opening **Type**. If the keyboard shrinks the picture, tap the magnifier to fill the width around your last touch. Move the side slider to see other rows. Tap the magnifier again to fit the picture. |
 | Reach the top with one thumb | Hold the side handle in portrait full screen to bring the image down to that side. Tap the empty area or hold again to restore. |
 | Adjust a live session | **More → Quality** shows the current resolution and long-edge limit. Changing presets keeps control and audio connected. Under network or encoder pressure, higher settings take effect gradually as delivery stabilizes. Changing the codec or FPS limit restarts capture and retains full screen and mute settings. |
@@ -111,6 +111,8 @@ The default safe area leaves room for the camera cutout and home indicator. **Mo
 | Switch language | Choose English or 中文 before connecting. `?lang=en` and `?lang=zh` also work. |
 
 After a successful connection, this browser remembers video choices and whether to start in full screen. The side handle, rotation and safe-area settings also stay on this browser. Keys remain in memory unless you explicitly enable Quick connect. Drafts stay in memory. When the browser reports that the page is hidden, the host keeps sending video for 1.5 seconds to cover brief app switches, then pauses video uploads. Android capture and any enabled audio continue while the session is active. Touch resumes once the device confirms the picture is current.
+
+**If video stalls briefly**, you can keep typing. Touch and Send pause until a fresh picture arrives. An expired paste leaves the draft in place so you can decide whether to try again. The browser clears unchanged text after the host writes the command to scrcpy. Check the picture to see if the Android app accepted it.
 
 **Audio** is opt-in. It forwards Android output to the browser as stereo AAC at 48 kHz. On [Android 11](https://github.com/Genymobile/scrcpy/blob/v5.2/doc/audio.md) unlock the phone before connecting. Earlier releases lack audio capture. Some apps restrict capture and the phone may stop playing locally. The mute button affects browser playback. Disconnect and reconnect with Audio off to stop capture. Microphone input is outside this release.
 

@@ -186,14 +186,15 @@ function immersive(on) {
 }
 
 function send(message, stamp) {
-  if (!session?.streaming) return
+  if (!session?.streaming) return false
   if (session.blocked && message.type !== 'release') {
     // The worker may have resized the canvas before its size message runs.
     // Only finish an existing gesture in its original coordinate system.
     if (session.locked || (message.type !== 'move' && message.type !== 'up') ||
-        !sameVideoShape(picture, canvas.width, canvas.height)) return
+        !sameVideoShape(picture, canvas.width, canvas.height)) return false
   }
   session.send(message, stamp)
+  return true
 }
 const release = bindInput(canvas, send, () => session?.streaming && !session.blocked && !document.hidden && !lens.dragging)
 document.addEventListener('keydown', e => {
@@ -266,7 +267,7 @@ const composer = bindComposer(send, editing => {
   release()
   controls(false)
   if (!editing && session?.streaming) focusDisplay()
-}, fit)
+}, fit, toast)
 // Only a user-initiated paste on the focused display can fill the
 // composer. Preview the entire draft locally and wait for Send.
 canvas.addEventListener('paste', event => {
@@ -302,12 +303,13 @@ function recovering(on, switching = false) {
   body.classList.toggle('switching', on && switching)
   $('recovery').hidden = !on
   $('retryNow').hidden = true
-  for (const id of ['viewport', 'edge', 'tools', 'stats']) $(id).inert = on
+  for (const id of ['viewport', 'edge', 'lens', 'tools', 'stats']) $(id).inert = on
+  composer.pause(on)
   if (on) {
     $('recoverLabel').textContent = t(switching ? '正在应用画质设置' : '正在恢复连接')
     $('retryCount').hidden = switching
     $('retryCount').textContent = retries + ' / 2'
-    $('stopRetry').focus({preventScroll:true})
+    if ($('composer').hidden) $('stopRetry').focus({preventScroll:true})
   }
 }
 function scheduleRetry() {
@@ -573,14 +575,19 @@ function connect({released, output, previous, offers, restored, began} = {}) {
       status(message)
       if (hasConnected && body.classList.contains('recovering')) $('recoverLabel').textContent = t(message)
     },
+    paste: composer.receipt,
     locked(blocked) {
       if (session !== attempt) return
       if (blocked) {
         release()
-        // Keep the target guard and sample timer alive during a short
-        // picture refresh. The viewport is inert until fresh video returns.
-        if ($('touchTrial').hidden) clearOverlays()
+        // Cancel remote actions but retain local work across a picture
+        // refresh. A reconnect still clears drafts and resets the view.
+        handle.reset()
+        controls(false)
+        $('moreDialog').close()
+        $('tuneDialog').close()
       }
+      if ($('responseDialog').open) insights.updateTrialAction()
       recovering(blocked)
       if (blocked) {
         $('recoverLabel').textContent = t('正在刷新画面，触控已暂停')

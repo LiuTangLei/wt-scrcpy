@@ -141,12 +141,13 @@ class Link {
       if (data.op !== 'input' || !this.streaming) return
       const message = data.value
       if (message.type !== 'release') {
-        if (this.guard.blocked || this.hidden) return
-        if (this.target) {
-          this.checkTarget(performance.now())
-          if (this.target.invalid) return
-          if (message.type === 'down') this.target.waiting = message.id
+        const paused = this.guard.blocked || this.hidden
+        if (!paused && this.target) this.checkTarget(performance.now())
+        if (paused || this.target?.invalid) {
+          if (message.type === 'paste') this.post({op:'paste', id:message.id, accepted:false})
+          return
         }
+        if (this.target && message.type === 'down') this.target.waiting = message.id
         if (message.type !== 'quality') message.untilUs = this.deadline(data.at - performance.timeOrigin)
       }
       this.send(message)
@@ -282,6 +283,7 @@ class Link {
           // rejected configuration. This requires no extra round trip.
           this.player.listen(this.wt).catch(() => this.streamEnded())
         }
+        if (msg.type === 'paste') this.post({op:'paste', id:msg.id, accepted:msg.accepted === true})
         if (msg.type === 'expired' && this.target?.waiting && msg.id === this.target.waiting) {
           this.target.waiting = false
           this.post({op:'target', expired:true})

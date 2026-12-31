@@ -27,6 +27,7 @@ function generateColors({generate, encoder, format}) {
 
 await run(generateColors, async ({page, origin, language, engine, codec, relay, dir, read, token, errors}) => {
   const checkRestore = codec === 'h264' && engine === 'chromium'
+  const checkLock = checkRestore || (engine === 'webkit' && !relay)
   if (checkRestore) {
     const missing = await page.context().newPage()
     try {
@@ -59,7 +60,7 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
   assert.deepEqual(capabilities, {secure:true, transport:true, datagrams:true, decoder:true, offscreen:true})
   const media = page.workers().find(worker => worker.url().endsWith('/transport.js'))
     || await page.waitForEvent('worker', worker => worker.url().endsWith('/transport.js'))
-  if (checkRestore) await media.evaluate(() => {
+  if (checkLock) await media.evaluate(() => {
     // Drop decoded output while transport and heartbeats remain healthy.
     self.outputs = 0
     self.VideoDecoder = new Proxy(VideoDecoder, {
@@ -104,6 +105,14 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
   const loc = query => page.locator(query)
   const click = query => loc(query).click()
   const tap = query => loc(query).tap()
+  async function duringRefresh(check) {
+    await media.evaluate(() => { self.holdVideo = true })
+    await loc('#recovery').waitFor()
+    assert(await loc('#viewport').evaluate(el => el.inert))
+    await check()
+    await media.evaluate(() => { self.holdVideo = false })
+    await wait(() => !document.body.classList.contains('recovering'))
+  }
   const showControls = async () => {
     if (!(await loc('#tools').isVisible())) await tap('#grip')
     await loc('#tools').waitFor()
@@ -538,6 +547,15 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
   await tap('#beginTrial')
   await loc('#testNotice').waitFor()
   assert(!(await loc('#touchTrial').isVisible()))
+  if (checkLock) {
+    // A picture refresh while switching to the test page must not dismiss its setup.
+    await duringRefresh(async () => {
+      assert(await loc('#responseDialog').isVisible(), 'test setup disappeared on a picture refresh')
+      assert(await loc('#beginTrial').isDisabled())
+    })
+    assert(await loc('#testNotice').isVisible())
+    assert(await loc('#beginTrial').isEnabled())
+  }
   writeFileSync(join(dir,'test-pad'), '')
   await wait(() => {
     const ctx = new OffscreenCanvas(1,1).getContext('2d')
@@ -665,11 +683,54 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
   assert(await loc('#paste').isDisabled())
   await loc('#text').dispatchEvent('compositionend')
   assert(!read('events').includes('paste'))
+  if (checkLock) {
+    // Keep unsent text and keyboard focus. An attempted send during the
+    // lock must not clear the draft or reach Android, even on recovery.
+    await duringRefresh(async () => {
+      assert.equal(await loc('#text').inputValue(), draft, 'refresh discarded a draft')
+      assert(await loc('#text').evaluate(el => document.activeElement === el))
+      assert(await loc('#paste').isDisabled())
+      assert(await loc('#composer [data-key=Enter]').isDisabled())
+      const overlay = await loc('#recovery').boundingBox()
+      assert(overlay.y + overlay.height <= (await loc('#composer').boundingBox()).y + 1)
+      await page.keyboard.press('Control+Enter')
+    })
+    assert.equal(await loc('#text').inputValue(), draft)
+    assert(await loc('#paste').isEnabled())
+    assert(!read('events').includes('paste'))
+    // The device host rejects a delayed reliable paste. Retain the text,
+    // report the rejection and wait for an explicit send from the user.
+    await loc('#text').evaluate(el => {
+      const stale = new KeyboardEvent('keydown', {key:'Enter', ctrlKey:true, bubbles:true})
+      Object.defineProperty(stale, 'timeStamp', {value:performance.now() - 1200})
+      el.dispatchEvent(stale)
+    })
+    assert.equal(await loc('#text').inputValue(), draft, 'draft disappeared before the host accepted it')
+    await wait(() => /not sent|文字未发送/i.test(document.querySelector('#toast:not([hidden])')?.textContent))
+    assert.equal(await loc('#text').inputValue(), draft)
+    assert(await loc('#paste').isEnabled())
+    assert(!read('events').includes('paste'))
+  }
   await tap('#paste')
-  assert.equal(await loc('#text').inputValue(), '')
+  await wait(() => !document.querySelector('#text').value)
   assert(await loc('#text').evaluate(el => document.activeElement === el))
   await tap('#composer [data-key=Enter]')
   await tap('#composer [data-key=Backspace]')
+  if (checkLock) {
+    // Edit locally before the reply has a chance to arrive. The next
+    // draft must survive the reply, and a repeated shortcut sends once.
+    await loc('#text').fill('previous draft')
+    const pending = await loc('#text').evaluate(el => {
+      const width = el.getBoundingClientRect().width
+      for (let i = 0; i < 2; i++) el.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', ctrlKey:true, bubbles:true}))
+      el.value = 'new draft'
+      el.dispatchEvent(new Event('input'))
+      return [document.querySelector('#paste').ariaBusy, el.getBoundingClientRect().width - width]
+    })
+    assert.deepEqual(pending, ['true', 0])
+    await wait(() => !document.querySelector('#paste').disabled)
+    assert.equal(await loc('#text').inputValue(), 'new draft')
+  }
   await loc('#text').fill('unsent draft')
   await tap('#done')
   assert.equal(await loc('#text').inputValue(), '')
@@ -696,7 +757,8 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
   await dragHandle(69, 0)
   await showControls()
   assert(read('events').includes('paste ' + Buffer.from(draft).toString('hex')))
-  assert.equal(read('events').match(/paste /g).length, 1)
+  assert.equal(read('events').match(/paste /g).length, checkLock ? 2 : 1)
+  if (checkLock) assert(read('events').includes('paste ' + Buffer.from('previous draft').toString('hex')))
   assert.deepEqual(read('events').match(/key \d+/g)?.slice(3), ['key 66','key 67','key 25','key 24','key 4'])
   assert.deepEqual(await page.evaluate(() => Object.keys(localStorage)), ['wt-scrcpy.view'])
   const prefs = JSON.parse(await page.evaluate(() => localStorage.getItem('wt-scrcpy.view')))

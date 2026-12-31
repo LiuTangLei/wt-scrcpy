@@ -98,6 +98,10 @@ func (e *input) current(nowUS int64) bool {
 	return e.UntilUS > nowUS
 }
 
+func (e input) validPaste() bool {
+	return len(e.Text) > 0 && len(e.Text) <= 8192
+}
+
 func (e input) validPoint() bool {
 	return e.W > 0 && e.W <= 8192 && e.H > 0 && e.H <= 8192 && e.X >= 0 && e.X < e.W && e.Y >= 0 && e.Y < e.H
 }
@@ -203,7 +207,7 @@ func (c *controller) handle(e input) error {
 		copy(packet[5:], e.Text)
 	case "paste":
 		// Explicit user action only. Zero sequence disables the ack.
-		if len(e.Text) == 0 || len(e.Text) > 8192 {
+		if !e.validPaste() {
 			return nil
 		}
 		packet = make([]byte, 14+len(e.Text))

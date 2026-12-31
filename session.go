@@ -505,7 +505,22 @@ func serveMirror(parent context.Context, s *wt.Session, m *mirror, stream *wt.St
 			}
 			continue
 		}
-		if !e.current(time.Since(clock.start).Microseconds()) {
+		current := e.current(time.Since(clock.start).Microseconds())
+		if current {
+			m.control.SetWriteDeadline(time.Now().Add(time.Second))
+			if err := c.handle(e); err != nil {
+				return fmt.Errorf("device input: %w", err)
+			}
+		}
+		if e.Type == "paste" {
+			// Confirm the control socket write, never echo text or infer
+			// that an Android app actually inserted it.
+			stream.SetWriteDeadline(time.Now().Add(2 * time.Second))
+			if err := reply.Encode(map[string]any{"type": "paste", "id": e.ID, "accepted": current && e.validPaste()}); err != nil {
+				return err
+			}
+		}
+		if !current {
 			// Only an explicitly discarded press is safe to retry during
 			// a touch test. A late picture alone cannot establish this.
 			if e.Type == "down" {
@@ -515,10 +530,6 @@ func serveMirror(parent context.Context, s *wt.Session, m *mirror, stream *wt.St
 				}
 			}
 			continue
-		}
-		m.control.SetWriteDeadline(time.Now().Add(time.Second))
-		if err := c.handle(e); err != nil {
-			return fmt.Errorf("device input: %w", err)
 		}
 		if len(c.fingers) == 0 {
 			contact.Stop()

@@ -146,7 +146,8 @@ export function bindInsights({canvas, getSession, release, prepare, openInfo}) {
   let selected = -1, drawnReport, drawnIndex, moveCursor
   const panel = $('healthPanel')
   const info = $('infoDialog'), result = $('responseDialog')
-  const hud = $('touchTrial')
+  const hud = $('touchTrial'), begin = $('beginTrial')
+  let checking = false
   let samples = [], missed = 0, read, color, started, stamp, drawnAt, timer, tick
   const totals = () => samples.map(s => s.totalMs)
 
@@ -312,13 +313,18 @@ export function bindInsights({canvas, getSession, release, prepare, openInfo}) {
     setTimeout(() => URL.revokeObjectURL(url), 30000)
   }
 
+  function updateTrialAction() {
+    const locked = getSession()?.locked
+    begin.disabled = checking || Boolean(locked)
+    begin.textContent = t(locked ? '正在刷新画面' : samples.length ? '重新测试' : '开始测试')
+  }
   function showResult(notice = '') {
     const summary = resultOf(totals())
     $('testIntro').hidden = Boolean(summary)
     $('testResult').hidden = !summary
     $('testNotice').hidden = !notice
     $('testNotice').textContent = t(notice)
-    $('beginTrial').textContent = t(summary ? '重新测试' : '开始测试')
+    updateTrialAction()
     if (summary) {
       $('touchMedian').textContent = ms(summary.median)
       $('touchMax').textContent = ms(summary.max)
@@ -365,19 +371,20 @@ export function bindInsights({canvas, getSession, release, prepare, openInfo}) {
     prepare()
     showResult()
   }
-  $('beginTrial').onclick = async () => {
+  begin.onclick = async () => {
     const active = getSession()
     if (!active?.streaming || active.blocked) return
     const capture = targetReader(canvas)
     const deadline = performance.now() + 150
-    $('beginTrial').disabled = true
+    checking = begin.disabled = true
     color = capture()
     while (color === undefined && performance.now() < deadline && result.open) {
       await new Promise(requestAnimationFrame)
       if (!result.open || active !== getSession()) break
       color = capture()
     }
-    $('beginTrial').disabled = false
+    checking = false
+    updateTrialAction()
     if (!result.open || active !== getSession() || !active.streaming || active.blocked) return
     if (!color) {
       $('testIntro').hidden = false
@@ -460,6 +467,7 @@ export function bindInsights({canvas, getSession, release, prepare, openInfo}) {
   }
   return {
     update,
+    updateTrialAction,
     stop,
     reset() {
       cancelMeasurement()

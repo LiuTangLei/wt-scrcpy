@@ -191,6 +191,7 @@ export class Session {
         this.onMeasure?.(msg)
         if (msg.report) this.onMeasure = null
         break
+      case 'paste': ui.paste(msg); break
       case 'target': this.onTarget?.(msg); break
       case 'checkInput': this.activity(); break
       case 'stats':
