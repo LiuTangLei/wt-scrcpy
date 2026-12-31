@@ -55,6 +55,8 @@ Use a browser that implements [WebTransport](https://www.w3.org/TR/webtransport/
 
 With a [cloud relay](docs/relay.md), check the website address and choose **Import setup** for `browser.wt-browser`. You can also drop the file on the page or paste its contents into the key field. Keep `device.wt-device` on the device side. If the phone is still starting, the authenticated page waits up to 12 seconds for it.
 
+**[Upgrading a 0.4 relay](docs/relay.md#upgrades-rotation-and-shutdown)** — Back up your configuration first. For proxy mode, let your HTTPS server manage the website certificate and import the new device and browser files. For direct HTTPS, pass `-cert` and `-key` explicitly.
+
 ### Connect directly on a private network
 
 Your USB computer can serve an iPhone without a separate relay. Choose a trusted HTTPS site on a domain or IP with a matching certificate. Generate the browser key once in the extracted folder. Keep `access.key` private. The command refuses to overwrite it.
@@ -163,8 +165,6 @@ If frames wait too long for the encoder, even a fast network can feel slow. **Es
 5. Choose **Averages** for the full run. **Go live** and **Show test** switch between views. With audio on, you can see the number and length of interruptions. Before changing settings or disconnecting, use **Export metrics** to save a local JSON report. It includes the frame intervals, audio discard and recovery counts per sample, and reasons for discards over the session. A discard may have no audible effect. The file excludes frames, keys, hostnames and device names.
 
 You can also [measure the browser pipeline without a phone](CONTRIBUTING.md#measure-the-video-path) using a generated H.264, H.265 or AV1 sequence and AAC audio. The report separates decoding, drawing and refresh callbacks. The [bandwidth and packet loss tests](CONTRIBUTING.md#measure-a-bandwidth-drop) show how long the picture stalls and how the encoder budget recovers.
-
-**[Upgrading a relay from 0.3](docs/relay.md#upgrades-rotation-and-shutdown)** requires two new role files. Generate them together with `-init-relay`, install the matching release at each end, and change the USB command to `-connect device.wt-device`. Reopen the page or Home Screen app.
 
 ## Troubleshooting
 

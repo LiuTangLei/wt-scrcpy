@@ -10,6 +10,7 @@
 - Install the Linux backend with `sudo sh deploy/install-relay.sh phone.example.com`. It leaves the site, certificates and firewall alone. The [guide](docs/relay.md) includes proxy, manual and Docker examples.
 - Identify the actual UDP destination in **Guide → Run test** before entering a key. The browser checks the endpoint and trust mode against the page. A process restart during setup can refresh changed transport pins before authentication.
 - Pair the Android app or desktop USB host with the complete `device.wt-device` file. The device uses the paired relay identity for this connection only. The operator imports `browser.wt-browser`. The signing file `transport.key` stays on the relay.
+- Reduce the APK size by leaving the desktop launcher, relay server and web interface out of both Android native libraries.
 - Cancel a slow file import or paste a key while waiting. A late file read cannot replace a manual entry.
 - Keep an open toolbar through a picture refresh or a foreground reconnect. Controls stay disabled until a fresh frame arrives.
 - Recognize handle taps when Safari delays pointer release or skips the click. Preserve zoom and pan when a late tap crosses the long-press threshold.

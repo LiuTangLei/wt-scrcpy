@@ -47,6 +47,7 @@ android/settings.gradle
 approval.go
 assets.go
 capture/scrcpy-5.2.patch
+cli.go
 codec.go
 codec_test.go
 deploy/Caddyfile

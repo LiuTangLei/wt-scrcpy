@@ -4,6 +4,8 @@
 
 The optional `dev.wt.scrcpy` APK connects out to a relay. Operators use the web page. The Android app requires Android 11 or later, a 64-bit ARM or x86 device, and a user-authorized Shizuku service running as the Android shell user. It includes the same verified [modified scrcpy server](../capture/scrcpy-5.2.patch) as the USB gateway. Install [Shizuku](https://shizuku.rikka.app/guide/setup/) separately.
 
+Android uses the JNI entry points in `mobile_android.go`. Android builds exclude the desktop entry point in `cli.go`. The Go linker can then remove the launcher, embedded website and relay server. The release still checks the shared media code and matching web sources when packaging the APK.
+
 ## Build
 
 Use macOS or Linux with Go as pinned in [go.mod](../go.mod), Python 3.9+, Git, JDK 21, Gradle 9.7.1 and the Android SDK command-line tools. Set `ANDROID_HOME` to the SDK root, `JAVA_HOME` to the JDK, and make `go`, `gradle`, `python3` and `sdkmanager` available in PATH. Check the licenses for the SDK components you install.

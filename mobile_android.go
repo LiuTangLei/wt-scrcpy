@@ -45,6 +45,10 @@ import (
 	"unsafe"
 )
 
+// This shared library is entered through JNI. With no reference to the
+// CLI here, the linker can discard the web client, launcher and relay.
+func main() {}
+
 type mobileRun struct {
 	ctx    context.Context
 	cancel context.CancelFunc
