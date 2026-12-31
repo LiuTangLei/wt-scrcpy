@@ -164,6 +164,9 @@ func (c console) relayChoice(ctx context.Context, exe string) (access, error) {
 	}
 	fmt.Fprintln(c.out, "1. This computer only / 仅在本机使用")
 	fmt.Fprintln(c.out, "2. Share via relay / 通过中继共享屏幕和控制权", device.origin)
+	if device.page != "" && device.page != device.origin {
+		fmt.Fprintln(c.out, "   Paired website / 配对网页", device.page)
+	}
 	for {
 		fmt.Fprint(c.out, "Choose 1 or 2 (Enter for local) / 选择 1 或 2，直接回车仅本机 > ")
 		line, err := c.read(ctx)

@@ -4,7 +4,7 @@
 
 Control your Android phone from Safari or Chrome. A [modified capture server](capture/scrcpy-5.2.patch) based on [scrcpy 5.2](https://github.com/Genymobile/scrcpy/releases/tag/v5.2) captures the screen and optional device audio. WebTransport carries media and input. **No public IP at home is required.** Have the phone connect to your relay on its own, or connect over USB to an always-on computer.
 
-[**Choose a download**](#downloads) · [v0.4.0](https://github.com/LiuTangLei/wt-scrcpy/releases/tag/v0.4.0) · [Android APK](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.4.0/wt-scrcpy-v0.4.0-android.apk) · [APK signer](SECURITY.md#android-release-identity) · [Checksums](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.4.0/SHA256SUMS)
+[**Choose a download**](#downloads) · [v0.5.0](https://github.com/LiuTangLei/wt-scrcpy/releases/tag/v0.5.0) · [Android APK](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/wt-scrcpy-v0.5.0-android.apk) · [APK signer](SECURITY.md#android-release-identity) · [Checksums](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/SHA256SUMS)
 
 Each relay handles one Android phone and one operator at a time. Automatic mode prefers hardware codecs. H.265, AV1 and H.264, capture limits up to 120 FPS, AAC playback, multi-touch and an immersive phone interface are supported.
 
@@ -23,18 +23,18 @@ The mobile preview uses a synthetic video stream. Its counters reflect the demo.
 - **Without a computer at home**. Use the [APK with Shizuku](docs/relay.md#android-11-or-later-without-a-computer) on Android 11+. After reboot someone must restart sharing on the phone.
 - **On a private network or VPN**. [Open the gateway directly](#connect-directly-on-a-private-network) over HTTPS.
 
-The iPhone needs only a browser. The [cloud guide](docs/relay.md) covers automatic TLS on a dedicated server, sharing TCP 443 with Nginx and Docker Compose. Only outbound UDP is needed at home during a relay session. Both encrypted connections end at the relay, so its administrator can access screen, audio and controls.
+The iPhone needs only a browser. **Keep your existing HTTPS site.** [Set up a relay](docs/relay.md) with a domain, IPv4 or IPv6. Your Nginx, Caddy or other web proxy manages the site and certificates. Remote control uses UDP 8443 separately. Only outbound UDP is needed at home during a relay session. Both encrypted connections end at the relay, so trust the site and relay operators with screen, audio and controls.
 
 ## Downloads
 
 | System | Download | Start |
 | --- | --- | --- |
-| Windows | [Intel / AMD x64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.4.0/wt-scrcpy-v0.4.0-windows-amd64.zip) · [ARM64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.4.0/wt-scrcpy-v0.4.0-windows-arm64.zip) | `Start.cmd` |
-| macOS | [Apple silicon](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.4.0/wt-scrcpy-v0.4.0-darwin-arm64.zip) · [Intel](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.4.0/wt-scrcpy-v0.4.0-darwin-amd64.zip) | `Start.command` |
-| Linux | [Intel / AMD x64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.4.0/wt-scrcpy-v0.4.0-linux-amd64.zip) · [ARM64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.4.0/wt-scrcpy-v0.4.0-linux-arm64.zip) | `./start.sh` |
-| Android 11+ | [APK · arm64-v8a / x86_64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.4.0/wt-scrcpy-v0.4.0-android.apk) | Install on the phone being controlled |
+| Windows | [Intel / AMD x64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/wt-scrcpy-v0.5.0-windows-amd64.zip) · [ARM64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/wt-scrcpy-v0.5.0-windows-arm64.zip) | `Start.cmd` |
+| macOS | [Apple silicon](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/wt-scrcpy-v0.5.0-darwin-arm64.zip) · [Intel](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/wt-scrcpy-v0.5.0-darwin-amd64.zip) | `Start.command` |
+| Linux | [Intel / AMD x64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/wt-scrcpy-v0.5.0-linux-amd64.zip) · [ARM64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/wt-scrcpy-v0.5.0-linux-arm64.zip) | `./start.sh` |
+| Android 11+ | [APK · arm64-v8a / x86_64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/wt-scrcpy-v0.5.0-android.apk) | Install on the phone being controlled |
 
-Download the ZIP matching the computer or server running wt-scrcpy. Compare the SHA-256 with [SHA256SUMS](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.4.0/SHA256SUMS). Windows builds are unsigned and macOS builds are unnotarized. You can [build from source](#build-from-source). Verify the [APK signer](SECURITY.md#android-release-identity) before granting access. The APK is optional for USB, where it provides touch, sound and motion tests.
+Download the ZIP matching the computer or server running wt-scrcpy. Compare the SHA-256 with [SHA256SUMS](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/SHA256SUMS). Windows builds are unsigned and macOS builds are unnotarized. You can [build from source](#build-from-source). Verify the [APK signer](SECURITY.md#android-release-identity) before granting access. The APK is optional for USB, where it provides touch, sound and motion tests.
 
 ## Try a direct connection on a computer
 
@@ -53,23 +53,33 @@ For a noninteractive start, run `./wt-scrcpy -check` and then `./wt-scrcpy`. On 
 
 Use a browser that implements [WebTransport](https://www.w3.org/TR/webtransport/) over HTTP/3, [datagram writers](https://developer.mozilla.org/en-US/docs/Web/API/WebTransportDatagramDuplexStream/createWritable), WebCodecs and an OffscreenCanvas in a dedicated worker. Audio also needs AAC decoding and AudioWorklet. Start with [Safari 26.4 or later](https://webkit.org/blog/17862/webkit-features-for-safari-26-4/) or [Chrome 159 or later](https://chromestatus.com/release-notes/159). Capabilities vary with the OS and hardware.
 
-With a [cloud relay](docs/relay.md), check the domain and choose **Import setup** for `browser.wt-browser`. You can also drop the file on the page or paste its contents into the key field. Keep `device.wt-device` on the device side. If the phone is still starting, the authenticated page waits up to 12 seconds for it.
+With a [cloud relay](docs/relay.md), check the website address and choose **Import setup** for `browser.wt-browser`. You can also drop the file on the page or paste its contents into the key field. Keep `device.wt-device` on the device side. If the phone is still starting, the authenticated page waits up to 12 seconds for it.
 
 ### Connect directly on a private network
 
-Use a hostname that resolves to the gateway and a TLS certificate trusted by the browser. The example below uses **TCP and UDP** on the same external port. A proxy that forwards only HTTP requests will serve the page but fail to carry the session. Keep ADB private.
-
-Run the following from the unpacked directory. Replace the example origin and file paths. `-generate-token` creates the file once and refuses to overwrite it. Store it in a private directory and read the key there to enter it in the browser.
+Your USB computer can serve an iPhone without a separate relay. Choose a trusted HTTPS site on a domain or IP with a matching certificate. Generate the browser key once in the extracted folder. Keep `access.key` private. The command refuses to overwrite it.
 
 ```sh
 ./wt-scrcpy -generate-token access.key
-./wt-scrcpy -listen 0.0.0.0:8443 \
-  -origin https://phone.example.com:8443 \
+```
+
+**With your own proxy** — Replace `phone.example.com` with the public web address and run this on the USB host.
+
+```sh
+./wt-scrcpy -origin phone.example.com -proxy -token-file access.key
+```
+
+Use the [proxy examples](docs/relay.md#choose-your-web-proxy) to send the site to `http://127.0.0.1:8787` on the same computer, preserving Host. Allow UDP 8443 to the computer separately. Add `-media media.example.com:9443` to advertise another public endpoint. The local UDP port stays 8443. The proxy keeps the website key.
+
+**With your own certificate** — To serve HTTPS directly, use this startup command instead. This example listens on all interfaces on TCP and UDP 9443. The certificate must cover the address.
+
+```sh
+./wt-scrcpy -listen :9443 -origin 192.0.2.10:9443 \
   -cert /path/to/fullchain.pem -key /path/to/private.key \
   -token-file access.key
 ```
 
-Open the exact HTTPS origin you supplied. Use lowercase hostnames. Omit paths, trailing slashes and the default `:443` port. The example listens on all interfaces. Check both IPv4 and IPv6 firewall rules or bind to a private address. Anyone with the key and network access can operate the phone. Read the [security model](SECURITY.md) before exposing a listener.
+Open the displayed HTTPS site in Safari and paste the key from `access.key`. Restrict access on both IPv4 and IPv6. Keep ADB and the private HTTP backend off the Internet. Read the [security model](SECURITY.md).
 
 ### Full screen on iPhone
 
@@ -164,7 +174,7 @@ You can also [measure the browser pipeline without a phone](CONTRIBUTING.md#meas
 | ADB shows `no permissions` on Linux, or Windows cannot see the phone | On Linux check your group's USB access and the device's udev rules. On Windows check the manufacturer's ADB driver. [Android USB setup](https://developer.android.com/studio/run/device) |
 | macOS blocks the unsigned launcher | Verify your download and read [Apple's guidance](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac). You can also build the project locally. |
 | Relay reached, phone offline | Check the app or USB host for a DNS error, UDP port or another device already attached. See [relay troubleshooting](docs/relay.md#4-connect-from-iphone). |
-| Page opens, connection fails | Open **Guide → Run test** before entering the key. Check the page origin, certificate chain and the UDP port shown. Try a direct link to the gateway. |
+| Page opens, connection fails | Open **Guide → Run test** before entering the key. Check the site address, certificate and displayed UDP host and port. Preserve Host and never cache `/config` at the proxy. |
 | Device busy | Disconnect the other session. Each gateway accepts one active operator. |
 | Unsupported codec or a black screen | Try Auto or H.264 with Fast. Protected Android surfaces may stay black. |
 | No sound | Enable Audio first and unlock Android. Tap FPS for the last five seconds of signal. If quiet, try **Touch response test → Play test sound** in the APK. If a signal arrived, check browser playback, volume and Bluetooth output. |

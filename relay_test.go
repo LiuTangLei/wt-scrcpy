@@ -26,9 +26,9 @@ func TestDeviceModeFlags(t *testing.T) {
 	}
 	for _, c := range []config{
 		{relayDir: "relay", origin: addr}, {relayDir: "relay", serial: "phone"},
-		{initDir: "relay"}, {initDir: "relay", origin: addr, check: true}, {autoCert: true},
-		{relayDir: "relay", autoCert: true, cert: "fullchain.pem", key: "privkey.pem"},
-		{relayDir: "relay", key: "privkey.pem"}, {udpPort: "8443"},
+		{initDir: "relay"}, {initDir: "relay", origin: addr, check: true}, {proxy: true},
+		{relayDir: "relay", proxy: true, cert: "fullchain.pem", key: "privkey.pem"},
+		{relayDir: "relay", key: "privkey.pem"}, {media: ":8443"},
 		{udpListen: "127.0.0.1:9000"},
 		func() config { c := good; c.tokenFile = "browser.key"; return c }(),
 		func() config { c := good; c.relayDir = "relay"; return c }(),
@@ -118,10 +118,10 @@ func TestRelayAccess(t *testing.T) {
 		}
 	}
 	noop := func(string) {}
-	if err := runDevice(ctx, origin, device, nil, x509.NewCertPool(), noop, nil); !errors.Is(err, errRelayCert) {
+	if err := runDevice(ctx, access{origin: origin, key: device}, nil, x509.NewCertPool(), noop, nil); !errors.Is(err, errRelayCert) {
 		t.Fatalf("untrusted certificate: %v", err)
 	}
-	if err := runDevice(ctx, origin, browser, nil, roots, noop, nil); !errors.Is(err, errDeviceKey) {
+	if err := runDevice(ctx, access{origin: origin, key: browser}, nil, roots, noop, nil); !errors.Is(err, errDeviceKey) {
 		t.Fatalf("wrong role: %v", err)
 	}
 	rejection := func(token string, want int) {
@@ -176,7 +176,7 @@ func TestRelayAccess(t *testing.T) {
 
 func TestBrowserPage(t *testing.T) {
 	for host, want := range map[string]string{"phone.example": "443", "phone.example:9443": "9443", "[2001:db8::1]": "443"} {
-		if got := (&gateway{host: host}).webPort(); got != want {
+		if got := httpsPort(host); got != want {
 			t.Errorf("public web port for %q = %q, want %q", host, got, want)
 		}
 	}

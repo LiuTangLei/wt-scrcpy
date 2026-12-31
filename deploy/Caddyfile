@@ -1,0 +1,4 @@
+# Replace the site address. Route public UDP 8443 to wt-scrcpy separately.
+phone.example.com {
+	reverse_proxy 127.0.0.1:8787
+}

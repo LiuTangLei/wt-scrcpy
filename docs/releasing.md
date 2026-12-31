@@ -11,7 +11,7 @@ Use a clean checkout of the commit you intend to release. Do not publish machine
 ```sh
 python3 scripts/build_server.py
 python3 scripts/release.py --check-manifest
-python3 scripts/release.py --tag v0.4.0 --android-apk local/android/release.apk
+python3 scripts/release.py --tag v0.5.0 --android-apk local/android/release.apk
 (cd dist && shasum -a 256 -c SHA256SUMS)
 ```
 
@@ -31,11 +31,11 @@ The Android APK includes the Go media and control code. A matching version and c
 
 ## Publishing a locally signed build
 
-The signing key can stay on the release machine. After the checks above, push the audited commit and its matching tag, confirm that the remote tag resolves to the commit and review the checks on main. Create a draft with `gh release create v0.4.0 dist/* --verify-tag --draft --title "wt-scrcpy v0.4.0" --notes-file local/release.md`. Check the uploaded files against the local checksums before publishing. State how the build was signed and whether it has an attestation. Do not run the draft workflow for the same tag.
+The signing key can stay on the release machine. After the checks above, push the audited commit and its matching tag, confirm that the remote tag resolves to the commit and review the checks on main. Create a draft with `gh release create v0.5.0 dist/* --verify-tag --draft --title "wt-scrcpy v0.5.0" --notes-file local/release.md`. Check the uploaded files against the local checksums before publishing. State how the build was signed and whether it has an attestation. Do not run the draft workflow for the same tag.
 
 ## GitHub workflow
 
-The checks workflow runs on pull requests and pushes to main. The **Draft release** workflow requires a manual dispatch against an existing trusted version tag. Its workflow file must also exist on the default branch. For a maintainer who has already reviewed and pushed the tag, `gh workflow run release.yml --ref v0.4.0` selects it.
+The checks workflow runs on pull requests and pushes to main. The **Draft release** workflow requires a manual dispatch against an existing trusted version tag. Its workflow file must also exist on the default branch. For a maintainer who has already reviewed and pushed the tag, `gh workflow run release.yml --ref v0.5.0` selects it.
 
 Configure repository secrets `ANDROID_KEYSTORE_BASE64` (base64 of the signing store), `ANDROID_STORE_PASSWORD`, `ANDROID_KEY_ALIAS` and, when it differs, `ANDROID_KEY_PASSWORD`. Limit signing access to trusted maintainers and review the tag's workflow code before dispatch. Never put these values directly in a workflow.
 

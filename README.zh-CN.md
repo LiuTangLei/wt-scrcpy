@@ -4,7 +4,7 @@
 
 用 iPhone 上的 Safari 或电脑上的浏览器操控 Android 手机。wt-scrcpy 用基于 [scrcpy 5.2](https://github.com/Genymobile/scrcpy/releases/tag/v5.2) 的[定制采集端](capture/scrcpy-5.2.patch)采集画面和可选的系统声音，经 WebTransport 传输。**家里没有公网 IP 也能用。** 可以让安卓手机自己连接中继，也可以把手机用 USB 接在一台常开的电脑上。
 
-[**按系统下载**](#下载) · [v0.4.0](https://github.com/LiuTangLei/wt-scrcpy/releases/tag/v0.4.0) · [安卓 APK](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.4.0/wt-scrcpy-v0.4.0-android.apk) · [签名证书指纹](SECURITY.md#android-release-identity) · [文件校验值](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.4.0/SHA256SUMS)
+[**按系统下载**](#下载) · [v0.5.0](https://github.com/LiuTangLei/wt-scrcpy/releases/tag/v0.5.0) · [安卓 APK](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/wt-scrcpy-v0.5.0-android.apk) · [签名证书指纹](SECURITY.md#android-release-identity) · [文件校验值](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/SHA256SUMS)
 
 每台中继同时服务一部手机、一位操作者。自动选择时优先硬件编解码，支持 H.265、AV1、H.264，最高可请求 120 FPS，支持 AAC、多点触控和手机沉浸模式。
 
@@ -23,18 +23,18 @@
 - **不留电脑**。Android 11 及以上可以[用 APK 和 Shizuku](docs/relay.zh-CN.md#不留电脑直接用-android-11-及以上手机)直接连接中继。重启手机后需要在手机上重新开启共享。
 - **同一私网或 VPN 内**。通过 HTTPS [直连电脑](#在私网直连电脑)。
 
-iPhone 只需浏览器。[云端部署指南](docs/relay.zh-CN.md)提供独占服务器自动签发证书、复用 Nginx 以及 Docker Compose 的步骤。家里只需能向外建立 UDP 连接。两段加密连接都终止于中继，管理员能读取画面、声音和操作，请只用可信服务器。
+iPhone 只需浏览器。**已有 HTTPS 网站就能复用。** [部署自己的中继](docs/relay.zh-CN.md)时，域名、IPv4 或 IPv6 都可以。Nginx、Caddy 等反代管理网站和证书，远控另走 UDP 8443。家里只需能向外建立 UDP 连接。两段加密连接都终止于中继，管理员能读取画面、声音和操作，请只用可信的中继和网站。
 
 ## 下载
 
 | 系统 | 下载 | 如何启动 |
 | --- | --- | --- |
-| Windows | [Intel / AMD x64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.4.0/wt-scrcpy-v0.4.0-windows-amd64.zip) · [ARM64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.4.0/wt-scrcpy-v0.4.0-windows-arm64.zip) | `Start.cmd` |
-| macOS | [Apple silicon](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.4.0/wt-scrcpy-v0.4.0-darwin-arm64.zip) · [Intel](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.4.0/wt-scrcpy-v0.4.0-darwin-amd64.zip) | `Start.command` |
-| Linux | [Intel / AMD x64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.4.0/wt-scrcpy-v0.4.0-linux-amd64.zip) · [ARM64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.4.0/wt-scrcpy-v0.4.0-linux-arm64.zip) | `./start.sh` |
-| Android 11+ | [APK · arm64-v8a / x86_64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.4.0/wt-scrcpy-v0.4.0-android.apk) | 被控手机安装 |
+| Windows | [Intel / AMD x64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/wt-scrcpy-v0.5.0-windows-amd64.zip) · [ARM64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/wt-scrcpy-v0.5.0-windows-arm64.zip) | `Start.cmd` |
+| macOS | [Apple silicon](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/wt-scrcpy-v0.5.0-darwin-arm64.zip) · [Intel](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/wt-scrcpy-v0.5.0-darwin-amd64.zip) | `Start.command` |
+| Linux | [Intel / AMD x64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/wt-scrcpy-v0.5.0-linux-amd64.zip) · [ARM64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/wt-scrcpy-v0.5.0-linux-arm64.zip) | `./start.sh` |
+| Android 11+ | [APK · arm64-v8a / x86_64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/wt-scrcpy-v0.5.0-android.apk) | 被控手机安装 |
 
-ZIP 按运行 wt-scrcpy 的电脑或服务器选。对照 [SHA256SUMS](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.4.0/SHA256SUMS) 核验文件。Windows 版未做代码签名，macOS 版未办理公证，也可以[从源码构建](#从源码构建)。APK 授权前请核对[签名证书指纹](SECURITY.md#android-release-identity)。USB 接入时无需安装 APK，想测触控、声音或流畅度时再装。
+ZIP 按运行 wt-scrcpy 的电脑或服务器选。对照 [SHA256SUMS](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/SHA256SUMS) 核验文件。Windows 版未做代码签名，macOS 版未办理公证，也可以[从源码构建](#从源码构建)。APK 授权前请核对[签名证书指纹](SECURITY.md#android-release-identity)。USB 接入时无需安装 APK，想测触控、声音或流畅度时再装。
 
 ## 在电脑上试用直连
 
@@ -53,23 +53,33 @@ ZIP 按运行 wt-scrcpy 的电脑或服务器选。对照 [SHA256SUMS](https://g
 
 建议使用 [Safari 26.4 或更新版本](https://webkit.org/blog/17862/webkit-features-for-safari-26-4/)，或 [Chrome 159 或更新版本](https://chromestatus.com/release-notes/159)。浏览器需要支持 HTTP/3 上的 [WebTransport](https://www.w3.org/TR/webtransport/)、[数据报写入接口](https://developer.mozilla.org/en-US/docs/Web/API/WebTransportDatagramDuplexStream/createWritable)，以及在独立线程运行的 WebCodecs 和 OffscreenCanvas。声音还需要 AAC 解码和 AudioWorklet。可用编解码格式取决于操作系统和硬件。
 
-已部署[云端中继](docs/relay.zh-CN.md)时，先核对域名，再点**导入配置**选 `browser.wt-browser`，也可以拖入文件或将全文粘贴到密钥框。`device.wt-device` 只交给被控端。验证通过后，网页可等手机上线约 12 秒。
+已部署[云端中继](docs/relay.zh-CN.md)时，先核对网站地址，再点**导入配置**选 `browser.wt-browser`，也可以拖入文件或将全文粘贴到密钥框。`device.wt-device` 只交给被控端。验证通过后，网页可等手机上线约 12 秒。
 
 ### 在私网直连电脑
 
-准备指向网关的域名和浏览器信任的 TLS 证书。下例要求对外同一端口的 **TCP 和 UDP** 都能到达网关。只转发普通 HTTP 的代理可能让网页正常打开，却无法建立远控会话。不要把 ADB 暴露到公网。
-
-在解压目录运行以下命令，替换示例域名和证书路径。第一条只需执行一次，会创建密钥文件并拒绝覆盖已有文件。请保存在仅自己可读的目录，从文件中取出密钥填入网页。
+USB 电脑也能直接给 iPhone 提供服务，无需额外中继。选择一个浏览器信任的 HTTPS 站点，可用域名或有匹配证书的 IP。先在解压目录生成一次浏览器密钥，妥善保管 `access.key`。已有文件不会被覆盖。
 
 ```sh
 ./wt-scrcpy -generate-token access.key
-./wt-scrcpy -listen 0.0.0.0:8443 \
-  -origin https://phone.example.com:8443 \
+```
+
+**已有反代**　把 `phone.example.com` 换成网站地址，在 USB 电脑上运行。
+
+```sh
+./wt-scrcpy -origin phone.example.com -proxy -token-file access.key
+```
+
+按[反代示例](docs/relay.zh-CN.md#接入反代选一种即可)把整站转到本机 `http://127.0.0.1:8787`，保留原 Host。让 UDP 8443 能直达 USB 电脑。公网 UDP 地址不同可加 `-media media.example.com:9443`，本机仍监听 UDP 8443。反代模式无需向程序提供网站证书。
+
+**自己提供证书直连**　也可用下面这条命令代替上面的启动命令。示例监听所有网卡的 TCP 和 UDP 9443，证书必须匹配访问地址。
+
+```sh
+./wt-scrcpy -listen :9443 -origin 192.0.2.10:9443 \
   -cert /path/to/fullchain.pem -key /path/to/private.key \
   -token-file access.key
 ```
 
-在 Safari 打开与 `-origin` 完全相同的地址。域名使用小写，省略末尾的斜杠、路径和默认的 `:443`。示例会监听所有网卡，请同时检查 IPv4 和 IPv6 的防火墙规则，或指定私网地址。能访问网关且持有密钥的人可以操控手机。对外开放前请阅读[安全说明](SECURITY.md)。
+Safari 打开启动窗口显示的 HTTPS 网页地址，粘贴 `access.key` 里的密钥。请检查 IPv4 和 IPv6 防火墙规则，限制能访问的客户端。不要开放 ADB 或反代的 HTTP 后端。[安全说明](SECURITY.md#中文安全提示)
 
 ### 让 iPhone 全屏显示
 
@@ -163,7 +173,7 @@ ZIP 按运行 wt-scrcpy 的电脑或服务器选。对照 [SHA256SUMS](https://g
 | Linux 显示 `no permissions` 或 Windows 识别不到手机 | Linux 检查当前用户组的 USB 权限和设备的 udev 规则。Windows 检查厂商提供的 ADB 驱动。详见 [Android USB 配置指南](https://developer.android.com/studio/run/device?hl=zh-cn)。 |
 | macOS 阻止打开启动器 | 核对下载文件后，参考 [Apple 的说明](https://support.apple.com/zh-cn/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac)。也可自行从源码构建。 |
 | 中继已连接，设备端离线 | 查看 APK 或电脑端提示，核对域名、UDP 端口及中继占用情况。详见[排查步骤](docs/relay.zh-CN.md#4-从-iphone-连接)。 |
-| 能打开网页，连接失败 | 填写密钥前先点**使用指南 → 检查连接**。检查访问地址与 `-origin` 是否一致、证书链是否受信任、显示的 UDP 端口是否可达。可先直连网关排除代理干扰。 |
+| 能打开网页，连接失败 | 填写密钥前先点**使用指南 → 检查连接**。检查访问地址与 `-origin` 是否一致、证书链是否受信任、显示的 UDP 地址和端口是否可达。反代需保留原 Host 且不得缓存 `/config`。 |
 | 设备已被占用 | 在另一窗口断开。每个网关同时只允许一位操作者。 |
 | 编码不支持或黑屏 | 试试「自动」或「H.264 + 流畅」。受保护的内容可能无法采集。 |
 | 没有声音 | 连接前打开「同步声音」并解锁手机。点 FPS 看最近 5 秒的信号。如果接近静音，试试安卓版「触控响应测试 → 播放测试音」。有信号时检查浏览器播放、本机音量和蓝牙输出。 |

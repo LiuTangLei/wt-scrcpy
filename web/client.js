@@ -1,23 +1,15 @@
+import { readConfig, connection } from './gateway.js'
 import { t } from './locale.js'
 import { availableDecoders, decoderOffers, names } from './codecs.js'
 import { AudioOutput } from './output.js'
 
-export const networkError = '无法建立 WebTransport 连接，请检查证书和 UDP 端口'
+export const networkError = '无法连接远控通道，请检查网络和 UDP 端口'
 const workerError = '无法启动媒体线程，请刷新页面或更新浏览器'
 
-// The connection check and the media worker both use the same advertised
-// endpoint, transport requirements and (on loopback) certificate pin.
 async function gateway(signal) {
-  const response = await fetch('/config', {cache:'no-store', signal})
-  if (!response.ok) throw new Error('config')
-  const {endpoint, pin, relay} = await response.json()
-  const url = new URL(endpoint)
-  if (url.hostname !== location.hostname || endpoint !== 'https://' + url.host + '/control') throw new Error('endpoint')
-  const options = {requireUnreliable: true, congestionControl: 'low-latency'}
-  if (pin) options.serverCertificateHashes = [{
-    algorithm: 'sha-256', value: Uint8Array.from(atob(pin), c => c.charCodeAt(0)),
-  }]
-  return {endpoint, options, relay}
+  const config = await readConfig(signal)
+  const page = document.documentElement
+  return connection(config, page.dataset.media, page.hasAttribute('data-pinned'))
 }
 
 // Fetch only the public endpoint while the user prepares the connection.
@@ -39,7 +31,7 @@ async function takeGateway(signal) {
   prepared = null
   const remote = next && Date.now() < next.until && await next.request
   signal.throwIfAborted()
-  return remote || gateway(signal)
+  return remote ? {...remote, prepared:true} : gateway(signal)
 }
 
 // Only complete CONNECT. This path has no credentials, never opens a
@@ -49,7 +41,7 @@ export async function probeGateway(signal, onConfig) {
   const {endpoint, options, relay} = await gateway(signal)
   signal.throwIfAborted()
   const begin = performance.now()
-  onConfig(relay, new URL(endpoint).port || '443', Math.round(begin - start))
+  onConfig(relay, new URL(endpoint), Math.round(begin - start))
   const wt = new WebTransport(endpoint, options)
   wt.closed.catch(() => {})
   const close = () => wt.close()

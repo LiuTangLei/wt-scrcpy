@@ -5,7 +5,8 @@ import { createHash, X509Certificate } from 'node:crypto'
 import { createSocket } from 'node:dgram'
 import { once } from 'node:events'
 import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { get } from 'node:https'
+import { get, createServer as createSite } from 'node:https'
+import { request } from 'node:http'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -58,10 +59,12 @@ async function probeAddress(relay) {
 
 export async function run(prepare, test, {network, manualDevice = false, localhost = false, desktop = false} = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'wt-browser-'))
-  const relay = localhost || manualDevice || !!network || process.env.ROUTE === 'relay'
+  const proxied = process.env.ROUTE === 'proxy'
+  const ipv6 = proxied && process.env.IPV6_MEDIA === '1'
+  const relay = proxied || localhost || manualDevice || !!network || process.env.ROUTE === 'relay'
   const read = file => readFileSync(join(dir, file), 'utf8').trim()
   const children = []
-  let browser
+  let browser, site
   try {
     assert(existsSync(jar), 'Pass the path to an unpacked release executable')
     copyFileSync(jar, join(dir, 'expected.jar'))
@@ -74,7 +77,7 @@ export async function run(prepare, test, {network, manualDevice = false, localho
     })
     prepare({generate, encoder, format, dir, codec})
     generate('-i', 'sine=frequency=931:sample_rate=48000:duration=0.6', '-ac', '2', '-c:a', 'aac', '-f', 'adts', 'signal.aac')
-    let token, startDevice, launcher
+    let token, startDevice, restartRelay, launcher
     const start = async args => {
       if (!desktop) execFileSync(binary, ['-check', ...args], {cwd: dir, env})
       const child = spawn(binary, args, {cwd: dir, env, stdio:[desktop ? 'pipe' : 'ignore','ignore','pipe']})
@@ -92,14 +95,16 @@ export async function run(prepare, test, {network, manualDevice = false, localho
     const launch = {channel: process.env.BROWSER_CHANNEL || undefined}
     let trust
     if (relay) {
-      const udp = createSocket('udp4')
-      udp.bind(0, '127.0.0.1')
+      const udp = createSocket(ipv6 ? 'udp6' : 'udp4')
+      udp.bind(0, ipv6 ? '::1' : '127.0.0.1')
       await once(udp, 'listening')
-      const media = '127.0.0.1:' + udp.address().port
-      const listen = network ? '[::1]:' + udp.address().port : media
+      const port = udp.address().port
+      const listen = (network || ipv6 ? '[::1]:' : '127.0.0.1:') + port
       if (network) network.attach(udp)
       else await new Promise(resolve => udp.close(resolve))
-      execFileSync(binary, ['-init-relay', 'relay', '-origin', origin, '-udp-port', media.split(':')[1]], {cwd:dir, env})
+      const init = ['-init-relay', 'relay', '-origin', origin, '-media', ipv6 ? listen : ':' + port]
+      if (proxied) init.push('-proxy')
+      execFileSync(binary, init, {cwd:dir, env})
       token = read('relay/browser.wt-browser').split('\n').at(-1)
       writeFileSync(join(dir, 'test.cnf'), '[req]\ndistinguished_name=dn\nx509_extensions=leaf\n[dn]\n[leaf]\nsubjectAltName=IP:127.0.0.1,DNS:localhost\n')
       execFileSync('openssl', ['req','-x509','-newkey','ec','-pkeyopt','ec_paramgen_curve:prime256v1','-pkeyopt','ec_param_enc:named_curve',
@@ -111,9 +116,40 @@ export async function run(prepare, test, {network, manualDevice = false, localho
         launch.args = ['--ignore-certificate-errors-spki-list=' + createHash('sha256').update(spki).digest('base64')]
         if (localhost) launch.args.push('--host-resolver-rules=MAP localhost 127.0.0.1')
       }
-      trust = {url: 'https://' + host + ':' + media.split(':')[1] + '/control', hash: [...createHash('sha256').update(cert.raw).digest()]}
-      await start([...serve, '-relay', 'relay', '-udp-listen', listen, '-cert', 'test.pem', '-key', 'test.key'])
-      startDevice = () => start(['-connect', 'relay/device.wt-device', '-ca-file', 'test.pem', '-serial', 'wt-test'])
+      const gateway = ['-relay', 'relay', '-udp-listen', listen]
+      const device = ['-connect', 'relay/device.wt-device', '-serial', 'wt-test']
+      if (proxied) {
+        // Terminate only HTTPS here. Use the release's real transport
+        // pins and the private device setup, without injecting trust.
+        const publicHost = new URL(origin).host
+        let backend
+        site = createSite({cert:read('test.pem'), key:read('test.key')}, (req,res) => {
+          assert.equal(req.headers.host, publicHost)
+          if (!backend) return res.destroy()
+          const upstream = request('http://' + backend + req.url, {headers:{host:publicHost}}, response => {
+            res.writeHead(response.statusCode, response.headers)
+            response.pipe(res)
+          })
+          upstream.on('error', () => res.destroy())
+          upstream.end()
+        })
+        site.listen(Number(addr.split(':')[1]),'127.0.0.1')
+        await once(site,'listening')
+        backend = await probeAddress(true)
+        const args = [...gateway, '-listen', backend]
+        let server = await start(args)
+        restartRelay = async () => {
+          const exited = once(server, 'exit')
+          server.kill('SIGTERM')
+          await exited
+          server = await start(args)
+        }
+      } else {
+        trust = {url: 'https://' + host + ':' + port + '/control', hash: [...createHash('sha256').update(cert.raw).digest()]}
+        await start([...serve, ...gateway, '-cert', 'test.pem', '-key', 'test.key'])
+        device.push('-ca-file', 'test.pem')
+      }
+      startDevice = () => start(device)
       if (!manualDevice) await startDevice()
     } else if (desktop) {
       // The Linux launcher can be tested with a private xdg-open.
@@ -146,7 +182,9 @@ export async function run(prepare, test, {network, manualDevice = false, localho
         const data = await json.call(this)
         if (this.url === location.origin + '/config') {
           if (data.endpoint !== url) throw new Error('Unexpected relay endpoint')
-          data.pin = btoa(String.fromCharCode(...hash))
+          if (data.pins !== null) throw new Error('Unexpected direct TLS mode')
+          document.documentElement.setAttribute('data-pinned', '')
+          data.pins = [btoa(String.fromCharCode(...hash))]
         }
         return data
       }
@@ -182,9 +220,11 @@ export async function run(prepare, test, {network, manualDevice = false, localho
         return dest
       }
     })
-    await test({page, origin, language, engine, codec, relay, dir, read, token, errors, startDevice, launcher})
+    await test({page, origin, language, engine, codec, relay, dir, read, token, errors, startDevice, restartRelay, launcher})
   } finally {
     await browser?.close()
+    site?.close()
+    site?.closeAllConnections()
     for (const child of children.reverse()) {
       if (!child.pid || child.exitCode !== null || child.signalCode !== null) continue
       const done = once(child, 'exit')

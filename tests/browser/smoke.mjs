@@ -25,7 +25,7 @@ function generateColors({generate, encoder, format}) {
   }
 }
 
-await run(generateColors, async ({page, origin, language, engine, codec, relay, dir, read, token, errors}) => {
+await run(generateColors, async ({page, origin, language, engine, codec, relay, dir, read, token, errors, restartRelay}) => {
   const checkRestore = codec === 'h264' && engine === 'chromium'
   const checkLock = checkRestore || (engine === 'webkit' && !relay)
   if (checkRestore) {
@@ -167,6 +167,8 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
   await loc('#checkNote[data-state="ok"], #checkNote[data-state="error"]').waitFor()
   assert.equal(await loc('#checkNote').getAttribute('data-state'), 'ok', await loc('#checkNote').textContent())
   assert.match(await loc('#checkPort').textContent(), /^UDP \d+$/)
+  const address = process.env.IPV6_MEDIA === '1' && restartRelay ? '[::1]' : new URL(origin).hostname
+  assert.equal(await loc('#checkHost').textContent(), address)
   assert.match(await loc('#handshake').textContent(), /^\d+ ms$/)
   assert.equal(await loc('#checkRoute').textContent(), relay
     ? language === 'zh' ? '中继配置' : 'Relay config'
@@ -174,6 +176,9 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
   await tap('#guideDialog .close')
   assert(!existsSync(join(dir, 'events')))
   await loc('#token').fill('intentionally-wrong-browser-access-key')
+  // Boot a new process while the user is on the form. The browser
+  // should reach authentication with the new transport identity.
+  if (restartRelay) await restartRelay()
   await click('#submit')
   await loc('#error').waitFor()
   assert.match(await loc('#error').textContent(), language === 'en' ? /Incorrect access key/ : /连接密钥不正确/)

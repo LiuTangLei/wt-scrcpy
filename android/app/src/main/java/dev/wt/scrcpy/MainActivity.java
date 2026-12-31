@@ -144,14 +144,12 @@ public final class MainActivity extends Activity {
             if (!draft[1].isEmpty()) protect();
             host.setText(draft[0]);
             key.setText(draft[1]);
-            ca = draft[2];
-            if (!ca.isEmpty()) trust.setText(R.string.custom_ca);
+            setTrust(draft[2]);
             if (!draft[3].isEmpty()) markImported(true);
         }
         trust.setOnClickListener(v -> {
             if (!ca.isEmpty()) {
-                ca = "";
-                trust.setText(R.string.system_ca);
+                setTrust("");
             } else {
                 new AlertDialog.Builder(this).setMessage(R.string.trust_confirm)
                         .setPositiveButton(R.string.choose, (d,w) -> choose(CERT))
@@ -183,6 +181,16 @@ public final class MainActivity extends Activity {
         super.onDestroy();
     }
 
+    private void setTrust(String value) {
+        ca = value;
+        boolean pinned = RelaySetup.pinned(ca);
+        trust.setVisibility(pinned ? View.GONE : View.VISIBLE);
+        trust.setText(ca.isEmpty() ? R.string.system_ca : R.string.custom_ca);
+        TextView page = findViewById(R.id.pairedPage);
+        page.setText(pinned ? getString(R.string.paired_page, ca.split("\n", 3)[1]) : "");
+        page.setVisibility(pinned ? View.VISIBLE : View.GONE);
+    }
+
     private void markImported(boolean ready) {
         imported = ready;
         load.setText(ready ? R.string.loaded : R.string.load_key);
@@ -200,9 +208,10 @@ public final class MainActivity extends Activity {
                 error.setVisibility(View.GONE);
                 fileRequest++;
                 startAfterGrant = false;
-                if (imported) {
+                if (imported || field == host && RelaySetup.pinned(ca)) {
                     markImported(false);
                     if (field == host) {
+                        setTrust("");
                         key.setText("");
                         warning(R.string.removed);
                     }
@@ -314,8 +323,7 @@ public final class MainActivity extends Activity {
         key.setText("");
         if (clearHost) host.setText("");
         key.clearFocus();
-        ca = "";
-        trust.setText(R.string.system_ca);
+        setTrust("");
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
         getWindow().getInsetsController().hide(WindowInsets.Type.ime());
     }
@@ -380,7 +388,7 @@ public final class MainActivity extends Activity {
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
                 byte[] buf = new byte[1024];
                 for (int n; in != null && (n = in.read(buf)) != -1;) {
-                    if (out.size() + n > (request == DEVICE ? 1024 : 32768)) throw new IOException("Oversize file");
+                    if (out.size() + n > (request == DEVICE ? 2048 : 32768)) throw new IOException("Oversize file");
                     out.write(buf, 0, n);
                 }
                 String value = out.toString(StandardCharsets.US_ASCII.name());
@@ -390,8 +398,7 @@ public final class MainActivity extends Activity {
                         importDevice(value);
                     } else if (request == CERT && value.trim().startsWith("-----BEGIN CERTIFICATE-----")) {
                         warning(0);
-                        ca = value.trim();
-                        trust.setText(R.string.custom_ca);
+                        setTrust(value.trim());
                     } else {
                         warning(R.string.bad_ca);
                     }
@@ -407,7 +414,7 @@ public final class MainActivity extends Activity {
     private void pasteSetup(ClipData clip) {
         // Only accept text already present in a single item. Never open a clipboard URI.
         CharSequence text = clip != null && clip.getItemCount() == 1 ? clip.getItemAt(0).getText() : null;
-        if (text == null || text.length() > 1024) {
+        if (text == null || text.length() > 2048) {
             warning(R.string.bad_setup);
             return;
         }
@@ -425,8 +432,10 @@ public final class MainActivity extends Activity {
         warning(0);
         protect();
         markImported(false);
+        setTrust("");
         host.setText(parts[0]);
         key.setText(parts[1]);
+        setTrust(parts[2]);
         markImported(true);
         findViewById(R.id.page).requestFocus();
         getWindow().getInsetsController().hide(WindowInsets.Type.ime());

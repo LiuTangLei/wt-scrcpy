@@ -22,6 +22,7 @@
   <link rel="modulepreload" href="./locale.js">
   <link rel="modulepreload" href="./codecs.js">
   <link rel="modulepreload" href="./client.js">
+  <link rel="modulepreload" href="./gateway.js">
   <link rel="modulepreload" href="./output.js">
   <link rel="modulepreload" href="./playout.js">
   <link rel="modulepreload" href="./insights.js">
@@ -442,7 +443,7 @@
       <div><h3>网络自检</h3><button id="runCheck" aria-controls="checkTimes checkNote">检查连接</button></div>
       <dl id="checkTimes" hidden>
         <dt id="checkRoute"></dt><dd id="configTime"></dd>
-        <dt id="checkPort"></dt><dd id="handshake"></dd>
+        <dt><span id="checkPort"></span><small id="checkHost" dir="ltr"></small></dt><dd id="handshake"></dd>
       </dl>
       <p id="checkNote" role="status">检查网页配置和 WebTransport。无需密钥，不会启动投屏。</p>
     </section>
@@ -466,7 +467,7 @@
     <p>连接前开启“同步声音”。点帧率查看近 5 秒的音频信号。有信号时请检查本机音量和蓝牙输出。如果接近静音，在安卓版 wt-scrcpy 的「触控响应测试」里点「播放测试音」。部分应用会限制声音采集。</p>
     <p>开启设备声音时，部分手机会停止本机播放。</p>
     <h3>连接要求</h3>
-    <p>建议使用 Safari 26.4、Chrome 159 或更新版本。外网连接需要可信 HTTPS 证书，且 TCP、UDP 端口均可达。</p>
+    <p>建议使用 Safari 26.4、Chrome 159 或更新版本。远程访问需通过可信 HTTPS 打开网页。画面、声音和操作另走 UDP。</p>
   </dialog>
 </body>
 </html>

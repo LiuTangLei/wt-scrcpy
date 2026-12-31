@@ -453,7 +453,7 @@ async function importSetup(source) {
     if (id !== importID) return
     const parts = data.replaceAll('\r\n','\n').replace(/\n$/, '').split('\n')
     if (parts.length !== 3 || parts[0] !== 'wt-scrcpy browser' || !/^[!-~]{32,256}$/.test(parts[2])) return fail(invalid)
-    if (parts[1] !== location.origin) return fail('此配置属于另一个网址。请核对域名和端口。')
+    if (parts[1] !== location.origin) return fail('此配置属于另一个网址。请核对 IP 或域名和网页端口。')
     // A slow cloud file can finish after a tap on the eye button.
     maskKey()
     token.value = parts[2]
@@ -859,10 +859,11 @@ $('runCheck').onclick = async () => {
   const showCheck = () => $('networkCheck').scrollIntoView({block: 'center'})
   showCheck()
   try {
-    const result = await probeGateway(abort.signal, (relay, port, elapsed) => {
+    const result = await probeGateway(abort.signal, (relay, media, elapsed) => {
       $('checkRoute').textContent = t(relay ? '中继配置' : '网关配置')
       $('configTime').textContent = elapsed + ' ms'
-      $('checkPort').textContent = 'UDP ' + port
+      $('checkPort').textContent = 'UDP ' + (media.port || '443')
+      $('checkHost').textContent = media.hostname
       $('handshake').textContent = '…'
       times.hidden = false
       note.textContent = t('正在建立 WebTransport 连接…')
@@ -875,8 +876,8 @@ $('runCheck').onclick = async () => {
     if (!guide.open) return
     $('handshake').textContent = '–'
     note.dataset.state = 'error'
-    note.textContent = t(times.hidden ? '无法读取网关配置。请检查 /config 是否由同一域名转发到网关。' :
-      '握手失败。请检查上面的 UDP 端口、证书和网页来源，也可以换网络再试。')
+    note.textContent = t(times.hidden ? '无法读取网关配置。请检查网页和 /config 是否转发到同一网关，刷新后重试。' :
+      '网页已连通。请检查上面的 UDP 地址能否直达中继或网关，以及反代是否缓存了 /config。')
   } finally {
     clearTimeout(timeout)
     guide.removeEventListener('close', cancel)

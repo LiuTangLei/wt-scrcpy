@@ -49,6 +49,7 @@ assets.go
 capture/scrcpy-5.2.patch
 codec.go
 codec_test.go
+deploy/Caddyfile
 deploy/compose.yaml
 deploy/install-relay.sh
 deploy/nginx-https.conf
@@ -56,7 +57,6 @@ deploy/nginx-stream.conf
 deploy/relay.Dockerfile
 deploy/relay.Dockerfile.dockerignore
 deploy/transfer.sh
-deploy/wt-scrcpy-auto.service
 deploy/wt-scrcpy.service
 device.go
 dial.go
@@ -126,9 +126,12 @@ tests/browser/package.json
 tests/browser/passkey.mjs
 tests/browser/sequence.mjs
 tests/browser/smoke.mjs
+tests/gateway.test.mjs
 tests/gestures.test.mjs
 tests/health.test.mjs
 tests/player.test.mjs
+transport_tls.go
+transport_tls_test.go
 version.go
 web/access.js
 web/app.js
@@ -136,6 +139,7 @@ web/audio.js
 web/client.js
 web/coast.svg
 web/codecs.js
+web/gateway.js
 web/gestures.js
 web/health.js
 web/icon.png

@@ -8,7 +8,7 @@ def pin = { name -> (pins =~ /(?m)^\s*($name)\s*=\s*"([^"]+)"/)[0][2] }
 def nativeDir = layout.buildDirectory.dir('generated/wt')
 def prepareNative = tasks.register('prepareGateway', Exec) {
     inputs.files(fileTree(repo) {
-        include '*.go', '*.c', '*.h', 'go.mod', 'go.sum', 'scripts/android.py', 'scripts/release.py', 'deploy/nginx-https.conf', 'web/*', 'capture/*', 'licenses/*', 'NOTICE', 'LICENSE'
+        include '*.go', '*.c', '*.h', 'go.mod', 'go.sum', 'scripts/android.py', 'scripts/release.py', 'web/*', 'capture/*', 'licenses/*', 'NOTICE', 'LICENSE'
         include 'scripts/source-files.txt', 'android/app/src/main/**', 'android/app/build.gradle', 'android/settings.gradle', 'android/gradle.properties'
         exclude '*_test.go'
     })
@@ -31,7 +31,7 @@ android {
         applicationId = 'dev.wt.scrcpy'
         minSdk = 30
         targetSdk = 37
-        versionCode = 5
+        versionCode = 6
         versionName = pin('appVersion')
         buildConfigField 'String', 'SERVER_SHA256', '"' + pin('serverSHA256') + '"'
         buildConfigField 'String', 'SCRCPY_VERSION', '"' + pin('scrcpyVersion') + '"'

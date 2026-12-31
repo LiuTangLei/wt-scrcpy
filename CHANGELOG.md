@@ -1,5 +1,20 @@
 # Release notes
 
+## v0.5.0
+
+[Downloads](README.md#downloads) · [中文下载](README.zh-CN.md#下载) · [Relay setup](docs/relay.md) · [中继部署](docs/relay.zh-CN.md)
+
+**Keep your HTTPS site and certificate manager.** Proxy the site to `http://127.0.0.1:8787` and route UDP 8443 separately. The relay and USB gateway work with Nginx, Caddy or your preferred HTTPS front end. The proxy keeps the website key. Direct HTTPS is available with your own `-cert` and `-key`.
+
+- Use a domain, IPv4 or IPv6 address for the site. Advertise a separate media domain, IP or port with `-media`. Change the local UDP listener independently with `-udp-listen`.
+- Install the Linux backend with `sudo sh deploy/install-relay.sh phone.example.com`. It leaves the site, certificates and firewall alone. The [guide](docs/relay.md) includes proxy, manual and Docker examples.
+- Identify the actual UDP destination in **Guide → Run test** before entering a key. The browser checks the endpoint and trust mode against the page. A process restart during setup can refresh changed transport pins before authentication.
+- Pair the Android app or desktop USB host with the complete `device.wt-device` file. The device uses the paired relay identity for this connection only. The operator imports `browser.wt-browser`. The signing file `transport.key` stays on the relay.
+
+**Deployment changes** — This version removes built-in ACME and the old installer options. Use [the upgrade instructions](docs/relay.md#upgrades-rotation-and-shutdown) before replacing a running relay. Moving to proxy mode requires fresh files, a private HTTP upstream and updated clients. Back up your configuration first. With direct HTTPS, specify both certificate paths explicitly. Local USB startup is unchanged.
+
+[Previous release](https://github.com/LiuTangLei/wt-scrcpy/releases/tag/v0.4.0)
+
 ## v0.4.0
 
 [Downloads and setup](README.md#downloads) · [中文说明](README.zh-CN.md) · [Remote access](docs/relay.md) · [家宽中继](docs/relay.zh-CN.md)

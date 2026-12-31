@@ -35,14 +35,17 @@ func browserPage(host string, headers http.Header) string {
 
 // No device-side listener. QUIC keepalives maintain the NAT binding even
 // while idle, and no capture starts until an authenticated operator arrives.
-func runDevice(ctx context.Context, origin, key string, start mirrorStarter, roots *x509.CertPool, state func(string), retry *deviceRetry) error {
+func runDevice(ctx context.Context, device access, start mirrorStarter, roots *x509.CertPool, state func(string), retry *deviceRetry) error {
+	origin, key := device.origin, device.key
 	if !validOrigin(origin) || !validKey(key) {
 		return errEndpoint
 	}
 	u, _ := url.Parse(origin)
-	port := u.Port()
-	if port == "" {
-		port = "443"
+	port := httpsPort(u.Host)
+	pageHost := u.Hostname()
+	if device.page != "" {
+		web, _ := url.Parse(device.page)
+		pageHost = web.Hostname()
 	}
 	var lastAddr netip.Addr
 	// The dialer is used serially, once per waiting session.
@@ -83,8 +86,8 @@ func runDevice(ctx context.Context, origin, key string, start mirrorStarter, roo
 		if err == nil {
 			delay = time.Second
 			lastAddr = conn.RemoteAddr().(*net.UDPAddr).AddrPort().Addr().Unmap()
-			page := browserPage(u.Hostname(), resp.Header)
-			if page == "" {
+			page := browserPage(pageHost, resp.Header)
+			if page == "" || device.page != "" && device.page != page {
 				s.CloseWithError(400, "invalid web port")
 				return errEndpoint
 			}

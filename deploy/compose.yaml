@@ -1,4 +1,4 @@
-# Use the Linux ZIP matching the Docker host. Nginx runs on the host.
+# Use the Linux ZIP matching the Docker host. Run your HTTPS proxy on the host.
 services:
   relay:
     build:

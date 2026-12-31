@@ -1,4 +1,5 @@
 import { supportsAAC } from './audio.js'
+import { readConfig, connection } from './gateway.js'
 import { Player } from './media.js'
 import { PictureGuard, LinkHistory, Cadence, targetReader, MotionRun, counters, frameRates, sourceRate, adjustmentLabels } from './health.js'
 
@@ -14,7 +15,7 @@ const failures = {
   503: '无法启动屏幕采集，请检查手机连接和控制授权',
   504: '中继已连接，设备端离线。请检查手机或电脑上的连接状态',
 }
-const networkError = '无法建立 WebTransport 连接，请检查证书和 UDP 端口'
+const networkError = '无法连接远控通道，请检查网络和 UDP 端口'
 
 // Presses and lifts extend the movement layout with their action and
 // position in the reliable stream. A delayed copy keeps its deadline.
@@ -215,15 +216,34 @@ class Link {
     if (!this.closed) this.port.postMessage(message)
   }
 
-  async start({endpoint, options, token, session, quality, fps, decoders}) {
+  async dial(endpoint, options) {
+    const wt = this.wt = new WebTransport(endpoint, options)
+    wt.closed.catch(() => {})
+    await wt.ready
+    return wt
+  }
+
+  async start({endpoint, options, prepared, token, session, quality, fps, decoders}) {
     try {
-      const wt = this.wt = new WebTransport(endpoint, options)
+      let wt
+      try {
+        wt = await this.dial(endpoint, options)
+      } catch (error) {
+        // A restart while the form is open invalidates a preloaded leaf.
+        // Retry only a failed handshake with a changed pin, before opening
+        // streams or sending any credentials. Keep the original deadline.
+        const hashes = options.serverCertificateHashes
+        if (this.closed || !prepared || !hashes) throw error
+        const config = await readConfig(AbortSignal.timeout(3000))
+        const fresh = connection(config, new URL(endpoint).host, true)
+        if (this.closed || hashes.some(h => config.pins.includes(btoa(String.fromCharCode(...h.value))))) throw error
+        wt = await this.dial(endpoint, fresh.options)
+      }
+      if (this.closed) return
       wt.closed.then(
         ({closeCode}) => this.fail(failures[closeCode] || '会话已中断', ![400, 401, 409, 410, 415, 422].includes(closeCode), closeCode === 415 || closeCode === 422),
         () => this.fail(networkError, true),
       )
-      await wt.ready
-      if (this.closed) return
       this.startup.transportMs = Math.round(performance.now() - this.began)
       this.post({op:'status', value:'正在验证密钥'})
       const [stream, input] = await Promise.all([wt.createBidirectionalStream(), wt.createUnidirectionalStream()])

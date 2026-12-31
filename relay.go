@@ -92,7 +92,7 @@ func (g *gateway) acceptDevice(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	defer r.occupied.Store(false)
-	w.Header().Set(webPortHeader, g.webPort())
+	w.Header().Set(webPortHeader, httpsPort(g.host))
 	s, err := g.transport.Upgrade(w, req)
 	if err != nil {
 		http.Error(w, "WebTransport required", http.StatusBadRequest)

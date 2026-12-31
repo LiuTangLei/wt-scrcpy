@@ -75,9 +75,11 @@ func checkMirrorLifecycle(t *testing.T, end string, reverse bool) {
 		defer stopDevice()
 		key, start := newToken(), g.startMirror
 		g.startMirror = nil
-		g.origin, g.pin, g.relay = "https://"+addr, "", newRelay(key)
+		g.origin, g.pinned, g.relay = "https://"+addr, nil, newRelay(key)
 		done := make(chan error, 1)
-		go func() { done <- runDevice(deviceCtx, "https://"+addr, key, start, roots, func(string) {}, &retry) }()
+		go func() {
+			done <- runDevice(deviceCtx, access{origin: "https://" + addr, key: key}, start, roots, func(string) {}, &retry)
+		}()
 		defer func() {
 			cancel()
 			select {

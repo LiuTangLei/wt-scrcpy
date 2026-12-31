@@ -35,7 +35,6 @@ import "C"
 
 import (
 	"context"
-	"crypto/x509"
 	"errors"
 	"net"
 	"os"
@@ -131,16 +130,31 @@ func Java_dev_wt_scrcpy_Bridge_run(env *C.JNIEnv, self C.jobject, id C.jlong, ho
 		}
 		return m, nil
 	}
-	var roots *x509.CertPool
-	if pem := text(ca); pem != "" {
-		roots = x509.NewCertPool()
-		if !roots.AppendCertsFromPEM([]byte(pem)) {
+	// A manually entered IPv6 address may use expanded groups. Match
+	// the canonical Origin that the relay and browser compare.
+	origin, err := normalizeAddress(text(host))
+	if err != nil {
+		state("endpoint")
+		return
+	}
+	device := access{origin: origin, key: text(key)}
+	var bundle []byte
+	if trust := text(ca); strings.HasPrefix(trust, proxyHeader+"\n") {
+		device.page, device.issuer, err = proxyTrust(trust)
+		if err != nil {
 			state("certificate")
 			return
 		}
+	} else if trust != "" {
+		bundle = []byte(trust)
+	}
+	roots, err := device.roots(bundle)
+	if err != nil {
+		state("certificate")
+		return
 	}
 	task := cgo.Handle(id).Value().(*mobileRun)
-	err := runDevice(task.ctx, text(host), text(key), start, roots, state, &task.retry)
+	err = runDevice(task.ctx, device, start, roots, state, &task.retry)
 	switch err {
 	case nil:
 	case errDeviceKey:

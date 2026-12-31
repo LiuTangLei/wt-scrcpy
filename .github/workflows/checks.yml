@@ -128,5 +128,7 @@ jobs:
             node tests/browser/desktop.mjs "$RUNNER_TEMP"/package/*/wt-scrcpy
             node tests/browser/passkey.mjs "$RUNNER_TEMP"/package/*/wt-scrcpy
             CODEC=av1
+          else
+            export IPV6_MEDIA=1
           fi
-          ROUTE=relay node tests/browser/smoke.mjs "$RUNNER_TEMP"/package/*/wt-scrcpy
+          ROUTE=proxy node tests/browser/smoke.mjs "$RUNNER_TEMP"/package/*/wt-scrcpy

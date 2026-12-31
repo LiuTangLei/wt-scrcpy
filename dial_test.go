@@ -41,7 +41,7 @@ func TestRetryWhileDialing(t *testing.T) {
 	retry := new(deviceRetry)
 	done := make(chan error, 1)
 	go func() {
-		done <- runDevice(ctx, "https://"+sink.LocalAddr().String(), newToken(), nil, nil, func(string) {}, retry)
+		done <- runDevice(ctx, access{origin: "https://" + sink.LocalAddr().String(), key: newToken()}, nil, nil, func(string) {}, retry)
 	}()
 	deadline, _ := ctx.Deadline()
 	if err := sink.SetReadDeadline(deadline); err != nil {

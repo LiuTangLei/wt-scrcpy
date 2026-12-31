@@ -13,7 +13,7 @@ import (
 func TestRelaySetup(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "private relay")
 	const host = "phone.example.org"
-	c := config{initDir: dir, origin: "https://" + host, udpPort: "9443"}
+	c := config{initDir: dir, origin: "https://" + host, media: ":9443"}
 	if err := run(t.Context(), c); err != nil {
 		t.Fatal(err)
 	}
@@ -41,17 +41,14 @@ func TestRelaySetup(t *testing.T) {
 	if _, err := readAccess(dfile, true); err == nil {
 		t.Fatal("device file accepted on browser path")
 	}
-	body, err := os.ReadFile(filepath.Join(dir, "nginx.conf"))
-	if err != nil || !strings.Contains(string(body), "server_name "+host+";") || !strings.Contains(string(body), "proxy_ssl_name "+host+";") || strings.Contains(string(body), device.key) || strings.Contains(string(body), browser.key) {
-		t.Fatal("incorrect Nginx setup")
-	}
 	var g gateway
-	cfg := config{relayDir: dir}
-	if err := g.loadRelay(&cfg); err != nil || cfg.origin != c.origin || cfg.udpListen != "0.0.0.0:9443" || g.tokenHash != sha256.Sum256([]byte(browser.key)) || g.relay.keyHash != sha256.Sum256([]byte(device.key)) {
+	cfg := config{relayDir: dir, udpListen: "127.0.0.1:9543"}
+	if err := g.loadRelay(&cfg); err != nil || cfg.origin != c.origin || cfg.media != device.origin || g.tokenHash != sha256.Sum256([]byte(browser.key)) || g.relay.keyHash != sha256.Sum256([]byte(device.key)) {
 		t.Fatal("failed to provision split relay", err)
 	}
-	if g.loadRelay(&config{relayDir: dir, autoCert: true}) == nil || g.loadRelay(&config{relayDir: dir, udpListen: "127.0.0.1:9543"}) == nil {
-		t.Error("inconsistent listener ports")
+	cfg.setUDPListener()
+	if cfg.udpListen != "127.0.0.1:9543" || cfg.proxy {
+		t.Fatal("public port should not override a local UDP mapping")
 	}
 	for _, data := range []string{device.origin + "\n" + browser.key, "https://other.example.com\n" + device.key, device.key, device.origin + "\n" + device.key + "\nextra", strings.Repeat("x", 1025)} {
 		if err := os.WriteFile(dfile, []byte(data), 0600); err != nil {
@@ -64,57 +61,14 @@ func TestRelaySetup(t *testing.T) {
 	}
 }
 
-func TestAutoCertificateOffline(t *testing.T) {
-	t.Setenv("STATE_DIRECTORY", "")
-	dir := filepath.Join(t.TempDir(), "relay")
-	const host = "wt.example.org"
-	if err := run(t.Context(), config{initDir: dir, origin: "https://" + host}); err != nil {
-		t.Fatal(err)
-	}
-	c := config{relayDir: dir, check: true, autoCert: true}
-	if err := run(t.Context(), c); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "acme")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("offline check touched certificate cache")
-	}
-	var g gateway
-	if err := g.loadRelay(&c); err != nil {
-		t.Fatal(err)
-	}
-	if g.manager.HostPolicy(t.Context(), host) != nil || g.manager.HostPolicy(t.Context(), "other.example.org") == nil {
-		t.Fatal("certificate request not restricted to selected host")
-	}
-}
-
-func TestCertificateStateDirectory(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "relay")
-	if err := run(t.Context(), config{initDir: dir, origin: "https://wt.example.org"}); err != nil {
-		t.Fatal(err)
-	}
-	state := t.TempDir()
-	t.Setenv("STATE_DIRECTORY", state)
-	var g gateway
-	if err := g.loadRelay(&config{relayDir: dir, autoCert: true}); err != nil {
-		t.Fatal(err)
-	}
-	entries, err := os.ReadDir(filepath.Join(state, "acme"))
-	if err != nil || len(entries) != 0 {
-		t.Fatalf("cache preparation: %v %v", entries, err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "acme")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("wrote into the credentials instead of state directory")
-	}
-	t.Setenv("STATE_DIRECTORY", filepath.Join(dir, deviceSetup))
-	if err := g.loadRelay(&config{relayDir: dir, autoCert: true}); err == nil {
-		t.Fatal("accepted unusable cache")
-	}
-}
-
 func TestAndroidRelaySetup(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "relay")
 	const host = "https://phone.example.org"
-	if err := run(t.Context(), config{initDir: dir, origin: host, udpPort: "8443"}); err != nil {
+	if err := run(t.Context(), config{initDir: dir, origin: host, media: ":8443"}); err != nil {
+		t.Fatal(err)
+	}
+	proxyDir := filepath.Join(t.TempDir(), "proxy")
+	if err := run(t.Context(), config{initDir: proxyDir, origin: "192.0.2.34:2443", proxy: true, media: "[2001:db8::1]:9443"}); err != nil {
 		t.Fatal(err)
 	}
 	runAndroidCheck(t, "RelaySetup.java", `package dev.wt.scrcpy;
@@ -128,9 +82,16 @@ class Check {
         String[] parts = RelaySetup.device(device.replace("\n","\r\n"));
         if (!parts[0].equals("https://phone.example.org:8443")
                 || !RelaySetup.endpoint("PHONE。Example.org：443/").equals("https://phone.example.org")
+                || !RelaySetup.endpoint("2001:DB8::5/").equals("https://[2001:db8::5]")
                 || !RelaySetup.endpoint("[::1]:8443").equals("https://[::1]:8443"))
             throw new AssertionError("wrong endpoint");
-        for (String value : new String[] {browser, parts[1], device + "\n", device + " ",
+        String proxy = Files.readString(Path.of(paths[2]));
+        String[] paired = RelaySetup.device(proxy.replace("\n","\r\n"));
+        if (!paired[0].equals("https://[2001:db8::1]:9443") || !RelaySetup.pinned(paired[2])
+                || !paired[2].contains("https://192.0.2.34:2443") || !parts[2].isEmpty())
+            throw new AssertionError("proxy setup lost its identity");
+        for (String value : new String[] {proxy.replaceFirst("https:", "http:"),proxy.replace("wt-scrcpy proxy","browser"),
+                proxy.replace(proxy.split("\n")[2],"NONE"),proxy+"x",browser, parts[1], device + "\n", device + " ",
                 "https://phone.example.org\nshort", device.replace("https:", "http:"),
                 device.replace("8443", "08443"), device.replace("8443", "0"),
                 device.replace("8443", "70000"), device.replace("8443", "8443/path"),
@@ -142,10 +103,24 @@ class Check {
         }
     }
 }
-`, filepath.Join(dir, deviceSetup), filepath.Join(dir, browserSetup))
+`, filepath.Join(dir, deviceSetup), filepath.Join(dir, browserSetup), filepath.Join(proxyDir, deviceSetup))
 }
 
 func TestSetupOrigins(t *testing.T) {
+	for input, want := range map[string]string{
+		"phone.Example.COM:443/":   "https://phone.example.com",
+		"https://192.0.2.45:9443/": "https://192.0.2.45:9443", "10.0.0.1": "https://10.0.0.1",
+		"2001:db8::c": "https://[2001:db8::c]", "[2001:DB8:0:0::C]:9443": "https://[2001:db8::c]:9443",
+	} {
+		if got, err := normalizeAddress(input); err != nil || got != want {
+			t.Errorf("normalizeAddress(%q) = %q, %v", input, got, err)
+		}
+	}
+	for _, bad := range []string{"http://example.com", "127.1", "::ffff:192.0.2.1", "0x7f.1", "1.2.3.256", "0127.0.0.1", "host:0", "example.com/path", "https://user@example.com", "example.com?", "user.com#foo", "host//", "[2001:db8::1%zone]", "dns\nname", "https://[name]", "https://1", "://bad", ""} {
+		if got, err := normalizeAddress(bad); err == nil {
+			t.Errorf("accepted %q as %q", bad, got)
+		}
+	}
 	for _, s := range []string{"https://phone.example.org", "https://[2001:db8::1]:8443", "https://[::1]", "https://127.0.0.1:8000"} {
 		if !validOrigin(s) {
 			t.Error("rejected origin", s)

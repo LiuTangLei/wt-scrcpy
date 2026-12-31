@@ -17,7 +17,7 @@ go build -trimpath -o wt-scrcpy .
 
 Go integration tests use ephemeral loopback sockets and in-memory device transports. They need no phone. With `JAVA_HOME` set to your JDK, `TestAndroidCaptureOptions` also checks every gateway preset against the Java allowlist in the Android app. Android CI runs this check with JDK 21. The Node tests cover capability negotiation, media framing, stale frames, browser scheduling and audio isolation.
 
-The relay tests join a real browser-side WebTransport client to a second outbound client through the loopback relay. See the [relay guide](docs/relay.md) for Nginx and the [Android build guide](docs/android.md) for the optional APK. For relay reports include whether the ports are shared or split and which endpoint is offline. Omit the domain, identifiers, access keys and setup files.
+The relay tests join a real browser-side WebTransport client to a second outbound client through the loopback relay. See the [relay guide](docs/relay.md) for the HTTP and UDP paths and the [Android build guide](docs/android.md) for the optional APK. For relay reports include whether the ports are shared or split and which endpoint is offline. Omit the domain, identifiers, access keys and setup files.
 
 ## Browser tests
 
@@ -30,8 +30,8 @@ tests/browser/node_modules/.bin/playwright-core install --only-shell chromium we
 python3 scripts/release.py --target darwin-arm64
 unzip -q dist/*-darwin-arm64.zip -d local/test
 BROWSER=webkit CODEC=h265 LANG_TEST=zh node tests/browser/smoke.mjs local/test/*/wt-scrcpy
-ROUTE=relay BROWSER=webkit CODEC=h265 LANG_TEST=zh node tests/browser/smoke.mjs local/test/*/wt-scrcpy
-ROUTE=relay BROWSER=chromium CODEC=av1 LANG_TEST=en node tests/browser/smoke.mjs local/test/*/wt-scrcpy
+ROUTE=proxy IPV6_MEDIA=1 BROWSER=webkit CODEC=h265 LANG_TEST=zh node tests/browser/smoke.mjs local/test/*/wt-scrcpy
+ROUTE=proxy BROWSER=chromium CODEC=av1 LANG_TEST=en node tests/browser/smoke.mjs local/test/*/wt-scrcpy
 ROUTE=relay BROWSER=webkit LANG_TEST=zh node tests/browser/auto.mjs local/test/*/wt-scrcpy
 ROUTE=relay BROWSER=webkit CODEC=h264 node tests/browser/arrival.mjs local/test/*/wt-scrcpy
 BROWSER_CHANNEL=chrome CODEC=h264 node tests/browser/desktop.mjs local/test/*/wt-scrcpy
@@ -42,7 +42,7 @@ The arrival test starts the device after the operator and checks cancellation. T
 
 The automatic selection test makes the preferred encoder fail before its codec tag, after its stream header and during the actual WebCodecs configuration check. It verifies manual selection, a fast retry, the next supported codec, the explicit FPS request and AAC playback. WebKit uses HEVC and AVC. Chromium uses AV1 and AVC.
 
-Relay tests require OpenSSL. The test harness starts the packaged relay and a second packaged process as the outbound USB host, with separate HTTPS and WebTransport ports. Both browsers pin the temporary loopback certificate for WebTransport. For the page itself, Chromium uses a temporary public key pin. WebKit loads the page through a test route that fetches GET requests from this loopback origin with Node HTTPS and the temporary certificate. The local gateway may also log a rejected TLS connection from WebKit during navigation. No system trust settings are changed.
+Relay tests require OpenSSL. The test harness starts the packaged relay and a second packaged process as the outbound USB host, with separate HTTPS and WebTransport ports. In `ROUTE=relay` both browsers pin the temporary loopback certificate for WebTransport in the test harness. With `ROUTE=proxy` only the test web front end receives that certificate. The production code supplies WebTransport pins and authenticates the device file. The smoke test restarts the relay after the page loads and before authentication. `IPV6_MEDIA=1` places UDP on IPv6 loopback while serving the page on IPv4. For the page itself, Chromium uses a temporary public key pin. WebKit loads the page through a test route that fetches GET requests from this loopback origin with Node HTTPS and the temporary certificate. The local gateway may also log a rejected TLS connection from WebKit during navigation. No system trust settings are changed.
 
 With Chrome 159 or later installed, set `BROWSER=chromium BROWSER_CHANNEL=chrome CODEC=h264`. [Media codec availability](https://playwright.dev/docs/browsers#media-codecs) varies by platform. Use macOS WebKit for HEVC. Linux may require Playwright's documented OS dependencies.
 

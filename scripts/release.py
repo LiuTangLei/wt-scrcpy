@@ -90,7 +90,7 @@ def android_source_digest(names, read):
         if name.endswith("_test.go"):
             continue
         if (name.startswith(("android/", "capture/", "licenses/", "web/")) or
-                name in ("go.mod", "go.sum", "LICENSE", "NOTICE", "scripts/android.py", "scripts/release.py", "deploy/nginx-https.conf") or
+                name in ("go.mod", "go.sum", "LICENSE", "NOTICE", "scripts/android.py", "scripts/release.py") or
                 ("/" not in name and name.endswith((".go", ".h", ".c")))):
             records.append(f"{sha256(read(name))}  {name}\n")
     return sha256("".join(records).encode("ascii"))

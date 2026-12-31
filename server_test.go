@@ -25,6 +25,14 @@ import (
 	wt "github.com/quic-go/webtransport-go"
 )
 
+func localCertificate() (tls.Certificate, error) {
+	leaf, err := (&pinnedTransport{host: "127.0.0.1"}).leaf(time.Now())
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	return *leaf, nil
+}
+
 func clientPrefix(t *testing.T, page []byte) string {
 	t.Helper()
 	_, src, ok := strings.Cut(string(page), `<script type="module" src="`)
@@ -38,7 +46,7 @@ func clientPrefix(t *testing.T, page []byte) string {
 func TestEmbeddedClient(t *testing.T) {
 	client := func(endpoint string) (*http.ServeMux, string) {
 		mux := http.NewServeMux()
-		if err := registerAssets(mux, endpoint, false); err != nil {
+		if err := (&gateway{udpHost: endpoint}).registerAssets(mux); err != nil {
 			t.Fatal(err)
 		}
 		page := httptest.NewRecorder()
@@ -57,6 +65,7 @@ func TestEmbeddedClient(t *testing.T) {
 		url := prefix + file
 		if file == "index.html" {
 			url = "/"
+			want = bytes.Replace(want, []byte("<html "), []byte(`<html data-media="phone.example.com" `), 1)
 			want = bytes.ReplaceAll(want, []byte(`="./`), []byte(`="`+prefix))
 		} else if file == "icon.png" {
 			url = "/icon.png"
@@ -186,13 +195,13 @@ func TestHTTPSAndWebTransport(t *testing.T) {
 		return path
 	}
 	token := strings.Repeat("Z", 40)
-	c := config{listen: addr, origin: "https://" + addr,
+	c := config{listen: addr, origin: "https://" + addr, media: "https://" + addr,
 		cert:      write("server.crt", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leaf.Certificate[0]})),
 		key:       write("server.key", pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})),
 		tokenFile: write("access", []byte(token+"\n"))}
 	t.Run("private relay check without a listener", func(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "relay")
-		if err := run(t.Context(), config{initDir: dir, origin: c.origin, udpPort: "8443"}); err != nil {
+		if err := run(t.Context(), config{initDir: dir, origin: c.origin, media: ":8443"}); err != nil {
 			t.Fatal(err)
 		}
 		if err := run(t.Context(), config{relayDir: dir, cert: c.cert, key: c.key, check: true, listen: addr}); err != nil {
@@ -231,7 +240,7 @@ func TestHTTPSAndWebTransport(t *testing.T) {
 	}
 	b, err := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if err != nil || resp.StatusCode != 200 || bytes.Contains(b, []byte(token)) || !bytes.Contains(b, []byte(`"pin":""`)) || !bytes.Contains(b, []byte(c.origin+"/control")) || resp.Header.Get("Alt-Svc") == "" {
+	if err != nil || resp.StatusCode != 200 || bytes.Contains(b, []byte(token)) || !bytes.Contains(b, []byte(`"pins":null`)) || !bytes.Contains(b, []byte(c.origin+"/control")) || resp.Header.Get("Alt-Svc") == "" {
 		t.Fatal("unexpected public configuration")
 	}
 	if resp.Header.Get("Cache-Control") != "no-store" {
