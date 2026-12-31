@@ -145,7 +145,7 @@ class Link {
         if (this.target) {
           this.checkTarget(performance.now())
           if (this.target.invalid) return
-          if (message.type === 'down') this.target.waiting = true
+          if (message.type === 'down') this.target.waiting = message.id
         }
         if (message.type !== 'quality') message.untilUs = this.deadline(data.at - performance.timeOrigin)
       }
@@ -281,6 +281,10 @@ class Link {
           // Read the queued media once we know which codecs can replace a
           // rejected configuration. This requires no extra round trip.
           this.player.listen(this.wt).catch(() => this.streamEnded())
+        }
+        if (msg.type === 'expired' && this.target?.waiting && msg.id === this.target.waiting) {
+          this.target.waiting = false
+          this.post({op:'target', expired:true})
         }
         if (msg.type === 'pong') {
           if (msg.id < (this.since || 0)) continue

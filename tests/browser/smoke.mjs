@@ -568,6 +568,20 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
   // soon as the trial exits, including when the target guard rejected it.
   for (let i=1; i<=10; i++) {
     try {
+      if (checkRestore && i === 3) {
+        // A press already past its host deadline never reached Android.
+        // Keep the successful samples and let the next tap proceed.
+        await page.waitForTimeout(250)
+        await page.evaluate(() => {
+          window.addEventListener('pointerdown', e => {
+            Object.defineProperty(e, 'timeStamp', {value:e.timeStamp - 1200})
+          }, {once:true, capture:true})
+        })
+        await tap('#display')
+        await wait(() => /Try again|请再点一次/.test(document.querySelector('#touchPrompt').textContent))
+        assert.equal(await loc('#touchBar').evaluate(el => el.value), i-1)
+        assert.equal(read('events').split('touch 0').length, initialTouches+i-1)
+      }
       if (checkRestore && i === 5) {
         // Lose video while the control channel stays healthy. Keep the pad
         // guard active across the lock, with no delivery or replay behind it.
@@ -593,6 +607,7 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
       else {
         assert(await loc('#testResult').isVisible())
         assert((await loc('#touchCount').textContent()).includes('10 / 10'))
+        if (checkRestore) assert.match(await loc('#touchCount').textContent(), /(?:timeouts|超时) 1$/i)
       }
       assert.equal(read('events').split('touch 0').length, initialTouches+i)
     } catch (error) {

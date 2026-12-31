@@ -82,6 +82,7 @@
             android:layout_marginTop="16dp" android:padding="18dp" android:background="@drawable/panel">
             <TextView android:id="@+id/liveHeading" style="@style/Label" android:textSize="18sp"/>
             <TextView android:id="@+id/liveEndpoint" style="@style/Note" android:textColor="@color/accent"
+                android:textIsSelectable="true"
                 android:layout_marginTop="4dp" android:textDirection="ltr"/>
             <TextView android:id="@+id/liveBody" style="@style/Note" android:layout_marginTop="10dp"/>
             <Button android:id="@+id/retry" style="@style/Action" android:text="@string/retry"

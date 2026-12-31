@@ -19,6 +19,7 @@ Trust the gateway host, its local users, its ADB installation, the Android devic
 ## Deploy a private gateway
 
 - Prefer the loopback default or a private network with access controls. For remote browsers use a dedicated HTTPS origin with a trusted certificate and a firewall allowing only intended clients. Route TCP and UDP to the same gateway or relay. An HTTPS proxy can share TCP 443 with other sites when UDP reaches the relay separately. Apply network controls to both ports. A login page in front of TCP traffic does not cover QUIC. Avoid hosting unrelated scripts or services on that origin.
+- The optional desktop `INSTALL` prompt requests [Google Platform Tools](https://developer.android.com/tools/releases/platform-tools) directly from `dl.google.com` only after you accept the [Android SDK terms](https://developer.android.com/studio/terms). The launcher verifies the ZIP against a pinned SHA-256 before extraction. Protect the installed cache like any other executable directory. Existing ADB installations, including one on PATH, take precedence and are outside this check.
 - Place the executable, ADB and TLS material in trusted locations. Run as an unprivileged account. Use `-serial` to select the intended Android device when several are present.
 - For direct HTTPS use `-generate-token` and keep the file private. It requests mode `0600` on Unix. On Windows use a directory with a restricted ACL. The gateway reads the file at startup. To revoke a key, stop the process and restart with a new key file. Stopping the process also ends active control.
 - With `-open`, check the six digits on your own page and at the console before pressing Enter. Enter `N` to deny a request. The digits identify the request. The browser generates a random key, submits its digest over loopback HTTP and sends the key through pinned WebTransport. Stop the launcher to revoke access. Starting without `-open` or a key file prints a temporary key that remains usable for the life of that process. Keep terminal history, screen shares, service logs and crash dumps private. Never put keys in a URL, issue, screenshot or command-line argument.
@@ -64,6 +65,8 @@ Security fixes target the latest stable release and the main branch.
 只连接你有权管理的设备。拿到浏览器密钥且能访问网关的人可以操作手机，包括已登录的应用。设备密钥泄露可能导致他人冒充手机、接收输入内容或占用中继。用 `-init-relay` 创建两份独立的明文凭据。`browser.wt-browser` 只给控制端，`device.wt-device` 只给被控端。导入后清除传输副本，原件单独妥善保管。使用 `-letsencrypt` 即接受签发机构的[订户协议](https://letsencrypt.org/repository/)，请保护证书和账户缓存。
 
 [中继模式](docs/relay.zh-CN.md)分段加密，云服务器可读取画面、声音和操作，务必信任中继和网页服务的管理者。网页反代的访问控制不会自动保护 UDP。切勿向公网开放 ADB、无线调试或配对端口。怀疑泄露时停止服务、替换对应密钥并重启。如果服务器失陷，需更换两把密钥。
+
+启动器提示缺少 ADB 时，输入 `INSTALL` 代表同意 Android SDK 许可协议并下载。程序从 Google 获取工具包，先核对固定的 SHA-256 再解压。请保护好个人缓存目录。若系统已有 ADB，程序优先使用它，此下载校验不适用于已有文件。
 
 安卓独立模式会获得 Shizuku 提供的 shell 控制权限。授权前应核对发布的 APK 和[固定的签名证书指纹](#android-release-identity)。切到后台可能仍保持连接。浏览器断开后设备端可以继续待命，如需停止共享请在手机或电脑上结束设备端服务。
 

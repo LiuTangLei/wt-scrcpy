@@ -61,12 +61,12 @@
     <string name="lost">Screen control unavailable. Check Shizuku and authorize again.</string>
     <string name="need_notifications">Allow notifications to keep the Stop control available.</string>
     <string name="no_encoder">Could not read Android video encoders. Check the Shizuku service.</string>
-    <string name="live_heading">Use your browser key</string>
+    <string name="live_heading">Open in your browser</string>
     <string name="sharing_heading">Your screen is being shared</string>
     <string name="sharing_body">Keep private information off the screen. Tap Stop remote control below or in the notification to end sharing and take this phone offline.</string>
     <string name="pending_heading">Waiting for the relay</string>
     <string name="pending_body">Connect from your browser once this phone is online. Tap Stop remote control to cancel.</string>
-    <string name="live_body">Open the relay web page in Safari and enter the separate browser key. Stop from this screen or the notification at any time.</string>
+    <string name="live_body">Open this address in Safari and import browser.wt-browser. Stop sharing here or from the notification.</string>
     <string name="active_body">Screen and controls are shared with a remote browser.</string>
     <string name="online_body">Ready for one operator. Screen capture starts on demand.</string>
     <string name="retry_body">Check your network and UDP port %1$d on the relay. This phone will retry automatically.</string>

@@ -34,6 +34,7 @@ public final class RelayService extends Service implements ServiceConnection {
     // commands cross an exported component or a broadcast receiver.
     static boolean running;
     static String endpoint;
+    static String browserPage;
     static int status = R.string.offline;
     static Runnable observer;
 
@@ -188,6 +189,10 @@ public final class RelayService extends Service implements ServiceConnection {
 
     private void update(String state) {
         if (closed) return;
+        if (state.startsWith("online ")) {
+            browserPage = state.substring("online ".length());
+            state = "online";
+        }
         int text;
         switch (state) {
             case "connecting": text = R.string.connecting; break;
@@ -232,6 +237,7 @@ public final class RelayService extends Service implements ServiceConnection {
         }
         running = false;
         endpoint = null;
+        browserPage = null;
         stopForeground(STOP_FOREGROUND_REMOVE);
         publish(last);
         stopSelf();

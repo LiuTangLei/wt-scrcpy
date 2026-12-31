@@ -249,6 +249,10 @@ func checkMirrorLifecycle(t *testing.T, end string, reverse bool) {
 	send(input{Type: "down", ID: 29, W: 1024, H: 480, X: 5, Y: 10})
 	touch := input{Type: "down", ID: 30, UntilUS: int64(stamp) + 5_000_000, W: 1024, H: 480, X: 20, Y: 80}
 	send(touch)
+	wantMsg("expired")
+	if msg.ID != 29 {
+		t.Fatalf("expected only the expired touch ID, got %d", msg.ID)
+	}
 	if packet := read(control, 32); packet[0] != 2 || packet[1] != 0 || be.Uint64(packet[2:]) != 30 {
 		t.Fatal("missing down")
 	}

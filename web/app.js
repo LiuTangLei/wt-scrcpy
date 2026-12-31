@@ -374,8 +374,10 @@ function soundState() {
 // edit, a different selection, a submission or page navigation.
 let importID = 0
 const loadAccess = $('loadAccess')
+const keyHint = token.placeholder
 function importState(loaded = false) {
   importID++
+  token.placeholder = keyHint
   loadAccess.dataset.state = loaded ? 'loaded' : 'idle'
   loadAccess.querySelector('span').textContent = t(loaded ? '已导入' : '导入配置')
   loadAccess.querySelector('use').setAttribute('href', loaded ? '#checkmark' : '#folder')
@@ -385,6 +387,13 @@ token.addEventListener('input', () => {
   if (!$('submit').disabled) $('error').hidden = true
 })
 loadAccess.onclick = () => $('accessFile').click()
+// A custom extension can be selectable in Browse but absent from iOS
+// Recents. A dismissed sheet must not replace an existing credential.
+$('accessFile').oncancel = () => {
+  if (!token.value && canImport() && /iPhone|iPad|iPod/.test(navigator.userAgent)) {
+    token.placeholder = t('粘贴密钥，或在「浏览」中选文件')
+  }
+}
 $('accessFile').onchange = event => {
   const file = event.target.files[0]
   event.target.value = ''

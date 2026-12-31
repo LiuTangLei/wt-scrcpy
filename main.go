@@ -276,12 +276,18 @@ func (c config) validateMode() error {
 	return nil
 }
 
+// g.host is the public HTTP authority. Behind a reverse proxy neither
+// the UDP port nor the local TCP listener identifies the web page.
+func (g *gateway) webPort() string {
+	if _, port, err := net.SplitHostPort(g.host); err == nil {
+		return port
+	}
+	return "443"
+}
+
 func (g *gateway) serve(ctx context.Context, cert tls.Certificate, tcp net.Listener, udp net.PacketConn) error {
 	var err error
-	altPort := "443"
-	if _, p, err := net.SplitHostPort(g.host); err == nil {
-		altPort = p
-	}
+	altPort := g.webPort()
 	mux := http.NewServeMux()
 	if err := registerAssets(mux, g.udpHost, g.desktop != nil); err != nil {
 		return err

@@ -88,7 +88,7 @@ Leave the terminal open. In your SFTP client download the file from the displaye
 
 ### USB computer for unattended operation
 
-Enable USB debugging on Android, connect a data cable and authorize this computer. Extract [the computer's ZIP](../README.md#downloads), put `device.wt-device` beside the executable and start the launcher. Check the domain and select **2**. Enter alone keeps access local. If ADB is missing, press `D` then Enter to open Google's download page. Keep the computer awake and look for **Online**.
+Enable USB debugging on Android, connect a data cable and authorize this computer. Extract [the computer's ZIP](../README.md#downloads), put `device.wt-device` beside the executable and start the launcher. Check the domain and select **2**. Enter alone keeps access local. If ADB is missing, follow the [launcher instructions](../README.md#try-a-direct-connection-on-a-computer) to install it. Keep the computer awake and look for **Online**.
 
 Alternatively run these commands in the extracted folder. On Windows use `.\wt-scrcpy.exe`. For multiple devices append `-serial SERIAL` to both.
 
@@ -108,7 +108,9 @@ The first command checks the file, ADB authorization and JAR integrity offline. 
 
 ## 4. Connect from iPhone
 
-Check the browser address first. For a standalone window, [add it to the Home Screen](../README.md#full-screen-on-iphone) and launch it there. Choose **Import setup** and select `browser.wt-browser` or paste the whole file into the key field. You can drop the file on desktop or enter just the browser key. Start with **Fast** and **Auto**. Enable audio if wanted.
+Once online, the Android app and desktop launcher show the web address to open. Check it against the address in `browser.wt-browser`. With the Nginx example, open `https://phone.example.com` in Safari. The `:8443` in the device setup is for WebTransport only.
+
+For a standalone window, [add it to the Home Screen](../README.md#full-screen-on-iphone) and launch it there. Choose **Import setup** and select `browser.wt-browser` or paste the whole file into the key field. If **Recents** is empty on iPhone, tap **Browse** and open the folder where you saved the file. You can drop the file on desktop or enter just the browser key. Start with **Fast** and **Auto**. Enable audio if wanted.
 
 Tap the handle, then the FPS readout to see both round trips, codecs and sound. On personal devices that offer **More → Quick connect**, a passkey can protect a local copy. The Home Screen app and browser may have separate storage. Keep the original file for use after clearing site data. See [security](../SECURITY.md#saving-a-key-on-a-personal-device).
 

@@ -105,7 +105,7 @@ func TestRelayAccess(t *testing.T) {
 		h    http.Header
 		want int
 	}{
-		{"/device/v2", headers(device), http.StatusMisdirectedRequest},
+		{"/device/v4", headers(device), http.StatusMisdirectedRequest},
 		{devicePath, headers(browser), 401},
 		{devicePath, http.Header{"Origin": {page}, "Authorization": {"Bearer " + device}}, 403},
 		{"/control", headers(browser), 403},
@@ -113,7 +113,7 @@ func TestRelayAccess(t *testing.T) {
 		{devicePath, http.Header{"Origin": {"https://another.example.org"}, "Authorization": {"Bearer " + device}}, 403},
 	} {
 		res, s, err := d.Dial(ctx, origin+tc.path, tc.h)
-		if err == nil || s != nil || res == nil || res.StatusCode != tc.want {
+		if err == nil || s != nil || res == nil || res.StatusCode != tc.want || res.Header.Get(webPortHeader) != "" {
 			t.Fatalf("expected status %d on %s, got %v", tc.want, tc.path, err)
 		}
 	}
@@ -154,11 +154,14 @@ func TestRelayAccess(t *testing.T) {
 		}
 	}
 	rejection(browser, 504)
-	_, first, err := d.Dial(ctx, origin+devicePath, headers(device))
+	answer, first, err := d.Dial(ctx, origin+devicePath, headers(device))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer first.CloseWithError(0, "")
+	if got := browserPage("127.0.0.1", answer.Header); got != page {
+		t.Fatalf("announced browser URL %q, want %q", got, page)
+	}
 	res, _, err := d.Dial(ctx, origin+devicePath, headers(device))
 	if err == nil || res == nil || res.StatusCode != 409 {
 		t.Fatal("replaced a connected device")
@@ -168,6 +171,25 @@ func TestRelayAccess(t *testing.T) {
 	defer stop()
 	if _, err := first.AcceptStream(probe); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("unauthorized capture started: %v", err)
+	}
+}
+
+func TestBrowserPage(t *testing.T) {
+	for host, want := range map[string]string{"phone.example": "443", "phone.example:9443": "9443", "[2001:db8::1]": "443"} {
+		if got := (&gateway{host: host}).webPort(); got != want {
+			t.Errorf("public web port for %q = %q, want %q", host, got, want)
+		}
+	}
+	for _, ports := range [][]string{nil, {""}, {"0"}, {"65536"}, {"443", "443"}, {"8443/path"}, {"443@example.com"}, {"https://example.com"}} {
+		if page := browserPage("phone.example", http.Header{webPortHeader: ports}); page != "" {
+			t.Errorf("accepted %q as %q", ports, page)
+		}
+	}
+	if got := browserPage("phone.example", http.Header{webPortHeader: {"443"}}); got != "https://phone.example" {
+		t.Fatal(got)
+	}
+	if got := browserPage("2001:db8::1", http.Header{webPortHeader: {"9443"}}); got != "https://[2001:db8::1]:9443" {
+		t.Fatal(got)
 	}
 }
 

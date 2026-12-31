@@ -98,7 +98,7 @@
         <label for="token" id="keyLabel">连接密钥</label>
         <button type="button" id="switchKey" hidden></button>
         <button id="loadAccess" aria-live="polite" type="button" hidden title="选择 browser.wt-browser"><svg aria-hidden="true"><use href="#folder"/></svg><span aria-live="polite">导入配置</span></button>
-        <input id="accessFile" type="file" hidden>
+        <input id="accessFile" type="file" accept=".wt-browser,application/octet-stream" hidden>
       </div>
       <div class="secret" id="desktopKey" role="status" hidden>
         <svg aria-hidden="true"><use href="#shield"/></svg><span id="desktopHint">点连接后，在启动窗口核对数字</span>
@@ -454,7 +454,7 @@
     <h3>准备手机</h3>
     <p>用电脑时，连接 USB 并在 Android 上允许调试。用 wt-scrcpy 安卓版时，授权 Shizuku 并启动连接。使用云端中继时，先让设备端上线。</p>
     <h3>建立连接</h3>
-    <p id="accessGuide">先核对网址。可以粘贴浏览器密钥，也可以选择或拖入 browser.wt-browser，或把文件内容粘贴到密钥框。device.wt-device 只交给电脑或 Android。</p>
+    <p id="accessGuide">先核对网址。导入 browser.wt-browser，或把文件内容或密钥粘贴到密钥框。iPhone 的「最近项目」为空时，点「浏览」找到保存目录。电脑可拖入文件。device.wt-device 只交给电脑或 Android。</p>
     <p id="quickGuide" hidden>在常用的浏览器或主屏幕 App 里连接后，打开“更多 → 快速连接”，用通行密钥加密保存。请保留原始配置。</p>
     <h3>画面与全屏</h3>
     <p>自动模式优先硬件编解码。帧率选自动时，两端能力匹配会请求 120 FPS，其余情况请求 60 FPS。点设备名或帧率可查看当前设置和实际速率。</p>

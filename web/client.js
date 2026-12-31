@@ -191,7 +191,7 @@ export class Session {
         this.onMeasure?.(msg)
         if (msg.report) this.onMeasure = null
         break
-      case 'target': this.onTarget?.(msg.color, msg.at); break
+      case 'target': this.onTarget?.(msg); break
       case 'checkInput': this.activity(); break
       case 'stats':
         msg.metrics.startup = this.metrics.startup

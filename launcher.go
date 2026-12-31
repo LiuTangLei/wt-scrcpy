@@ -18,7 +18,7 @@ import (
 const toolsPage = "https://developer.android.com/tools/releases/platform-tools"
 
 var (
-	errNoADB        = errors.New("ADB not found. Install Android SDK Platform Tools or place the platform-tools directory beside wt-scrcpy. " + toolsPage)
+	errNoADB        = errors.New("ADB not found. Run wt-scrcpy -open for setup or install adb for this system. " + toolsPage)
 	errUnauthorized = errors.New("ADB unauthorized, unlock Android and allow USB debugging on the device")
 	errUSBAccess    = errors.New("ADB cannot access the USB device. Check the udev rules and your USB group membership. https://developer.android.com/studio/run/device")
 	errOffline      = errors.New("ADB device offline, reconnect the device and check adb devices")
@@ -52,6 +52,9 @@ func findADB() (string, error) {
 		case "linux":
 			roots = append(roots, filepath.Join(home, "Android", "Sdk"))
 		}
+	}
+	if _, cached := toolsCache(); cached != "" {
+		roots = append(roots, cached)
 	}
 	for _, root := range roots {
 		if !filepath.IsAbs(root) {
@@ -177,9 +180,13 @@ func (c console) relayChoice(ctx context.Context, exe string) (access, error) {
 }
 
 func (c console) showRelay(state string) {
+	if page, ok := strings.CutPrefix(state, "online "); ok {
+		fmt.Fprintln(c.out, "Online, open in your browser / 已上线，请在浏览器打开", page)
+		fmt.Fprintln(c.out, "Import / 导入", browserSetup)
+		return
+	}
 	label := map[string]string{
 		"connecting":   "Connecting / 正在连接中继",
-		"online":       "Online, waiting for browser / 已上线，等待浏览器连接",
 		"active":       "Sharing / 浏览器已连接",
 		"occupied":     "Relay in use / 中继已被占用",
 		"reconnecting": "Reconnecting / 正在重连",
@@ -193,26 +200,49 @@ func (c console) showRelay(state string) {
 	}
 }
 
+func (c config) resolveADB(ctx context.Context, term console) (string, error) {
+	adb, err := findADB()
+	for c.open && err == errNoADB {
+		fmt.Fprintln(term.out, "ADB not found / 未找到 ADB")
+		tools, dest := toolsCache()
+		if dest != "" {
+			fmt.Fprintf(term.out, "Google SDK Platform Tools %s · %.1f MB · %s\n", toolsVersion, float64(tools.size)/1e6, dest)
+			fmt.Fprintln(term.out, "Android SDK License Agreement / Android SDK 许可协议", toolsTerms)
+			fmt.Fprintln(term.out, "Type INSTALL to accept the agreement and download from Google.")
+			fmt.Fprintln(term.out, "阅读并同意上述条款后，输入 INSTALL 从 Google 下载并安装。")
+		}
+		if tools.platform == "" {
+			fmt.Fprintln(term.out, "Install your distribution's native ADB package / 请用系统包管理器安装原生 adb。")
+		} else {
+			fmt.Fprintln(term.out, "D  Open Google's download page / 打开官方下载页\n   Extract platform-tools beside the app / 将 platform-tools 解压到程序旁。")
+		}
+		fmt.Fprint(term.out, "Enter to check again / 回车重新检查 > ")
+		line, readErr := term.read(ctx)
+		if readErr != nil {
+			return "", readErr
+		}
+		switch {
+		case dest != "" && strings.EqualFold(line, "install"):
+			fmt.Fprintln(term.out, "Downloading from dl.google.com / 正在下载并校验工具包…")
+			if installErr := tools.download(ctx, dest); installErr != nil {
+				fmt.Fprintln(term.out, installErr)
+			} else {
+				fmt.Fprintln(term.out, "Platform Tools installed / 工具包已安装")
+			}
+		case tools.platform != "" && strings.EqualFold(line, "d"):
+			go openBrowser(toolsPage)
+		}
+		adb, err = findADB()
+	}
+	return adb, err
+}
+
 func (c config) localDevice(ctx context.Context, term console) (mirrorStarter, error) {
 	jar, err := loadServer(c.jar)
 	if err != nil {
 		return nil, fmt.Errorf("scrcpy server: %w", err)
 	}
-	adb, err := findADB()
-	for c.open && err == errNoADB {
-		fmt.Fprintln(term.out, err)
-		fmt.Fprintln(term.out, "请下载对应系统的平台工具，把解压出的 platform-tools 文件夹放在 wt-scrcpy 旁。")
-		fmt.Fprintln(term.out, "D + Enter opens Google's download page / 输入 D 并回车，打开谷歌官方下载页。")
-		fmt.Fprint(term.out, "Press Enter to check again / 解压后按回车重新检查 > ")
-		line, readErr := term.read(ctx)
-		if readErr != nil {
-			return nil, readErr
-		}
-		if strings.EqualFold(line, "d") {
-			go openBrowser(toolsPage)
-		}
-		adb, err = findADB()
-	}
+	adb, err := c.resolveADB(ctx, term)
 	if err != nil {
 		return nil, err
 	}

@@ -95,6 +95,8 @@ media_test.go
 mobile_android.go
 path.go
 phone.go
+platform_tools.go
+platform_tools_test.go
 relay.go
 relay_test.go
 scripts/Start.cmd

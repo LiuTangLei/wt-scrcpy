@@ -17,7 +17,8 @@ import (
 	wt "github.com/quic-go/webtransport-go"
 )
 
-const devicePath = "/device/v4"
+const devicePath = "/device/v5"
+const webPortHeader = "Wt-Scrcpy-Web-Port"
 
 // Use the same control ping for both legs. The device round trip is timed
 // entirely on the relay, with Go's monotonic clock. No clock synchronization,
@@ -91,6 +92,7 @@ func (g *gateway) acceptDevice(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	defer r.occupied.Store(false)
+	w.Header().Set(webPortHeader, g.webPort())
 	s, err := g.transport.Upgrade(w, req)
 	if err != nil {
 		http.Error(w, "WebTransport required", http.StatusBadRequest)

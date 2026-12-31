@@ -61,6 +61,15 @@ func TestConsoleSelection(t *testing.T) {
 	}
 }
 
+func TestDesktopBrowserPage(t *testing.T) {
+	var out strings.Builder
+	term := console{out: &out}
+	term.showRelay("online https://phone.example")
+	if !strings.Contains(out.String(), "https://phone.example") || !strings.Contains(out.String(), browserSetup) {
+		t.Fatal(out.String())
+	}
+}
+
 func TestDesktopRelayIsExplicit(t *testing.T) {
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "wt-scrcpy")

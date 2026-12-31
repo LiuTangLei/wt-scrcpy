@@ -293,13 +293,14 @@ public final class MainActivity extends Activity {
         toggle.setBackgroundTintList(live ? ColorStateList.valueOf(0xFFA73528) : null);
         toggle.setTextColor(getColor(live ? android.R.color.white : R.color.start_text));
         warning(!live && state != R.string.offline ? state : 0);
-        ((TextView) findViewById(R.id.liveEndpoint)).setText(RelayService.endpoint);
         if (live) {
             boolean retrying = RelayService.canRetry();
             findViewById(R.id.retry).setVisibility(retrying ? View.VISIBLE : View.GONE);
             findViewById(R.id.home).setVisibility(retrying ? View.GONE : View.VISIBLE);
             boolean active = state == R.string.active;
             boolean waiting = state == R.string.online;
+            ((TextView) findViewById(R.id.liveEndpoint)).setText(
+                    waiting ? RelayService.browserPage : RelayService.endpoint);
             TextView title = findViewById(R.id.liveHeading);
             title.setText(active ? R.string.sharing_heading : waiting ? R.string.live_heading : R.string.pending_heading);
             title.setTextColor(getColor(active ? R.color.warning : R.color.ink));

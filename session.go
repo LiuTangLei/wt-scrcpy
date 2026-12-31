@@ -506,6 +506,14 @@ func serveMirror(parent context.Context, s *wt.Session, m *mirror, stream *wt.St
 			continue
 		}
 		if !e.current(time.Since(clock.start).Microseconds()) {
+			// Only an explicitly discarded press is safe to retry during
+			// a touch test. A late picture alone cannot establish this.
+			if e.Type == "down" {
+				stream.SetWriteDeadline(time.Now().Add(2 * time.Second))
+				if err := reply.Encode(map[string]any{"type": "expired", "id": e.ID}); err != nil {
+					return err
+				}
+			}
 			continue
 		}
 		m.control.SetWriteDeadline(time.Now().Add(time.Second))

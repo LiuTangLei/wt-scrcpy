@@ -23,6 +23,16 @@ var (
 	errEndpoint  = errors.New("invalid relay endpoint or unsupported relay version")
 )
 
+// Never direct an operator to a URL supplied by a peer. Only the
+// numeric HTTPS port may differ from the configured relay endpoint.
+func browserPage(host string, headers http.Header) string {
+	ports := headers.Values(webPortHeader)
+	if len(ports) != 1 || !validPort(ports[0]) {
+		return ""
+	}
+	return httpsOrigin(host, ports[0])
+}
+
 // No device-side listener. QUIC keepalives maintain the NAT binding even
 // while idle, and no capture starts until an authenticated operator arrives.
 func runDevice(ctx context.Context, origin, key string, start mirrorStarter, roots *x509.CertPool, state func(string), retry *deviceRetry) error {
@@ -73,7 +83,12 @@ func runDevice(ctx context.Context, origin, key string, start mirrorStarter, roo
 		if err == nil {
 			delay = time.Second
 			lastAddr = conn.RemoteAddr().(*net.UDPAddr).AddrPort().Addr().Unmap()
-			state("online")
+			page := browserPage(u.Hostname(), resp.Header)
+			if page == "" {
+				s.CloseWithError(400, "invalid web port")
+				return errEndpoint
+			}
+			state("online " + page)
 			used := serveDevice(ctx, s, conn, start, state)
 			s.CloseWithError(0, "finished")
 			if ctx.Err() != nil {

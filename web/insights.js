@@ -428,8 +428,15 @@ export function bindInsights({canvas, getSession, release, prepare, openInfo}) {
       finish('未收到对应的颜色变化，本次未计入结果。')
     }, 2000)
   }, true)
-  function targetChanged(next, at) {
+  function targetChanged({color:next, at, expired}) {
     if (hud.hidden) return
+    if (expired && started != null) {
+      clearTimeout(timer)
+      missed++
+      started = null
+      progress('触摸已过期，请再点一次')
+      return
+    }
     if (!next || started == null || next === color) return finish('测试画面已变化，测试结束。')
     drawnAt = at - performance.timeOrigin
     tick = requestAnimationFrame(observeColor)

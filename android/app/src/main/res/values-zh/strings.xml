@@ -65,7 +65,7 @@
     <string name="sharing_body">请留意屏幕上的私人信息。点下方按钮或通知栏中的「停止远控」，即可结束共享并让这台手机离线。</string>
     <string name="pending_heading">等待中继就绪</string>
     <string name="pending_body">看到「已上线」后再从浏览器连接。点「停止远控」可取消本次连接。</string>
-    <string name="live_body">在 Safari 打开中继网页，输入独立的浏览器密钥。可以随时在这里或通知栏停止远控。</string>
+    <string name="live_body">用 Safari 打开上方地址，导入 browser.wt-browser。可随时在这里或通知栏停止远控。</string>
     <string name="active_body">浏览器正在查看并操控这台手机。</string>
     <string name="online_body">允许一人连接。浏览器通过验证后才开始投屏。</string>
     <string name="retry_body">请检查网络和中继的 UDP %1$d 端口，手机会自动重试。</string>
