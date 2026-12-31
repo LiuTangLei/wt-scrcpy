@@ -561,7 +561,9 @@ class Link {
     this.stopRun()
     this.guard.reset()
     this.clearContacts()
-    this.player.close(graceful)
+    // A reconnect replaces the decoder. Only the page's explicit clear
+    // ends the login and erases the shared surface.
+    this.player.close()
     if (graceful && this.control) {
       // The gateway acknowledges a FIN only after freeing the device.
       // Bound the wait in case the network disappears during a switch.

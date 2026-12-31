@@ -177,11 +177,12 @@ export class Player {
           if (this.closed || this.decoder !== decoder) return
           this.decoded++
           if (frame.timestamp <= this.drawnAt || (decoder.decodeQueueSize > 1 && this.frames > 0)) return
-          if (this.canvas.width !== width || this.canvas.height !== height) {
+          const resize = this.canvas.width !== width || this.canvas.height !== height
+          if (resize) {
             this.canvas.width = width
             this.canvas.height = height
-            this.callbacks.resize(width, height)
           }
+          if (resize || !this.frames) this.callbacks.resize(width, height)
           this.ctx.drawImage(frame, 0, 0, width, height)
           this.drawnAt = frame.timestamp
           this.frames++
@@ -243,15 +244,11 @@ export class Player {
     }
   }
 
-  close(keepPicture = false) {
+  close() {
     this.closed = true
     clearTimeout(this.recovery)
     cancelAnimationFrame(this.refreshTick)
     retire(this.decoder)
     this.audio?.close()
-    if (!keepPicture) {
-      this.canvas.width = this.canvas.height = 1
-      this.ctx.clearRect(0, 0, 1, 1)
-    }
   }
 }

@@ -55,7 +55,7 @@ function needsReconnect() {
   return tune.elements.fps.value !== form.elements.fps.value || tune.elements.codec.value !== form.elements.codec.value
 }
 function showStreamSize() {
-  const edge = session.targetSize
+  const edge = session?.targetSize
   $('tuneLive').textContent = t('实收 {size} · 长边上限 {edge}')
     .replace('{size}', $('videoDimensions').textContent).replace('{edge}', edge ? edge + ' px' : '–')
 }
@@ -66,10 +66,10 @@ function updateTune() {
   showRates(tune)
   $('tuneError').hidden = true
   const reconnect = needsReconnect()
-  $('applyTune').disabled = session.locked || (!reconnect && tune.elements.quality.value === form.elements.quality.value)
+  $('applyTune').disabled = !session?.streaming || session.locked || (!reconnect && tune.elements.quality.value === form.elements.quality.value)
   $('applyTune').textContent = t(reconnect ? '应用并重连' : '应用画质')
   $('tuneHint').textContent = t(reconnect ? '画面会短暂停顿，全屏和静音设置保持不变。' :
-    session.fastSoftware && tune.elements.quality.value === 'fast' ? '手机用软件编码时，120 FPS 流畅档会缩小画面。试试 H.264，或选均衡查看小字。' :
+    session?.fastSoftware && tune.elements.quality.value === 'fast' ? '手机用软件编码时，120 FPS 流畅档会缩小画面。试试 H.264，或选均衡查看小字。' :
     '只换画质，控制和声音保持连接。为优先保证帧率，实际码率和分辨率可能低于所选档位。')
 }
 tune.onchange = updateTune
@@ -293,18 +293,21 @@ canvas.addEventListener('paste', event => {
   $('keyboardButton').click()
 })
 bindDialogs(() => {
+  if (!$('recovery').hidden) return $('recovery').focus({preventScroll:true})
   if (!session?.streaming || session.blocked) return
   if (body.classList.contains('controls-open')) controls(true)
   if (!document.activeElement.matches('button:focus-visible')) focusDisplay()
 })
 const insights = bindInsights({canvas, getSession: () => session, release, prepare: clearOverlays, openInfo})
-function clearOverlays() {
+function clearOverlays(keepSettings = false) {
   reach(false)
   lens.close()
   insights.stop()
   composer.close()
   composer.resetFocus()
-  for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close()
+  for (const dialog of document.querySelectorAll('dialog[open]')) {
+    if (!keepSettings || !dialog.matches('#moreDialog, #tuneDialog')) dialog.close()
+  }
   handle.reset()
   controls(false)
   clearTimeout(toastTimer)
@@ -319,8 +322,12 @@ function recovering(on, switching = false) {
   for (const id of ['viewport', 'edge', 'lens', 'tools', 'stats']) $(id).inert = on
   // The two settings sheets stay local. Keep selection, focus and scroll
   // while disabling anything that needs a current picture.
-  for (const button of document.querySelectorAll('#moreDialog .actions button, #lensButton, #reachButton')) {
+  for (const button of document.querySelectorAll('#moreDialog .actions button, #lensButton, #reachButton, #responseButton, #passkeySettings')) {
     button.disabled = on
+  }
+  if ($('tuneDialog').open) {
+    if (!on) showStreamSize()
+    updateTune()
   }
   composer.pause(on)
   if (on) {
@@ -328,12 +335,12 @@ function recovering(on, switching = false) {
     $('retryCount').hidden = switching
     $('retryCount').textContent = retries + ' / 2'
     // An Enter or Space already on its way to Android must not disconnect.
-    if ($('composer').hidden) $('recovery').focus({preventScroll:true})
+    if ($('composer').hidden && !document.querySelector('dialog[open]')) $('recovery').focus({preventScroll:true})
   }
 }
 function scheduleRetry(wasStreaming) {
   restoreControls ||= body.classList.contains('controls-open') && !document.hidden
-  clearOverlays()
+  clearOverlays(true)
   busy(true)
   retries++
   recovering(true)
@@ -525,7 +532,7 @@ function disconnect(message = '') {
   heldAudio = null
   release()
   session?.close()
-  // A cancelled profile change can be between ports with a retained image.
+  // The picture belongs to this login, even between transport attempts.
   if (credentials) worker.postMessage({op:'clear'})
   clearOverlays()
   recovering(false)
@@ -616,14 +623,13 @@ function connect({released, output, previous, offers, restored, began, restartin
       if (session !== attempt) return
       if (blocked) {
         release()
-        // Cancel remote actions but retain local work across a picture
-        // refresh. A reconnect still clears drafts and resets the view.
+        // A picture refresh keeps even the editor and zoom. Replacing a
+        // connection keeps only the local settings sheets.
         handle.reset()
         // recovering() hides and disables the toolbar. Pause its timer so
         // a brief stall doesn't cost a second tap to open it again.
         clearTimeout(hideControls)
       }
-      if ($('tuneDialog').open) updateTune()
       if ($('responseDialog').open) insights.updateTrialAction()
       recovering(blocked)
       if (blocked) {

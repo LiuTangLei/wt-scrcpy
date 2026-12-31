@@ -214,6 +214,8 @@ canvas.turned { transform: rotate(90deg) }
 #stopRetry { grid-area: 1 / 1; place-self: start end; margin-bottom: 8px }
 #retryNow { color: #10372f; background: var(--mint) }
 .recovering #edge, .recovering #stats, .recovering #tools { visibility:hidden }
+/* The modal already gates input and shows its own recovery status. */
+body:has(#moreDialog[open], #tuneDialog[open]) #recovery { visibility: hidden }
 @keyframes pulse { to { opacity: .45 } }
 
 /* Keep the remote field visible above the iOS keyboard. */

@@ -172,7 +172,7 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
   const tap = query => loc(query).tap()
   async function duringRefresh(check) {
     await media.evaluate(() => { self.holdVideo = true })
-    await loc('#recovery').waitFor()
+    await loc('body.recovering #recovery:not([hidden])').waitFor({state:'attached'})
     assert(await loc('#viewport').evaluate(el => el.inert))
     await check()
     await media.evaluate(() => { self.holdVideo = false })
@@ -1059,6 +1059,12 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
     assert.equal(taps().length, i+1)
     await color(2)
     await showControls()
+    await tap('#moreButton')
+    if (i === 1) {
+      await tap('#tuneButton')
+      await tap('#tune [name=quality][value=detail]')
+    }
+    const sheet = i === 0 ? '#moreDialog' : '#tuneDialog'
     // Pause only the public lookup so a fast reconnect cannot outrun
     // inspection of the locked surface. Both drops follow a working frame.
     await page.evaluate(() => {
@@ -1074,12 +1080,25 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
     })
     try {
       writeFileSync(join(dir,'drop'), '')
-      await loc('#stopRetry').waitFor()
+      await loc('body.recovering #recovery:not([hidden])').waitFor({state:'attached'})
       assert(await loc('body.live.immersive #viewport[inert]').count())
       assert(!(await loc('#pairing').isVisible()))
       assert(await loc('#retryNow').isHidden(), 'a new outage inherited a failed attempt’s delay')
+      assert(await loc(sheet + ' .stream-pause').isVisible(), 'reconnect dismissed local settings')
+      assert(await loc('#recovery').isHidden(), 'duplicate recovery overlay behind settings')
+      assert(await loc(i === 0 ? '#moreDialog [data-key=Power]' : '#applyTune').isDisabled())
+      assert.equal(await loc('#display').evaluate(c => c.width), 320, 'reconnect cleared the last picture')
     } finally { await page.evaluate(() => window.resumeConfig()) }
     await wait(() => document.querySelector('body.live.immersive:not(.recovering) #display:not(.turned)')?.width === 160)
+    assert(await loc(sheet).isVisible())
+    if (i === 0) assert(await loc('#moreDialog [data-key=Power]').isEnabled())
+    else {
+      assert(await loc('#tune [name=quality][value=detail]').isChecked())
+      assert(await loc('#applyTune').isEnabled())
+      assert.match(await loc('#tuneLive').textContent(), /160 × 320.*1600 px/)
+      assert.equal(await loc('#connect [name=quality]:checked').inputValue(), 'balanced')
+    }
+    await tap(sheet + ' .close')
     assert(await loc('#fps').isVisible(), 'open controls lost on a foreground reconnect')
     assert.equal(await loc('#mute').getAttribute('title'), mutedTitle)
   }
