@@ -6,8 +6,8 @@ import { AudioOutput } from './output.js'
 export const networkError = '无法连接远控通道，请检查网络和 UDP 端口'
 const workerError = '无法启动媒体线程，请刷新页面或更新浏览器'
 
-async function gateway(signal) {
-  const config = await readConfig(signal)
+async function gateway(signal, restarting) {
+  const config = await readConfig(signal, restarting)
   const page = document.documentElement
   return connection(config, page.dataset.media, page.hasAttribute('data-pinned'))
 }
@@ -26,9 +26,10 @@ export function prepareGateway() {
   return prepared.request
 }
 
-async function takeGateway(signal) {
+async function takeGateway(signal, restarting) {
   const next = prepared
   prepared = null
+  if (restarting) return gateway(signal, true)
   const remote = next && Date.now() < next.until && await next.request
   signal.throwIfAborted()
   return remote ? {...remote, prepared:true} : gateway(signal)
@@ -98,13 +99,13 @@ export class Session {
     })
   }
 
-  async start({session, key:token, quality, codec:mode, fps}, released, offers, began = performance.now()) {
+  async start({session, key:token, quality, codec:mode, fps}, {released, offers, began = performance.now(), restarting}) {
     this.began = began
     this.timer = setTimeout(() => this.fail(networkError, true), 10000)
     this.abort = new AbortController()
     try {
       const [remote, decoders, audio] = await Promise.all([
-        takeGateway(this.abort.signal),
+        takeGateway(this.abort.signal, restarting),
         offers || decoderOffers(mode, quality, fps),
         this.audio?.prepare(), released,
       ])

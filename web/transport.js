@@ -86,7 +86,13 @@ class Link {
     this.player = new Player(surface, audio, {
       resize: (width,height) => this.post({op:'resize', width, height}),
       decoder: value => this.post({op:'decoder', value}),
-      soundChanged: value => this.post({op:'sound', value}),
+      soundChanged: value => {
+        // QUIC may end the audio stream just before reporting a disconnect.
+        // The sink has already stopped. Keep the unlocked context for a
+        // reconnect until a new probe confirms that control is still live.
+        if (!value && this.streaming) this.audioEndedAt = performance.now()
+        else this.post({op:'sound', value})
+      },
       audioReport: stats => this.run?.audioReport(performance.now(), stats),
       arrived: (stamp, now) => this.run?.arrive(stamp, now),
       drawn: stamp => {
@@ -310,6 +316,10 @@ class Link {
         }
         if (msg.type === 'pong') {
           if (msg.id < (this.since || 0)) continue
+          if (this.audioEndedAt != null && msg.id >= this.audioEndedAt) {
+            this.audioEndedAt = null
+            this.post({op:'sound', value:false})
+          }
           this.lastPong = performance.now()
           this.rtt = Math.max(0, Math.round(this.lastPong - msg.id))
           if (!this.hidden) {

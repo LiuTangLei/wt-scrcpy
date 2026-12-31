@@ -120,6 +120,10 @@ The user gesture opens an interactive 48 kHz Web Audio context. The worker track
 
 Once a session has shown a frame, an interruption can trigger an immediate reconnect and one more attempt after 3.6 seconds. When the browser reports offline after a real failure, it can wait up to 20 s before an attempt. Returning online or choosing Retry now releases that wait. The browser keeps the unlocked audio context across attempts. On each manual connection the page creates a fresh random identifier, held only in memory. A new transport must pass the usual key check. If the identifier also matches, the gateway retires the old path and waits for cleanup before granting control. A different page gets a busy response. After 30 foreground heartbeat samples a later interruption gets a fresh budget. A retry due in the background waits for the page to become visible. On return, the client immediately gates input until a new reply confirms that the picture is current. After 200 ms it shows a recovery notice. If no current reply arrives within 1.8 seconds it reconnects. The client blocks input to stale frames during recovery and retains the full-screen and mute choices. Explicit disconnect, navigation and rejected credentials stop reconnects. A gateway restart without a token file creates a different key.
 
+On the first reconnect, a proxy may still be waiting for its upstream to listen. If the public `/config` request returns 502, 503 or 504 without `Retry-After`, the browser waits 200 ms and repeats that GET once within the original connection deadline. Cancellation prevents the second request. The client validates the returned destination and trust mode before opening any control stream.
+
+An audio stream can end just before the transport closes. The worker stops playback immediately. During streaming it waits for a reply to a new probe before reporting an isolated audio failure. A reconnect can then reuse the unlocked context and its registered worklet. Each new session gets an empty audio queue.
+
 ## Reading the counters
 
 | Indicator | Meaning |

@@ -254,6 +254,10 @@ def mirror(port, opts):
                     previous_pad = target
                 video_index += 1
             if sound and elapsed >= audio_index * 1024 / 48000:
+                if (root / "drop-audio").exists():
+                    sound.close()
+                    sound = None
+                    continue
                 # Android's codec can flag audio buffers as sync frames.
                 packet(sound, (1 << 61) | (audio_index * 1024000000 // 48000), signal[audio_index % len(signal)])
                 audio_index += 1

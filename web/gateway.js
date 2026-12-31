@@ -1,7 +1,16 @@
 // The page and the worker share the same validation. Only the web page
 // names the destination and trust mode. /config cannot redirect a key.
-export async function readConfig(signal) {
-  const response = await fetch('/config', {cache:'no-store', redirect:'error', signal})
+export async function readConfig(signal, restarting = false) {
+  const request = () => fetch('/config', {cache:'no-store', redirect:'error', signal})
+  let response = await request()
+  // An active transport can close just before the proxy's backend is
+  // listening again. Recheck the public endpoint once, before dialing.
+  if (restarting && [502, 503, 504].includes(response.status) && !response.headers.has('Retry-After')) {
+    response.body?.cancel().catch(() => {})
+    await new Promise(resolve => setTimeout(resolve, 200))
+    signal.throwIfAborted()
+    response = await request()
+  }
   if (!response.ok) throw new Error('config')
   return response.json()
 }

@@ -12,6 +12,7 @@
 - Pair the Android app or desktop USB host with the complete `device.wt-device` file. The device uses the paired relay identity for this connection only. The operator imports `browser.wt-browser`. The signing file `transport.key` stays on the relay.
 - Cancel a slow file import or paste a key while waiting. A late file read cannot replace a manual entry.
 - Keep an open toolbar through a brief picture refresh. Controls stay disabled until a fresh frame arrives.
+- Recover faster when a proxy briefly loses its upstream. Reuse the unlocked audio output and its worklet when the transport closes just after the sound stream.
 
 **Deployment changes** — This version removes built-in ACME and the old installer options. Use [the upgrade instructions](docs/relay.md#upgrades-rotation-and-shutdown) before replacing a running relay. Moving to proxy mode requires fresh files, a private HTTP upstream and updated clients. Back up your configuration first. With direct HTTPS, specify both certificate paths explicitly. Local USB startup is unchanged.
 

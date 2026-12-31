@@ -336,7 +336,7 @@ function retry() {
   recovering(true)
   const output = heldAudio
   heldAudio = null
-  connect({output, offers:credentials.offers})
+  connect({output, offers:credentials.offers, restarting:retries === 1})
 }
 $('retryNow').onclick = retry
 window.addEventListener('online', retry)
@@ -554,7 +554,7 @@ function beginConnection() {
   connect({output})
 }
 
-function connect({released, output, previous, offers, restored, began} = {}) {
+function connect({released, output, previous, offers, restored, began, restarting} = {}) {
   if (!credentials) return
   busy(true)
   $('error').hidden = true
@@ -683,7 +683,7 @@ function connect({released, output, previous, offers, restored, began} = {}) {
   })
   session = attempt
   if (credentials.muted) attempt.audio?.setMuted(true)
-  attempt.start(credentials, released, offers, began)
+  attempt.start(credentials, {released, offers, began, restarting})
 }
 
 // Keep the connection action reachable above a phone keyboard.

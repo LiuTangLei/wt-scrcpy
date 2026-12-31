@@ -1,5 +1,7 @@
 // Only the page may unlock the AudioContext with a trusted gesture. Keep
 // the hardware output across codec switches and replace its playout queue.
+const worklets = new WeakMap()
+
 export class AudioOutput {
   constructor(context, changed) {
     this.context = context
@@ -12,7 +14,12 @@ export class AudioOutput {
   async prepare() {
     try {
       if (this.context.sampleRate !== 48000) throw new Error('Unsupported output rate')
-      await this.context.audioWorklet.addModule(new URL('./playout.js', import.meta.url))
+      // The processor registration lives as long as its AudioContext.
+      // Reconnecting during a backend restart must not fetch it again.
+      if (!worklets.has(this.context)) {
+        worklets.set(this.context, this.context.audioWorklet.addModule(new URL('./playout.js', import.meta.url)))
+      }
+      await worklets.get(this.context)
       if (this.closed) return
       this.node = new AudioWorkletNode(this.context, 'wt-playout', {
         numberOfInputs:0, numberOfOutputs:1, outputChannelCount:[2],

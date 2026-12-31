@@ -1,5 +1,5 @@
-// Drop both directions of one active UDP path. The relay, HTTPS page
-// and new sockets remain reachable throughout.
+// Drop both directions of one active UDP path. The relay and new sockets
+// stay reachable. Also simulate a restarting HTTPS upstream on reconnect.
 import assert from 'node:assert/strict'
 import { createSocket } from 'node:dgram'
 import { join } from 'node:path'
@@ -41,9 +41,15 @@ function prepare(options) {
   colors(options)
 }
 
-await run(prepare, async ({page,origin,token,read,errors}) => {
+await run(prepare, async ({page,origin,token,read,errors,dir}) => {
   await page.addInitScript(() => {
     window.outputs = []
+    window.modulesLoaded = 0
+    const load = Worklet.prototype.addModule
+    Worklet.prototype.addModule = function(...args) {
+      window.modulesLoaded++
+      return load.apply(this,args)
+    }
     window.AudioContext = new Proxy(AudioContext, {
       construct(Target, args) {
         const output = new Target(...args)
@@ -186,10 +192,17 @@ await run(prepare, async ({page,origin,token,read,errors}) => {
   assert(count.total > 8 && (!device || count.still >= 5))
   assert.match(read('events'), /touch 0 1/)
   assert.doesNotMatch(read('events'), /touch [13] 0/, 'a valid long press expired')
-  if (!device) await page.evaluate(() => {
-    Object.defineProperty(navigator,'onLine',{value:false,configurable:true})
-    window.dispatchEvent(new Event('offline'))
-  })
+  let badGateway = false
+  if (!device) {
+    await page.route('**/config', route => {
+      badGateway = true
+      return route.fulfill({status:502, body:'Bad Gateway'})
+    }, {times:1})
+    await page.evaluate(() => {
+      Object.defineProperty(navigator,'onLine',{value:false,configurable:true})
+      window.dispatchEvent(new Event('offline'))
+    })
+  }
   const cut = performance.now()
   const elapsed = () => Math.round(performance.now()-cut)
   old.online = false
@@ -221,14 +234,22 @@ await run(prepare, async ({page,origin,token,read,errors}) => {
   const outputs = await page.evaluate(() => window.outputs.map(c => c.state))
   console.log(JSON.stringify({released,locked,resumed,recovered,reason,outputs,paths:path.peers.size}))
   assert.equal(reason,'')
-  if (!device) assert(resumed && recovered - resumed < 3200)
+  if (!device) assert(badGateway && resumed && recovered - resumed < 3200)
   assert(released < 1200 && locked < 2600 && recovered < 7000)
   assert(!read('events').includes('touch 1 0'), 'an interrupted press committed a tap')
   assert.deepEqual(outputs,['running'])
+  assert.equal(await page.evaluate(() => window.modulesLoaded),1,'loaded the worklet twice on the same output')
   assert(!read('events').includes('touch 2 '), 'a lost move leaked through the handoff')
   assert.equal(read('events').split('start ').length-1,2)
   const matches = await page.evaluate(() => window.analysis.matches)
   await page.waitForFunction(n => window.analysis.matches >= n+5, matches)
+  if (device) {
+    // An independent audio EOF must still release the sound output while
+    // video and controls remain usable.
+    writeFileSync(join(dir,'drop-audio'),'')
+    await page.waitForFunction(() => window.outputs[0].state === 'closed', null, {timeout:4000})
+    assert.equal(await page.locator('#mute').evaluate(el => el.hidden),true)
+  }
   await page.touchscreen.tap(r.x+r.width/2,r.y+r.height/2)
   assert(await page.locator('body.live.immersive:not(.recovering)').count())
   const end = elapsed()+1600
