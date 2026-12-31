@@ -131,7 +131,7 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
   const wait = fn => page.waitForFunction(fn)
   const color = i => page.waitForFunction(channel => {
     const c = document.querySelector('#display')
-    const ctx = document.createElement('canvas').getContext('2d')
+    const ctx = window.probePixel ??= new OffscreenCanvas(1,1).getContext('2d', {willReadFrequently:true})
     ctx.drawImage(c,c.width / 2,c.height / 2,1,1,0,0,1,1)
     const rgba = ctx.getImageData(0,0,1,1).data
     return rgba[channel] > 185 && rgba[3-channel] < 80
@@ -279,17 +279,10 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
     const r = document.querySelector('#display').getBoundingClientRect()
     return r.top >= 58.9 && r.bottom <= innerHeight - 33.9
   })
+  // The fake safe-area change triggers a ResizeObserver that releases
+  // contacts. Finish that layout before starting a fresh gesture.
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
   const box = await loc('#display').boundingBox()
-  await page.mouse.move(box.x+box.width/2,box.y+box.height/2)
-  await page.mouse.down()
-  await color(1)
-  // A second thumb at the handle's height must still land on the
-  // picture. Inspect hit testing while the first contact is captured.
-  assert(await loc('#grip').evaluate(grip => {
-    const panel = document.querySelector('#display').getBoundingClientRect()
-    const r = grip.getBoundingClientRect()
-    return r.left < panel.right && document.elementFromPoint(panel.right-2,r.top+r.height/2)?.id === 'display'
-  }))
   // Lose the one datagram for the new position. A held finger should
   // arrive before pointerup, with the same sequence and expiry.
   await media.evaluate(() => {
@@ -305,12 +298,27 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
       return write.call(this, chunk)
     }
   })
+  // Exercise the drag before synchronously reading pixels from the GPU.
+  // A stalled main thread during a quiet hold deliberately cancels it.
+  await page.mouse.move(box.x+box.width/2,box.y+box.height/2)
+  await page.mouse.down()
   await page.mouse.move(box.x+box.width*.75,box.y+box.height/2)
   for (let i=0; i<50 && !read('events').includes('touch 2 1'); i++) await page.waitForTimeout(10)
+  if (!read('events').includes('touch 2 1')) {
+    console.error('Missing held movement', await media.evaluate(() => ({copies:self.moveSamples.length, log:self.streamLog})))
+  }
   assert.match(read('events'), /touch 2 1 (119|120) (159|160) 160 320/)
   const [lost, copy] = await media.evaluate(() => self.moveSamples)
   assert(lost)
   assert.deepEqual(copy, lost)
+  // A second thumb at the handle's height must still land on the
+  // picture. Inspect hit testing while the first contact is captured.
+  assert(await loc('#grip').evaluate(grip => {
+    const panel = document.querySelector('#display').getBoundingClientRect()
+    const r = grip.getBoundingClientRect()
+    return r.left < panel.right && document.elementFromPoint(panel.right-2,r.top+r.height/2)?.id === 'display'
+  }))
+  await color(1)
   await page.mouse.move(box.x+box.width/3,box.y+box.height/3,{steps:6})
   await page.mouse.up()
   await color(2)
