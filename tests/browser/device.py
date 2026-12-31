@@ -150,13 +150,17 @@ def mirror(port, opts):
                 data += block
             while data:
                 kind = data[0]
-                size = {0: 14, 2: 32, 5: 1, 9: 14, 11: 1, 17: 1, 0x70: 7, 0x71: 1}[kind]
+                size = {0: 14, 1: 5, 2: 32, 3: 21, 5: 1, 9: 14, 11: 1, 17: 1, 0x70: 7, 0x71: 1}[kind]
+                if kind == 1 and len(data) >= size:
+                    size += int.from_bytes(data[1:5], "big")
                 if kind == 9 and len(data) >= size:
                     size += int.from_bytes(data[10:14], "big")
                 if len(data) < size:
                     break
                 if kind == 0 and not data[1]:
                     print("key", int.from_bytes(data[2:6], "big"), file=log)
+                elif kind == 1:
+                    print("text", size-5, file=log)
                 elif kind == 2:
                     action, finger = struct.unpack(">BQ", data[1:10])
                     if action == 0:
@@ -169,6 +173,8 @@ def mirror(port, opts):
                         taps.clear()
                     stamp = [time.time_ns() / 1_000_000] if measure_input else []
                     print("touch", action, len(taps), *struct.unpack(">IIHH", data[10:22]), *stamp, file=log)
+                elif kind == 3:
+                    print("scroll", *struct.unpack(">hh", data[13:17]), file=log)
                 elif kind == 5:
                     print("notifications", file=log)
                 elif kind == 9:

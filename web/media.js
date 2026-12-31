@@ -8,27 +8,29 @@ const codecText = new TextDecoder()
 class Bytes {
   constructor(stream) {
     this.reader = stream.getReader()
-    this.tail = new Uint8Array()
+    this.tail = null
   }
 
   async take(size) {
     let result, offset = 0
     while (offset < size) {
-      if (!this.tail.length) {
-        const { value, done } = await this.reader.read()
+      if (!this.tail) {
+        const {value, done} = await this.reader.read()
         if (done) return null
         this.tail = value
       }
-      const n = Math.min(this.tail.length, size - offset)
-      if (n === size) {
-        const bytes = this.tail.subarray(0, n)
-        this.tail = this.tail.subarray(n)
-        return bytes
+      let part = this.tail
+      const left = size - offset
+      if (part.length > left) {
+        this.tail = part.subarray(left)
+        part = part.subarray(0, left)
+      } else {
+        this.tail = null
       }
+      if (part.length === size) return part
       result ??= new Uint8Array(size)
-      result.set(this.tail.subarray(0, n), offset)
-      offset += n
-      this.tail = this.tail.subarray(n)
+      result.set(part, offset)
+      offset += part.length
     }
     return result
   }
@@ -149,7 +151,11 @@ export class Player {
         if (this.closed || group !== this.group) continue
       }
       if (!this.waitForKey && this.decoder) {
-        this.decoder.decode(new EncodedVideoChunk({type: key ? 'key' : 'delta', timestamp: pts, data}))
+        const chunk = {type:key ? 'key' : 'delta', timestamp:pts, data}
+        // A whole or reassembled frame owns its buffer. A subarray may
+        // share storage with the next header, which must stay readable.
+        if (data.byteLength === data.buffer.byteLength) chunk.transfer = [data.buffer]
+        this.decoder.decode(new EncodedVideoChunk(chunk))
       }
       key = false
     }

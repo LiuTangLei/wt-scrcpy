@@ -9,17 +9,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Compile the same allowlist used by the Shizuku service. Each argument
 // is the complete request that the Go bridge would send over JNI.
 func TestAndroidCaptureOptions(t *testing.T) {
-	home := os.Getenv("JAVA_HOME")
-	if home == "" {
-		t.Skip("set JAVA_HOME to check the Android capture options")
-	}
-	dir := t.TempDir()
-	check := filepath.Join(dir, "Check.java")
 	const source = `package dev.wt.scrcpy;
 import java.util.Arrays;
 
@@ -39,25 +34,10 @@ class Check {
     }
 }
 `
-	if err := os.WriteFile(check, []byte(source), 0600); err != nil {
-		t.Fatal(err)
-	}
-	// Read through Go so changes invalidate the test cache.
-	src, err := os.ReadFile("android/app/src/main/java/dev/wt/scrcpy/CaptureOptions.java")
-	if err != nil {
-		t.Fatal(err)
-	}
-	file := filepath.Join(dir, "CaptureOptions.java")
-	if err := os.WriteFile(file, src, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if out, err := exec.Command(filepath.Join(home, "bin", "javac"), "-d", dir, file, check).CombinedOutput(); err != nil {
-		t.Fatalf("compile option check: %v\n%s", err, out)
-	}
-	args := []string{"-cp", dir, "dev.wt.scrcpy.Check"}
+	var args []string
 	for _, codec := range []string{"h264", "h265", "av1"} {
 		for _, fps := range []int{60, 120} {
-			m := mirror{encoder: videoEncoder{Codec: codec, Name: "c2.android.encoder"}, fps: fps}
+			m := mirror{encoder: videoEncoder{Codec: codec, Name: "c2.android.encoder", Kind: "sw"}, fps: fps}
 			for _, q := range profiles {
 				for _, audio := range []bool{false, true} {
 					args = append(args, strings.Join(m.options(q, audio), "\n"))
@@ -65,8 +45,35 @@ class Check {
 			}
 		}
 	}
+	runAndroidCheck(t, "CaptureOptions.java", source, args...)
+}
+
+func runAndroidCheck(t *testing.T, fileName, source string, args ...string) {
+	t.Helper()
+	home := os.Getenv("JAVA_HOME")
+	if home == "" {
+		t.Skip("set JAVA_HOME to run Android checks")
+	}
+	dir := t.TempDir()
+	check := filepath.Join(dir, "Check.java")
+	if err := os.WriteFile(check, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Read through Go so changes invalidate the test cache.
+	src, err := os.ReadFile("android/app/src/main/java/dev/wt/scrcpy/" + fileName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, fileName)
+	if err := os.WriteFile(file, src, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(filepath.Join(home, "bin", "javac"), "-encoding", "UTF-8", "-d", dir, file, check).CombinedOutput(); err != nil {
+		t.Fatalf("compile %s check: %v\n%s", fileName, err, out)
+	}
+	args = append([]string{"-cp", dir, "dev.wt.scrcpy.Check"}, args...)
 	if out, err := exec.Command(filepath.Join(home, "bin", "java"), args...).CombinedOutput(); err != nil {
-		t.Fatalf("Android capture options: %v\n%s", err, out)
+		t.Fatalf("check %s: %v\n%s", fileName, err, out)
 	}
 }
 
@@ -189,6 +196,29 @@ func TestVideoNegotiationAndCaptureLimits(t *testing.T) {
 			if !slices.Contains(args, arg) {
 				t.Fatalf("missing %s", arg)
 			}
+		}
+	}
+}
+
+func TestFastSoftwareCaptureBudget(t *testing.T) {
+	for _, test := range []struct {
+		codec, kind string
+		fps, edge   int
+	}{
+		{"h265", "sw", 120, 512}, {"av1", "sw", 120, 640}, {"h264", "sw", 120, 1024},
+		{"h265", "sw", 60, 1024}, {"av1", "sw", 60, 1024},
+		{"h265", "hw", 120, 1024}, {"av1", "hw", 120, 1024},
+		{"h265", "hybrid", 120, 1024}, {"av1", "", 120, 1024},
+	} {
+		m := mirror{encoder: videoEncoder{Codec: test.codec, Kind: test.kind}, fps: test.fps}
+		q := m.captureProfile(profiles["fast"])
+		if q != (profile{test.edge, 2_000_000}) || m.captureProfile(profiles["balanced"]) != profiles["balanced"] {
+			t.Fatalf("wrong preset for %+v: %+v", test, q)
+		}
+		r := newRateControl(profiles["balanced"], test.fps)
+		r.preset(q, time.Second)
+		if r.limit != q.forFPS(test.fps) || r.target != r.limit {
+			t.Fatalf("live switch for %+v: %+v", test, r)
 		}
 	}
 }

@@ -1,5 +1,90 @@
 const $ = id => document.getElementById(id)
 
+// Local zoom uses only CSS geometry on the existing video surface. The
+// navigator is the sole pan target. All fingers on the picture keep their
+// usual Android meaning, including a two-finger pinch.
+const lens = {scale: 1, x: .5, y: .5}
+const unit = v => Math.min(1, Math.max(0,v))
+
+function shift(canvas) {
+  canvas.style.translate = lens.dx * (.5 - lens.x) + 'px ' + lens.dy * (.5 - lens.y) + 'px'
+  const frame = $('lensFrame')
+  frame.style.left = lens.x * (1 - lens.w) * 100 + '%'
+  frame.style.top = lens.y * (1 - lens.h) * 100 + '%'
+}
+
+function layoutLens(canvas, width, height, w, h) {
+  lens.dx = Math.max(0, w - width)
+  lens.dy = Math.max(0, h - height)
+  lens.w = Math.min(1, width / w)
+  lens.h = Math.min(1, height / h)
+  const map = $('lensMap'), frame = $('lensFrame')
+  map.style.width = Math.max(44, Math.min(108,108*w/h)) + 'px'
+  map.style.height = Math.max(44, Math.min(108,108*h/w)) + 'px'
+  frame.style.width = lens.w * 100 + '%'
+  frame.style.height = lens.h * 100 + '%'
+  shift(canvas)
+}
+
+export function bindLens(refit, controls) {
+  const map = $('lensMap'), canvas = $('display'), panel = $('lens')
+  let drag
+  function set(scale) {
+    drag = null
+    if (scale === 1) lens.x = lens.y = .5
+    lens.scale = scale
+    panel.hidden = scale === 1
+    $('lensButton').setAttribute('aria-pressed', String(!panel.hidden))
+    $('lensScale').textContent = scale + '×'
+    refit()
+    controls(!panel.hidden)
+  }
+  $('lensScale').onclick = () => set(lens.scale === 2 ? 3 : lens.scale === 3 ? 1.5 : 2)
+  $('lensClose').onclick = () => { set(1); canvas.focus({preventScroll:true}) }
+  function move(e) {
+    const {rect, dx, dy} = drag
+    if (lens.w < 1) lens.x = unit(((e.clientX - rect.left) / rect.width - dx) / (1 - lens.w))
+    if (lens.h < 1) lens.y = unit(((e.clientY - rect.top) / rect.height - dy) / (1 - lens.h))
+    shift(canvas)
+  }
+  map.onpointerdown = e => {
+    if (!e.isPrimary || e.button !== 0 || drag) return
+    e.preventDefault()
+    map.setPointerCapture(e.pointerId)
+    const rect = map.getBoundingClientRect()
+    const x = (e.clientX - rect.left) / rect.width - lens.x * (1 - lens.w)
+    const y = (e.clientY - rect.top) / rect.height - lens.y * (1 - lens.h)
+    // Grab the frame at the point of contact. A tap outside it centers
+    // the visible region on the requested part of the screen.
+    const inside = x >= 0 && x <= lens.w && y >= 0 && y <= lens.h
+    drag = {id:e.pointerId, rect, dx:inside ? x : lens.w/2, dy:inside ? y : lens.h/2}
+    if (!inside) move(e)
+  }
+  map.onpointermove = e => { if (e.pointerId === drag?.id) move(e) }
+  map.onpointerup = map.onpointercancel = map.onlostpointercapture = e => {
+    if (e.pointerId !== drag?.id) return
+    if (e.type === 'pointerup') move(e)
+    drag = null
+    if (!panel.hidden) controls(true)
+  }
+  map.onkeydown = e => {
+    const step = e.shiftKey ? .025 : .1
+    if (e.key === 'ArrowLeft') lens.x = unit(lens.x - step)
+    else if (e.key === 'ArrowRight') lens.x = unit(lens.x + step)
+    else if (e.key === 'ArrowUp') lens.y = unit(lens.y - step)
+    else if (e.key === 'ArrowDown') lens.y = unit(lens.y + step)
+    else if (e.key === 'Enter' || e.key === ' ') lens.x = lens.y = .5
+    else return
+    e.preventDefault()
+    shift(canvas)
+  }
+  return {
+    get dragging() { return Boolean(drag) },
+    toggle() { set(panel.hidden ? 2 : 1) },
+    close() { if (!panel.hidden) set(1) },
+  }
+}
+
 // Rotate only the presentation layer. The video buffer and scrcpy's coordinate
 // system keep their original dimensions. Opening the keyboard must not rotate it.
 export function layoutDisplay(canvas, picture) {
@@ -12,16 +97,18 @@ export function layoutDisplay(canvas, picture) {
   const h = turn ? picture.width : picture.height
   const zoom = $('zoom'), pan = $('pan')
   const fit = Math.min(width / w, height / h)
-  // Magnification is confined to the editor. Changing the visible section
-  // reuses the decoded frame and the same DOM-to-video mapping as direct taps.
+  // The text editor has its own width-fit mode, centered on the last tap.
   zoom.hidden = $('composer').hidden || fit * w >= width - 1
   pan.hidden = zoom.hidden || zoom.getAttribute('aria-pressed') !== 'true'
   const reach = document.body.classList.contains('reach')
-  const scale = reach ? Math.min(width * .76 / w, height * .65 / h) : pan.hidden ? fit : width / w
+  const scale = reach ? Math.min(width * .76 / w, height * .65 / h) : pan.hidden ? fit * lens.scale : width / w
   const offset = (height - h * scale) * (Number(pan.value) / 1000 - .5)
-  if (reach) {
+  if (lens.scale > 1) {
+    layoutLens(canvas, width, height, w * scale, h * scale)
+  } else if (reach) {
     const side = $('edge').dataset.side === 'left' ? -1 : 1
-    const x = Math.max(0, (width - w * scale) / 2 - 20)
+    // Leave the handle entirely in the gutter for one-handed use.
+    const x = Math.max(0, (width - w * scale) / 2 - 44)
     const y = Math.max(0, (height - h * scale) / 2 - 8)
     canvas.style.translate = side * x + 'px ' + y + 'px'
   } else canvas.style.translate = pan.hidden ? '' : '0 ' + offset + 'px'
@@ -30,12 +117,15 @@ export function layoutDisplay(canvas, picture) {
   canvas.style.height = Math.max(1, picture.height * scale) + 'px'
   const gutter = (width - w * scale) / 2
   $('tools').style.setProperty('--offset', Math.min(0, 12 - gutter) + 'px')
-  // Leave space for the 44 px handle, its gap and the 144 px keypad.
-  const sides = height >= 224 && gutter >= 204 && ['left','right'].every(side => {
-    const safe = parseFloat(css.getPropertyValue('--' + side)) || 0
-    return gutter + parseFloat(css.getPropertyValue('padding-' + side)) - safe >= 204
-  })
-  $('workspace').classList.toggle('side-controls', sides)
+  // In edge-to-edge mode a cutout can still occupy part of a gutter.
+  const inset = side => parseFloat(css.getPropertyValue('--' + side)) || 0
+  const space = gutter + Math.min(parseFloat(css.paddingLeft) - inset('left'), parseFloat(css.paddingRight) - inset('right'))
+  const usable = area.clientHeight - inset('top') - inset('bottom')
+  // The keypad leaves 44px for the handle. When zoomed in, a single
+  // column leaves the opposite gutter for the map and sound controls.
+  const workspace = $('workspace')
+  workspace.classList.toggle('side-controls', lens.scale === 1 && usable >= 224 && space >= 204)
+  workspace.classList.toggle('dock-lens', lens.scale > 1 && usable >= 320 && space >= 104)
 }
 
 export function bindComposer(send, changed, refit) {
@@ -121,7 +211,7 @@ export function bindComposer(send, changed, refit) {
   text.onkeydown = event => {
     if (composing || event.isComposing) return
     if (event.key === 'Escape') close()
-    else if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') paste.click()
+    else if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') submit(event)
     else return
     event.preventDefault()
   }
@@ -130,16 +220,17 @@ export function bindComposer(send, changed, refit) {
   box.onmousedown = event => {
     if (event.target.closest('button')) event.preventDefault()
   }
-  paste.onclick = () => {
+  paste.onclick = submit
+  function submit(event) {
     if (!text.value || composing) return
-    send({type: 'paste', text: text.value})
+    send({type: 'paste', text: text.value}, event.timeStamp)
     text.value = ''
     update()
     text.focus({preventScroll:true})
   }
   for (const button of box.querySelectorAll('[data-key]')) {
-    button.onclick = () => {
-      if (!composing) send({type: 'key', key: button.dataset.key})
+    button.onclick = event => {
+      if (!composing) send({type: 'key', key: button.dataset.key}, event.timeStamp)
       text.focus({preventScroll:true})
     }
   }
@@ -155,6 +246,7 @@ async function prepareLaunch() {
   await mark.decode()
   const w = Math.min(screen.width, screen.height), h = Math.max(screen.width, screen.height)
   const scale = devicePixelRatio
+  const dark = matchMedia('(prefers-color-scheme: dark)').matches
   const canvas = document.createElement('canvas')
   for (const [orientation, width, height] of [['portrait', w, h], ['landscape', h, w]]) {
     canvas.width = Math.round(width * scale)
@@ -162,8 +254,8 @@ async function prepareLaunch() {
     const ctx = canvas.getContext('2d', {alpha:false})
     ctx.scale(scale, scale)
     const mist = ctx.createLinearGradient(0, 0, 0, height * .83)
-    mist.addColorStop(0, '#e2f7f0')
-    mist.addColorStop(1, '#ffffff')
+    mist.addColorStop(0, dark ? '#103232' : '#e2f7f0')
+    mist.addColorStop(1, dark ? '#0b161b' : '#ffffff')
     ctx.fillStyle = mist
     ctx.fillRect(0, 0, width, height)
     ctx.drawImage(mark, width / 2 - 38, height / 2 - 38, 76, 76)

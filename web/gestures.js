@@ -36,7 +36,7 @@ export function saveView(view) {
   try { localStorage.setItem(storageKey, JSON.stringify(view)) } catch { /* Storage may be disabled. */ }
 }
 
-export function bindHandle({view, toggle, navigate, refit, reach}) {
+export function bindHandle({view, toggle, navigate, refit, hold}) {
   const edge = document.getElementById('edge')
   const grip = document.getElementById('grip')
   const fan = document.getElementById('fan')
@@ -108,7 +108,7 @@ export function bindHandle({view, toggle, navigate, refit, reach}) {
       top: grip.offsetTop, height: edge.clientHeight, mode: null,
     }
     drag.timer = setTimeout(() => {
-      if (drag && !drag.mode && reach()) drag.mode = 'reach'
+      if (drag && !drag.mode && hold()) drag.mode = 'hold'
     }, 430)
     edge.classList.add('dragging')
   }
@@ -124,7 +124,7 @@ export function bindHandle({view, toggle, navigate, refit, reach}) {
     if (mode === 'move') {
       view.y = next
       apply()
-    } else if (key) navigate(key)
+    } else if (key) navigate(key, event.timeStamp)
   }
   grip.onpointercancel = grip.onlostpointercapture = event => {
     if (drag?.id === event.pointerId) stop()

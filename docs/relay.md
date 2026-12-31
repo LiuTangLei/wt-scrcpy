@@ -2,123 +2,164 @@
 
 [Back to the guide](../README.md) · [简体中文](relay.zh-CN.md) · [Security](../SECURITY.md)
 
-Use a server you control with a public address and working UDP. The Android app or a computer with a USB cable connects out from home, even behind CGNAT. There is no need for port forwarding or dynamic DNS at home. One relay accepts one device and one operator at a time.
+Use a domain and a public server with UDP connectivity. The Android app or a computer with USB connects out from home, including behind CGNAT. No port forwarding is needed at home. One relay serves one phone and one operator at a time. The relay forwards compressed media and needs no GPU.
+
+**Use a server you trust.** The browser and device each have an encrypted connection to the relay. Its administrator can read video, audio and controls and change the web client. Keep ADB, pairing and debugging ports private.
+
+## 1. Choose one deployment
+
+| Server | Cloud inbound ports | Browser URL | Device endpoint |
+| --- | --- | --- | --- |
+| [Dedicated 443 with automatic TLS](#dedicated-443-with-automatic-tls) | TCP 443, UDP 443 | `https://phone.example.com` | Same address |
+| [Existing Nginx and certificate](#existing-nginx-and-certificate) | TCP 443, UDP 8443 | `https://phone.example.com` | `https://phone.example.com:8443` |
+
+Replace `phone.example.com` with your dedicated lowercase hostname. Point its A record directly at the server. Allow the listed ports in both the cloud security group and host firewall. Check firewall rules for both IPv4 and IPv6. Publish an AAAA record only when the page and WebTransport both work over IPv6. An HTTP-only CDN, login page or TCP tunnel cannot carry or protect WebTransport. Both clients need outbound UDP.
+
+For a first installation on Linux with a running [systemd 247+](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#LoadCredential=), download the [Linux ZIP](../README.md#downloads) matching the server architecture, verify its checksum, extract the entire folder and run the commands inside it. No ADB installation is needed on the server. The script enables startup at boot and refuses to replace an existing installation. See [upgrades](#upgrades-rotation-and-shutdown) for an existing service.
+
+### Dedicated 443 with automatic TLS
+
+Use a server with public TCP and UDP 443 free. Passing `-letsencrypt` accepts the [Let's Encrypt subscriber agreement](https://letsencrypt.org/repository/). Choose a name suitable for public certificate logs.
+
+```sh
+sudo sh deploy/install-relay.sh -letsencrypt phone.example.com
+```
+
+The `wt-scrcpy-auto.service` unit obtains the first certificate using [TLS-ALPN-01](https://letsencrypt.org/docs/challenge-types/#tls-alpn-01) on TCP 443. Keep it running for automatic renewal. Follow issuance with `sudo journalctl -u wt-scrcpy-auto -f`. Protect the account and certificate keys in `/var/lib/wt-scrcpy/acme`.
+
+### Existing Nginx and certificate
+
+Use [Nginx 1.25.1+ with HTTP/2](https://nginx.org/en/docs/http/ngx_http_v2_module.html). Nginx serves the web client. Both peers use UDP 8443 directly for media and input.
 
 ```text
-Safari ─── TCP 443 ───► Nginx ─── HTTPS ───► 127.0.0.1:8787 on the relay
-       └── UDP 8443 ──► wt-scrcpy relay ◄── UDP 8443 ─── Android app or USB host
+Safari ─ TCP 443 ─► Nginx ─ HTTPS ─► 127.0.0.1:8787
+   └─── UDP 8443 ──────────► relay ◄── UDP 8443 ─ Android app or USB host
 ```
 
-HTTPS serves the page. Both endpoints initiate WebTransport sessions for video, audio and input. The relay forwards compressed media without a GPU. **The two connections are separately encrypted. The relay can read the screen, audio and controls.** Trust its administrator and protect the host, reverse proxy and keys. Keep ADB, wireless debugging and pairing ports private.
-
-## 1. Choose the public entry points
-
-| Server | Browser address | Device address | Setup |
-| --- | --- | --- | --- |
-| Existing websites on TCP 443 | `https://phone.example.com` | `https://phone.example.com:8443` | Split ports, described below |
-| Dedicated address with TCP and UDP 443 available | `https://phone.example.com` | `https://phone.example.com` | See the final section |
-
-Replace `phone.example.com` throughout. Point its A record directly to the server. The examples bind IPv4. Publish AAAA only when both ports also work over IPv6. Use a full certificate chain for this name trusted by both clients.
-
-Allow **TCP 443 and UDP 8443** in the cloud security group and host firewall. Restrict sources where possible. Keep TCP 8787 on loopback. HTTP reverse proxies, TCP-only tunnels and web login pages do not carry or protect the UDP session. Use DNS without an HTTP-only CDN proxy. Both clients must be able to send outbound UDP. For networks that permit UDP 443 only, see the dedicated option below.
-
-## 2. Configure the relay
-
-Verify `SHA256SUMS` and extract the Linux release for the server architecture. Run the following from that directory with permission to manage a dedicated configuration directory. Install your certificate chain and its private key as `/etc/wt-scrcpy/fullchain.pem` and `/etc/wt-scrcpy/privkey.pem`. Keep the native service files accessible only to the administrator. The relay has no ADB dependency.
+Supply absolute paths to an administrator-controlled certificate chain and private key. The installer links to these files and starts `wt-scrcpy.service`.
 
 ```sh
-umask 077
-install -d -m 700 /etc/wt-scrcpy
-./wt-scrcpy -generate-token /etc/wt-scrcpy/browser.key
-./wt-scrcpy -generate-token /etc/wt-scrcpy/device.key
+sudo sh deploy/install-relay.sh -nginx phone.example.com \
+  /etc/letsencrypt/live/phone.example.com/fullchain.pem \
+  /etc/letsencrypt/live/phone.example.com/privkey.pem
 ```
 
-Give the contents of `browser.key` privately to the operator. Give only `device.key` to the Android app or USB host. They must be different. Keep both out of URLs, command lines, screenshots and repositories. Key generation refuses to overwrite a file.
+The script leaves existing sites untouched. Check the hostname, certificate paths and CA bundle path in `/etc/wt-scrcpy/nginx.conf`. Include it once inside the Nginx `http { ... }` block, then test and reload.
+
+```nginx
+include /etc/wt-scrcpy/nginx.conf;
+```
 
 ```sh
-run_relay() {
-  ./wt-scrcpy -relay -origin https://phone.example.com \
-    -listen 127.0.0.1:8787 -udp-listen 0.0.0.0:8443 \
-    -cert /etc/wt-scrcpy/fullchain.pem -key /etc/wt-scrcpy/privkey.pem \
-    -token-file /etc/wt-scrcpy/browser.key \
-    -device-key-file /etc/wt-scrcpy/device.key "$@"
-}
-run_relay -check
+sudo nginx -t && sudo systemctl reload nginx
 ```
 
-Use the exact lower-case page origin without a path, trailing slash or default `:443`. The `-udp-listen` port is advertised to both clients. Expose that same UDP port publicly. The offline check validates local settings, certificate name and validity dates, and the distinct keys. To configure the Android app in one step, export a private file with just its endpoint and device key.
+Keep TCP 8787 on loopback. After certificate renewal run `sudo systemctl restart wt-scrcpy.service`, then test and reload Nginx. The service reads the credentials on startup. Restarting interrupts active sessions.
+
+## 2. Test the network and distribute the setup files
+
+On the network you plan to use, open `https://phone.example.com`. Choose **Guide → Run test**. This checks the page configuration and WebTransport handshake separately, without an access key or an online phone. You can also check just the HTTP path.
 
 ```sh
-run_relay -export-device "$HOME/Android.wt-device"
+curl --fail https://phone.example.com/config
 ```
 
-## 3. Start the relay and add Nginx
+Expect `"relay":true` and, for Nginx, an `endpoint` of `https://phone.example.com:8443/control`. With dedicated 443 the endpoint omits `:8443`. If the page loads but the handshake fails, check UDP, firewalls, the certificate chain, DNS and the clock. A TCP probe cannot verify UDP.
 
-Choose one service option. For a foreground test you can also invoke `run_relay` with access to the files and use Ctrl+C to stop.
+Each file is a **plaintext credential**. Transfer it privately over an encrypted channel to its intended recipient. Keep the originals secure and remove extra copies from downloads and shared storage. Keep both files and their contents out of web roots, URLs, logs and screenshots.
 
-**systemd**. Replace the hostname in the [unit](../deploy/wt-scrcpy.service). A dynamic service user receives the four files through `LoadCredential`.
+| On the server | Recipient | Purpose |
+| --- | --- | --- |
+| `/etc/wt-scrcpy/device.wt-device` | USB computer or Android app | Registers the phone and includes the UDP port |
+| `/etc/wt-scrcpy/browser.wt-browser` | Operator's iPhone or other browser | Authorizes viewing, listening and control |
+
+### Download a file without signing in as root
+
+If you use SFTP with a regular account, sign in to the server with the same account over SSH. In the extracted Linux ZIP, run **one** of these commands. The script asks `sudo` to read the selected file.
+
+| Download for | Command |
+| --- | --- |
+| Browser | `sh deploy/transfer.sh browser` |
+| USB computer or Android app | `sh deploy/transfer.sh device` |
+
+Leave the terminal open. In your SFTP client download the file from the displayed path in your home directory. Press Enter in the terminal to remove the temporary copy. Repeat for the other device. If the server crashes, check your home directory for leftover `wt-transfer.*` folders. Keep the service files under `/etc/wt-scrcpy` private.
+
+## 3. Choose one device host at home
+
+### USB computer for unattended operation
+
+Enable USB debugging on Android, connect a data cable and authorize this computer. Extract [the computer's ZIP](../README.md#downloads), put `device.wt-device` beside the executable and start the launcher. Check the domain and select **2**. Enter alone keeps access local. If ADB is missing, press `D` then Enter to open Google's download page. Keep the computer awake and look for **Online**.
+
+Alternatively run these commands in the extracted folder. On Windows use `.\wt-scrcpy.exe`. For multiple devices append `-serial SERIAL` to both.
 
 ```sh
-install -m 755 wt-scrcpy /usr/local/bin/wt-scrcpy
-install -m 644 deploy/wt-scrcpy.service /etc/systemd/system/wt-scrcpy.service
-systemctl daemon-reload
-systemctl enable --now wt-scrcpy
-systemctl status wt-scrcpy --no-pager
+./wt-scrcpy -connect device.wt-device -check
+./wt-scrcpy -connect device.wt-device
 ```
 
-**Docker Compose**. Run from the extracted Linux directory with Nginx on the host. The [container](../deploy/compose.yaml) runs read-only as UID and GID 65532. Mount only the four files above. Use real files without links outside the mount. Grant read access to a dedicated group, for example `root:65532` with `0750` on the directory and `0640` on the files. Account for any user namespace mapping.
-
-```sh
-export WT_HOST=phone.example.com
-docker compose -p wt-scrcpy -f deploy/compose.yaml build
-docker compose -p wt-scrcpy -f deploy/compose.yaml run --rm --no-deps relay -check
-docker compose -p wt-scrcpy -f deploy/compose.yaml up -d
-```
-
-**Nginx**. Include the [HTTPS configuration](../deploy/nginx-https.conf) inside `http {}`. Change both `server_name` and `proxy_ssl_name`, check the certificate paths and locate your system CA bundle. Preserve the original Host, upstream SNI and upstream certificate verification. Keep `/config` uncached. Test with `nginx -t`, then reload. Public UDP 8443 goes straight to wt-scrcpy.
-
-```sh
-curl --fail --silent --show-error https://phone.example.com/config
-```
-
-Look for `"relay":true` and `"endpoint":"https://phone.example.com:8443/control"`. This public response contains no keys and checks only the page path.
-
-Open the page on the network you will use for control. Choose **Guide → Run test** to time the configuration request and the WebTransport handshake to the advertised UDP port. The test uses no key and works with the phone offline. If configuration fails, check the HTTP proxy. If the handshake fails, check UDP, the certificate and the page origin. Finish by connecting both endpoints and exercising input from another network.
-
-## 4. Connect a device from home
-
-### USB computer for unattended use
-
-Install [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools). Enable USB debugging on your phone and authorize the computer. Extract its release ZIP, transfer the device key privately, then run these commands from the extracted directory. On Windows use `.\wt-scrcpy.exe`. Add `-serial SERIAL` to both commands when several devices are available.
-
-```sh
-adb devices
-./wt-scrcpy -connect https://phone.example.com:8443 -device-key-file device.key -check
-./wt-scrcpy -connect https://phone.example.com:8443 -device-key-file device.key
-```
-
-Keep the computer awake. The offline check covers configuration, ADB and scrcpy integrity. The second command opens the outbound session. Network failures trigger retries with backoff. Correct invalid certificates and rejected credentials before starting again. Press Ctrl+C to stop.
+The first command checks the file, ADB authorization and JAR integrity offline. The second connects and retries transient failures. Correct invalid certificates or credentials before restarting. Press Ctrl+C to stop sharing.
 
 ### Android 11 or later without a computer
 
-<img src="android.png" width="285" alt="Android app authorization, setup import and start controls">
+1. Install the [APK](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.4.0/wt-scrcpy-v0.4.0-android.apk) on a 64-bit ARM or x86 device and verify its [signer](../SECURITY.md#android-release-identity). Follow [Shizuku's guide](https://shizuku.rikka.app/guide/setup/) to pair and start it with wireless debugging. The app requires Android shell privileges and refuses root mode.
+2. Open [wt-scrcpy](android.png) and authorize it. Choose **Import setup** and select `device.wt-device`, or copy both lines and tap **Paste setup**. Clear the clipboard copy and verify the host and port. You can also enter the device endpoint and device key. A publicly trusted certificate needs no custom CA.
+3. Allow notifications and tap **Start connection**. On a personal phone you can enable local encryption. Android Keystore protects the device key and optional CA. The address remains visible. Saving and unlocking require a strong biometric or device credential. Use **Remove** to delete the copy.
+4. Capture starts only after an operator authenticates. Stop from the app or notification to take the phone offline. Removing the app from Recents also stops sharing. After a reboot, start Shizuku and sharing again. Check sleep, lock, network changes and battery restrictions before leaving the phone.
 
-1. Install the verified APK for arm64-v8a or x86_64 on a device you administer. Follow [Shizuku's guide](https://shizuku.rikka.app/guide/setup/) to pair and start Shizuku over wireless debugging. The app accepts a shell-privileged service only. Root mode is refused.
-2. Open wt-scrcpy, authorize it and use **Import setup** to select `Android.wt-device`. Check the host and port. Delete transfer copies afterwards. Alternatively enter `phone.example.com:8443` and the device key. Public certificates need no custom CA.
-3. Allow notifications, select **Start connection** and wait for **Online and ready**. Return to the Home Screen. Capture begins when a browser authenticates. Use **Stop remote control** in the app or notification to end sharing. Removing the app from Recents also stops sharing.
-4. The app keeps credentials in memory. After a reboot, start Shizuku again, provide the setup and reconnect. Power management may interrupt the foreground service. Test sleep, lock and network changes before leaving the phone. Prefer USB if nobody can restart sharing locally.
+## 4. Connect from iPhone
 
-## 5. Connect from iPhone
+Check the browser address first. For a standalone window, [add it to the Home Screen](../README.md#full-screen-on-iphone) and launch it there. Choose **Import setup** and select `browser.wt-browser` or paste the whole file into the key field. You can drop the file on desktop or enter just the browser key. Start with **Fast** and **Auto**. Enable audio if wanted.
 
-Open `https://phone.example.com` in Safari. For a standalone window, add it to the Home Screen first. Enter the **browser key** and start with Fast and Auto. Enable Audio and Full screen as desired. On Android 11, unlock the phone first. Tap the handle, then the status bar to see both round trips, codecs, frame counters and the audio queue. See [gestures and full screen](../README.md#full-screen-on-iphone).
+Tap the handle, then the FPS readout to see both round trips, codecs and sound. On personal devices that offer **More → Quick connect**, a passkey can protect a local copy. The Home Screen app and browser may have separate storage. Keep the original file for use after clearing site data. See [security](../SECURITY.md#saving-a-key-on-a-personal-device).
 
-Disconnecting the browser ends capture and leaves the device available. Stop the Android app or USB host to withdraw access. To revoke a key, replace its file and restart the relay, then distribute the new key privately. After certificate renewal, update the full chain and private key, restart the relay and reload Nginx.
+Disconnecting the browser leaves the device available. If the page says **Waiting for the phone**, you have about 12 seconds to start the device host. If it stays offline, check the status on Android or the computer. On Android you can tap **Retry now** after fixing connectivity.
 
-## Dedicated port 443 and troubleshooting
+| Device status | Next check |
+| --- | --- |
+| Cannot resolve relay name | Check the domain in `device.wt-device` and DNS on the home network. |
+| Cannot reach the relay | Check outbound UDP at home and inbound UDP at the server. With Nginx the device uses UDP 8443 even when the web page uses 443. |
+| Relay already in use | Stop the other device host first. A broken connection may take a few seconds to expire. |
+| Certificate or key rejected | Check the hostname, certificate chain and device file. Stop and reconnect with the corrected setup. |
 
-- **Single port**. On a dedicated address, include the [layer 4 configuration](../deploy/nginx-stream.conf) in the top-level `stream {}` block. Point both TCP and UDP 443 to `127.0.0.1:8787`, keep `-listen 127.0.0.1:8787` and remove `-udp-listen`. Alternatively bind the relay directly with `-listen 0.0.0.0:443` and grant only the low-port binding permission. Regenerate the device setup for the new endpoint. Avoid conflicting HTTPS and HTTP/3 listeners on that address.
-- **The page loads but the session fails**. Check `/config`, DNS, the full certificate chain, time and UDP reachability. With split ports only the device address includes `:8443`. A TCP probe cannot check WebTransport.
-- **Offline or busy**. Check that one device is connecting, the previous session has ended, the PC is awake and Android permissions and the notification remain active. After a hard disconnect, allow the old session to time out.
-- **Private CA**. The browser must trust it. On the USB host pass `-ca-file ca.pem` or select the private CA in the Android app for this relay. Configure Nginx upstream trust as well. Keep certificate verification enabled.
-- **Slow responses**. Choose a relay with low loss and short round trips to both endpoints. Check home upload and server bandwidth. Try Fast at 60 FPS. Control RTT excludes display, encoding and decoding.
-- **Bandwidth**. A relay receives one copy of the video and sends one copy. Each sustained 1 Mbps of video adds about 0.45 GB of egress per hour. At 6 Mbps that is 2.7 GB, at 18 Mbps it is 8.1 GB. Add audio, retransmissions and protocol overhead. A static screen often lowers the average bitrate.
+## Alternatives to the installer
+
+### Manual process
+
+With a trusted certificate, create a new directory using the first command below. This example uses TCP and UDP 443 on one public address. Before the last two commands, install the certificate chain and key as `relay/fullchain.pem` and `relay/privkey.pem`, or pass `-cert PATH -key PATH` to both. Use a restricted account allowed to bind the port.
+
+```sh
+./wt-scrcpy -init-relay ./relay -origin https://phone.example.com
+./wt-scrcpy -relay ./relay -listen 0.0.0.0:443 -check
+./wt-scrcpy -relay ./relay -listen 0.0.0.0:443
+```
+
+For automatic certificates, if you accept the agreement above, replace `-listen 0.0.0.0:443` in both commands with `-letsencrypt`. Keep `relay/acme` writable and persistent. The offline `-check` inspects local settings only. It requests no certificate and cannot check public connectivity. For a custom HTTPS port with your own certificate include it in `-origin` and adjust the listening port.
+
+### Docker Compose with Nginx
+
+This is a separate deployment. Use the Linux ZIP matching the host. Keep Nginx on the host. Initialize the split ports and put the certificate chain and private key in this new directory using the names above. Use real files here. Links outside the directory are inaccessible to the container.
+
+```sh
+sudo ./wt-scrcpy -init-relay /etc/wt-scrcpy -origin https://phone.example.com -udp-port 8443
+```
+
+The following permissions assume regular Linux Docker with group 65532 reserved for this service. The container runs as 65532. Adjust for rootless Docker or user namespace mappings.
+
+```sh
+sudo sh -ec '
+  cd /etc/wt-scrcpy
+  set -- browser.wt-browser device.wt-device fullchain.pem privkey.pem
+  chown root:65532 . "$@"
+  chmod 640 "$@"
+  chmod 750 .
+'
+sudo docker compose -f deploy/compose.yaml up -d --build
+```
+
+Follow the Nginx include and network checks above. After replacing the certificate files run `sudo docker compose -f deploy/compose.yaml restart relay`, then test and reload Nginx.
+
+## Upgrades, rotation and shutdown
+
+- **From 0.3**. Back up your configuration. Use `-init-relay` in a new directory to generate both setup files with the intended host and ports. Update the relay binary, service definition, device host, matching JAR and both setup files together. Check the [systemd unit](../deploy/wt-scrcpy.service) and [Nginx example](../deploy/nginx-https.conf) when updating manually. After changing the unit, run `sudo systemctl daemon-reload` and restart the service. Change the device command to `-connect device.wt-device` and reopen the page or Home Screen app.
+- **Revoke access**. Generate a new pair in a separate private directory with the same host and ports. Replace the affected role file in the service directory, preserve permissions and restart the relay. Distribute the replacement privately. After a server compromise replace all credentials on a clean host. Remove affected saved copies in the browser or Android app before importing again.
+- **Stop permanently**. Use `sudo systemctl disable --now wt-scrcpy-auto.service` or `sudo systemctl disable --now wt-scrcpy.service`. For Compose use `sudo docker compose -f deploy/compose.yaml down`. Remove this site's Nginx include, test and reload, then close ports dedicated to it. Secure or dispose of private files. Keep shared site certificates intact.

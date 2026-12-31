@@ -21,17 +21,8 @@ services:
     entrypoint:
       - /wt-scrcpy
       - -relay
-      - -origin
-      - https://${WT_HOST:?Set WT_HOST to the public hostname}
+      - /config
       - -listen
       - 0.0.0.0:8787
       - -udp-listen
       - 0.0.0.0:8443
-      - -cert
-      - /config/fullchain.pem
-      - -key
-      - /config/privkey.pem
-      - -token-file
-      - /config/browser.key
-      - -device-key-file
-      - /config/device.key

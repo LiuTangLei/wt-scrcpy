@@ -23,6 +23,12 @@ assert(Object.hasOwn(encoders, codec), 'Set CODEC to h264, h265 or av1')
 assert(['chromium','webkit'].includes(engine), 'Set BROWSER to chromium or webkit')
 const [encoder, format] = encoders[codec]
 
+export function colors({generate, encoder, format}) {
+  assert.equal(format,'h264')
+  for (const color of ['blue', 'green']) generate('-i', 'color=c='+color+':size=160x320',
+    '-frames:v','1','-pix_fmt','yuv420p','-c:v',encoder,'-tune','zerolatency','-f',format,'160-'+color)
+}
+
 // The direct gateway needs a free UDP port with the same number as TCP.
 // The relay has a separate probe for its media endpoint.
 async function probeAddress(relay) {
@@ -50,9 +56,9 @@ async function probeAddress(relay) {
   }
 }
 
-export async function run(prepare, test, network) {
+export async function run(prepare, test, {network, manualDevice = false, localhost = false, desktop = false} = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'wt-browser-'))
-  const relay = !!network || process.env.ROUTE === 'relay'
+  const relay = localhost || manualDevice || !!network || process.env.ROUTE === 'relay'
   const read = file => readFileSync(join(dir, file), 'utf8').trim()
   const children = []
   let browser
@@ -68,19 +74,21 @@ export async function run(prepare, test, network) {
     })
     prepare({generate, encoder, format, dir, codec})
     generate('-i', 'sine=frequency=931:sample_rate=48000:duration=0.6', '-ac', '2', '-c:a', 'aac', '-f', 'adts', 'signal.aac')
-    execFileSync(binary, ['-generate-token', 'access.key'], {cwd: dir, env})
-    const token = read('access.key')
+    let token, startDevice, launcher
     const start = async args => {
-      execFileSync(binary, ['-check', ...args], {cwd: dir, env})
-      const child = spawn(binary, args, {cwd: dir, env, stdio:['ignore','ignore','pipe']})
+      if (!desktop) execFileSync(binary, ['-check', ...args], {cwd: dir, env})
+      const child = spawn(binary, args, {cwd: dir, env, stdio:[desktop ? 'pipe' : 'ignore','ignore','pipe']})
       children.push(child)
       const ready = once(child.stderr, 'data', {signal: AbortSignal.timeout(8000)})
       child.stderr.on('data', line => process.stderr.write(line))
       await ready
+      return child
     }
     const addr = await probeAddress(relay)
-    const origin = (relay ? 'https://' : 'http://') + addr
-    const serve = ['-listen', addr, '-token-file', 'access.key']
+    // WebAuthn requires a hostname. Bind the same loopback sockets.
+    const host = localhost ? 'localhost' : '127.0.0.1'
+    const origin = (relay ? 'https://' : 'http://') + host + ':' + addr.split(':')[1]
+    const serve = ['-listen', addr]
     const launch = {channel: process.env.BROWSER_CHANNEL || undefined}
     let trust
     if (relay) {
@@ -91,8 +99,9 @@ export async function run(prepare, test, network) {
       const listen = network ? '[::1]:' + udp.address().port : media
       if (network) network.attach(udp)
       else await new Promise(resolve => udp.close(resolve))
-      execFileSync(binary, ['-generate-token', 'device.key'], {cwd:dir, env})
-      writeFileSync(join(dir, 'test.cnf'), '[req]\ndistinguished_name=dn\nx509_extensions=leaf\n[dn]\n[leaf]\nsubjectAltName=IP:127.0.0.1\n')
+      execFileSync(binary, ['-init-relay', 'relay', '-origin', origin, '-udp-port', media.split(':')[1]], {cwd:dir, env})
+      token = read('relay/browser.wt-browser').split('\n').at(-1)
+      writeFileSync(join(dir, 'test.cnf'), '[req]\ndistinguished_name=dn\nx509_extensions=leaf\n[dn]\n[leaf]\nsubjectAltName=IP:127.0.0.1,DNS:localhost\n')
       execFileSync('openssl', ['req','-x509','-newkey','ec','-pkeyopt','ec_paramgen_curve:prime256v1','-pkeyopt','ec_param_enc:named_curve',
         '-nodes','-days','2','-subj','/CN=127.0.0.1','-config','test.cnf','-keyout','test.key','-out','test.pem'],
         {cwd:dir, stdio:['ignore','ignore','pipe']})
@@ -100,13 +109,21 @@ export async function run(prepare, test, network) {
       if (engine === 'chromium') {
         const spki = cert.publicKey.export({type:'spki', format:'der'})
         launch.args = ['--ignore-certificate-errors-spki-list=' + createHash('sha256').update(spki).digest('base64')]
+        if (localhost) launch.args.push('--host-resolver-rules=MAP localhost 127.0.0.1')
       }
-      trust = {url: 'https://' + media + '/control', hash: [...createHash('sha256').update(cert.raw).digest()]}
-      const deviceKey = ['-device-key-file', 'device.key']
-      await start([...serve, '-relay', '-origin', origin, '-udp-listen', listen, '-cert', 'test.pem', '-key', 'test.key', ...deviceKey])
-      await start(['-connect', 'https://' + media, '-ca-file', 'test.pem', '-serial', 'wt-test', ...deviceKey])
+      trust = {url: 'https://' + host + ':' + media.split(':')[1] + '/control', hash: [...createHash('sha256').update(cert.raw).digest()]}
+      await start([...serve, '-relay', 'relay', '-udp-listen', listen, '-cert', 'test.pem', '-key', 'test.key'])
+      startDevice = () => start(['-connect', 'relay/device.wt-device', '-ca-file', 'test.pem', '-serial', 'wt-test'])
+      if (!manualDevice) await startDevice()
+    } else if (desktop) {
+      // The Linux launcher can be tested with a private xdg-open.
+      assert.equal(process.platform, 'linux')
+      writeFileSync(join(dir,'xdg-open'), '#!/bin/sh\nprintf "%s\\n" "$@" > opened\n',{mode:0o700})
+      launcher = await start([...serve,'-open'])
     } else {
-      await start([...serve, '-serial', 'wt-test'])
+      execFileSync(binary, ['-generate-token', 'access.key'], {cwd: dir, env})
+      token = read('access.key')
+      await start([...serve, '-serial', 'wt-test', '-token-file', 'access.key'])
     }
     browser = await ({chromium, webkit}[engine]).launch(launch)
     const context = await browser.newContext({isMobile:true, hasTouch:true, viewport:{width:390,height:844}, locale:language})
@@ -165,7 +182,7 @@ export async function run(prepare, test, network) {
         return dest
       }
     })
-    await test({page, origin, language, engine, codec, relay, dir, read, token, errors})
+    await test({page, origin, language, engine, codec, relay, dir, read, token, errors, startDevice, launcher})
   } finally {
     await browser?.close()
     for (const child of children.reverse()) {

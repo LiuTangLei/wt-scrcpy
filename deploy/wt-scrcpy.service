@@ -4,14 +4,11 @@ After=network.target
 
 [Service]
 DynamicUser=yes
-LoadCredential=browser.key:/etc/wt-scrcpy/browser.key
-LoadCredential=device.key:/etc/wt-scrcpy/device.key
+LoadCredential=browser.wt-browser:/etc/wt-scrcpy/browser.wt-browser
+LoadCredential=device.wt-device:/etc/wt-scrcpy/device.wt-device
 LoadCredential=fullchain.pem:/etc/wt-scrcpy/fullchain.pem
 LoadCredential=privkey.pem:/etc/wt-scrcpy/privkey.pem
-ExecStart=/usr/local/bin/wt-scrcpy -relay -origin https://phone.example.com \
-    -listen 127.0.0.1:8787 -udp-listen 0.0.0.0:8443 \
-    -cert %d/fullchain.pem -key %d/privkey.pem \
-    -token-file %d/browser.key -device-key-file %d/device.key
+ExecStart=/usr/local/bin/wt-scrcpy -relay %d
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

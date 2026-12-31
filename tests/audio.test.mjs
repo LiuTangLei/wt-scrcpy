@@ -159,6 +159,25 @@ test('the playout clock tolerates a varying render quantum without skipping samp
   assert.equal(queue.underruns,0)
 })
 
+test('recent input distinguishes a silent stream, either channel, mute and missing units', () => {
+  const sink = new AudioSink({postMessage(){}})
+  const push = (l,r) => sink.forward({numberOfFrames:32, numberOfChannels:2, sampleRate:48000,
+    copyTo(out,{planeIndex}) { out[31] = planeIndex ? r : l }})
+  assert.equal(sink.signal(performance.now()),'waiting')
+  push(0,-.00005)
+  assert.equal(sink.signal(performance.now()),'quiet')
+  push(0,-.1)
+  assert.equal(sink.signal(performance.now()),'present')
+  const at = sink.lastDecoded
+  assert.equal(sink.signal(at+5001),'waiting')
+  sink.setPaused(true)
+  sink.setPaused(false)
+  assert.equal(sink.signal(performance.now()),'waiting')
+  push(.005,0)
+  assert.equal(sink.signal(performance.now()),'present')
+  assert(!('lastSignal' in sink.snapshot()))
+})
+
 test('a sustained backlog drains without changing stereo phase or steady tone frequency', () => {
   const {queue,play} = setup()
   const port = {postMessage:data => queue.port.onmessage({data})}

@@ -46,6 +46,43 @@ function video(...groups) {
   }}
 }
 
+test('only complete frame buffers move to WebCodecs across split and coalesced transport reads', async () => {
+  const received = []
+  globalThis.EncodedVideoChunk = class {
+    constructor(init) {
+      this.own = Boolean(init.transfer)
+      this.bytes = structuredClone(init.data, {transfer: init.transfer})
+    }
+  }
+  let resolve, fail
+  const done = new Promise((ok,no) => { resolve=ok; fail=no })
+  globalThis.VideoDecoder = class {
+    static async isConfigSupported() { return {supported:true} }
+    decodeQueueSize = 0
+    configure() {}
+    decode({own,bytes}) {
+      received.push([own, ...bytes])
+      if (received.length === 3) resolve()
+    }
+  }
+  const header = pts => [0,0,0,0,0,0,0,pts,0,0,0,3]
+  const payload = Uint8Array.of(7,8,9)
+  const input = new ReadableStream({start(c) {
+    c.enqueue(Uint8Array.of(1,128,0,0,1,0,0,1,224,0,0,4,0,1,97, ...header(1),1))
+    c.enqueue(Uint8Array.of(2,3, ...header(2),4,5,6, ...header(3)))
+    c.enqueue(payload)
+    c.close()
+  }})
+  const player = new Player({getContext() {}}, null, {fail})
+  await player.listen({incomingUnidirectionalStreams:new ReadableStream({start(c) {
+    c.enqueue(input)
+    c.close()
+  }})})
+  await done
+  assert.deepEqual(received, [[true,1,2,3],[false,4,5,6],[true,7,8,9]])
+  assert.equal(payload.byteLength, 0)
+})
+
 test('a burst that drains after a few milliseconds keeps its reference frame', async () => {
   const accepted = []
   globalThis.EncodedVideoChunk = class { constructor(data) { Object.assign(this, data) } }

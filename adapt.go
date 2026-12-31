@@ -68,7 +68,7 @@ type rateControl struct {
 	// A failed bandwidth probe should not repeatedly disrupt a good picture.
 	probeFrom, probeLimit int
 	resumeProbing         time.Duration
-	burstAfter            time.Duration
+	lastWindow            time.Duration
 }
 
 // A high frame rate should not reserve bandwidth the path no longer
@@ -217,7 +217,13 @@ func (r *rateControl) captureRate(now, dt time.Duration, frames uint64, queueUS 
 	}
 	window := now - r.captureSince
 	count := frames - r.captureStart
-	if count < 9 || window < 500*time.Millisecond || queueUS < 150_000 && window < 1500*time.Millisecond {
+	wait := 1500 * time.Millisecond
+	if queueUS >= 250_000 {
+		wait = 300 * time.Millisecond
+	} else if queueUS >= 150_000 {
+		wait = 500 * time.Millisecond
+	}
+	if count < 9 || window < wait {
 		return 0
 	}
 	return float64(count) / window.Seconds()
@@ -288,7 +294,7 @@ func (r *rateControl) increase(now time.Duration, keyBps int, audio, hold bool) 
 	if audio {
 		estimate -= audioReserve
 	}
-	if now >= r.burstAfter && now-r.stable >= time.Second && estimate*4 >= rate*5 {
+	if (r.lastWindow == 0 || now-r.lastWindow >= 3*time.Second) && now-r.stable >= time.Second && estimate*4 >= rate*5 {
 		r.probeFrom, r.resumeProbing = rate, 0
 		r.probeLimit = min(r.limit.bitrate, 2*rate, estimate/50_000*50_000)
 		return r.probeLimit
@@ -332,10 +338,11 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 	queueUS := src.captureUS.Load()
 	captureRate := r.captureRate(now, dt, frames, queueUS, edge)
 	windowRate := src.windowRate.Swap(0)
+	repeatedLoss := r.lastWindow != 0 && now-r.lastWindow < time.Second
 	if windowRate != 0 {
 		// One fast transfer can fit the flight window even when
 		// ongoing losses prevent a stream at that rate.
-		r.burstAfter = now + 3*time.Second
+		r.lastWindow = now
 	}
 	prev := r.previous
 	r.previous, r.captured, r.drops, r.checked = d, frames, drops, now
@@ -353,7 +360,13 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 	// A steady longer route slowly replaces the previous path's baseline.
 	// An idle screen can legitimately have no frames at all.
 	r.base = min(r.base+dt/500, lag)
-	if !lost && (produced == 0 || (produced == 1 && dt >= 80*time.Millisecond) || dt > time.Second) {
+	// On rotation the browser may pause feedback, then report its old
+	// picture just before the receive loop catches up. For a sparse
+	// stream (including MediaCodec's 10 Hz repeats), let the next
+	// report confirm a backlog. A loss or busy source acts immediately.
+	paused := dt > 300*time.Millisecond && d.Mark == prev.Mark && windowRate == 0 &&
+		produced <= uint64(dt/(50*time.Millisecond)) && lag-r.base < 30*time.Millisecond
+	if !lost && (produced == 0 || (produced == 1 && dt >= 80*time.Millisecond) || dt > time.Second || paused) {
 		r.stable, r.stressed, r.slow, r.flushed, r.lastBps = 0, 0, 0, false, 0
 		r.renderStart, r.renderBase, r.decoderSlow = now, d, false
 		return false, false
@@ -430,11 +443,17 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 		(span < 200*time.Millisecond || keepingUp)
 	cooling := now < r.resumeProbing
 	hold := !severe && (cooling || waitForRTT)
-	canCut := now-r.changed >= 550*time.Millisecond && (!hold || cooling && now-r.changed >= time.Second)
+	// Give a sharp bitrate cut one normal adjustment interval before
+	// restarting capture. Late reports still describe the old group.
+	settling := now-r.changed < 550*time.Millisecond
+	canCut := !settling && (!hold || cooling && now-r.changed >= time.Second)
 	// A loss can reduce the QUIC flight window before RTT rises.
-	// Allow 10% for transport overhead and, when enabled, two 128k
-	// AAC units plus framing. Ignore changes smaller than 10%.
+	// Leave room for packet overhead, then for retransmissions if
+	// the window keeps contracting. Ignore changes smaller than 10%.
 	budget := int(windowRate) * 9 / 10
+	if repeatedLoss {
+		budget = int(windowRate) * 7 / 10
+	}
 	if src.audio {
 		budget -= audioReserve
 	}
@@ -503,7 +522,8 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 			if next.size < active {
 				r.tryLarger = now + 45*time.Second
 			}
-		} else if network && !hold && (fastDrop || (r.slow >= 3 && now-r.stressed >= 250*time.Millisecond)) && next.bitrate*2 <= r.limit.bitrate {
+		} else if network && !hold && !(r.flushed && settling) && next.bitrate*2 <= r.limit.bitrate &&
+			(fastDrop || r.slow >= 3 && now-r.stressed >= 250*time.Millisecond) {
 			// Match pixel area to the new budget in a single step. A codec's
 			// effective minimum rate can be well above the requested value.
 			budget := int64(ceiling) * int64(ceiling) * int64(next.bitrate) * 3 / 2

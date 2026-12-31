@@ -140,7 +140,7 @@ canvas.turned { transform: rotate(90deg) }
     margin: 0; padding: 8px; border-radius: 24px
   }
   .immersive.controls-open .side-controls #tools {
-    display: grid; grid-template-columns: repeat(2,1fr); width: 144px; gap: 4px
+    display: grid; grid: repeat(3,60px) / repeat(2,1fr); grid-auto-flow: column; width: 144px; gap: 4px
   }
   .immersive.controls-open .side-controls #tools button { min-height: 60px; width: 100% }
   .immersive.controls-open .side-controls :is(#tools hr, #stats > i) { display: none }
@@ -174,6 +174,9 @@ canvas.turned { transform: rotate(90deg) }
   pointer-events: auto; touch-action: none; width: 44px; height: 70px; border-radius: 16px;
   right: 0; justify-content: end; padding-right: 4px; outline-offset: -2px
 }
+.immersive:not(.controls-open) #grip { height: 52px }
+#viewport.touching ~ #edge #grip { pointer-events: none }
+#viewport.touching ~ #edge #grip span { opacity: .12 }
 #grip span {
   display: grid; place-items: center; width: 13px; height: 51px; border-radius: 10px;
   background: #0c2024bb; color: white; border: 1px solid #eeffffa3; box-shadow: 0 1px 4px #0005;
@@ -199,7 +202,9 @@ canvas.turned { transform: rotate(90deg) }
 #recovery { position:absolute; inset:0; display:grid; place-items:center; background:#02070bea; z-index: 6 }
 .recover-card { display: grid; justify-items: center; gap: 18px; padding: 24px; border-radius: 26px; background: #132327 }
 .recover-card svg { color: var(--mint); width: 26px; height: 26px; animation: pulse 1.2s ease-in-out alternate infinite }
-#stopRetry { padding: 0 22px }
+.retry-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px }
+.retry-actions button { min-height: 44px; padding: 0 16px; border-radius: 14px }
+#retryNow { color: #10372f; background: var(--mint) }
 .recovering #edge, .recovering #stats, .recovering #tools { visibility:hidden }
 @keyframes pulse { to { opacity: .45 } }
 
@@ -251,6 +256,8 @@ canvas.turned { transform: rotate(90deg) }
 .details { display: grid; grid-template-columns: auto minmax(0,1fr); align-content: start; gap: var(--row) 16px; font-size: 14px; margin: 0 }
 .details dt { min-width: 0; color: var(--muted) }
 .details dd { min-width: 0; margin: 0; text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums }
+#audioSignal[data-state=present] { color: var(--mint) }
+#audioSignal::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: currentColor; margin-right: 7px; vertical-align: 2px }
 #infoDialog p { padding-top: 16px; font-size: 13px; border-top: 1px solid var(--border) }
 @media (max-height: 748px) {
   .live #infoDialog { padding: 17px 18px }
@@ -370,13 +377,71 @@ canvas.turned { transform: rotate(90deg) }
   #tune p { margin: 0; font-size: 12px; grid-column: 1/-1 }
 }
 
-#reachButton { display: none }
-@media (orientation:portrait) {
-  .immersive #reachButton {
-    display: flex; margin-top: 11px; width: 100%; min-height: 46px; justify-content: space-between;
-    padding: 10px 0 0; border-top: 1px solid #ffffff17; font-size: 14px; font-weight: 550
+#passkeySettings { width: 100%; justify-content: space-between; min-height: 46px; font-size: 14px; margin-top: 8px; border-top: 1px solid #ffffff17 }
+#passkeyState { color: var(--mint); font-size: 13px }
+.live #passkeyError { color: #ffb6a8 }
+.live #passkeyAction:not(.remove) { background: var(--mint); color: #0a3430 }
+#reachButton, #lensButton, #lens { display: none }
+.immersive :is(#reachButton,#lensButton) {
+  margin-top: 7px; width: 100%; min-height: 46px; justify-content: space-between;
+  padding: 7px 0 0; border-top: 1px solid #ffffff17; font-size: 14px; font-weight: 550
+}
+.immersive #lensButton { display:flex }
+#lensButton[aria-pressed=true] { color: var(--mint) }
+:is(#reachButton,#lensButton) span { color: var(--muted); font-size: 13px; font-weight: 400 }
+.immersive.controls-open #lens {
+  display: grid; position: absolute; align-content: center; justify-items: center; z-index: 3;
+  left: calc(var(--left) + 12px); top: calc(var(--top) + 56px); bottom: calc(var(--bottom) + 78px);
+  height: max-content; margin-block: auto; background: var(--glass); padding: 10px 6px 3px;
+  box-shadow: var(--shadow); border-radius: 21px
+}
+#lens div { display: flex }
+#lens button { min-width: 44px; min-height: 44px; border-radius: 13px }
+#lens #lensMap {
+  position: relative; overflow: hidden; touch-action: none; cursor: move; border-radius: 9px;
+  max-height: max(44px,100dvh - var(--top) - var(--bottom) - 198px); max-width: 108px;
+  background: linear-gradient(#cffff91a 1px,transparent 1px), linear-gradient(90deg,#cffff91a 1px,transparent 1px),#49616580;
+  background-size: 25% 25%; box-shadow: inset 0 0 0 1px #ffffff40
+}
+#lensFrame { position: absolute; background: #72f6cf44; border: 2px solid var(--mint); border-radius: 6px; pointer-events: none }
+#lensScale { color: var(--mint); font-weight: 600; font-size: 15px }
+#lensClose svg { width: 19px; height: 19px }
+.immersive.controls-open #edge[data-side=left] ~ #lens { left: calc(var(--left) + 54px) }
+@media (max-width:780px),(max-height:605px),(pointer:coarse) {
+  .immersive.controls-open #edge[data-side=left] ~ #lens { left: auto; right: calc(var(--right) + 12px) }
+}
+/* Zooming a portrait screen in landscape often leaves narrow gutters.
+   Keep the map and all six keys outside the interactive picture. */
+@media (orientation:landscape) {
+  .immersive.controls-open .dock-lens {
+    --middle: calc((100% + var(--top) - var(--bottom)) / 2)
   }
-  #reachButton span { color: var(--muted); font-size: 13px; font-weight: 400 }
+  .immersive.controls-open .dock-lens #tools {
+    display: grid; grid: repeat(6,49px) / 1fr; width: 56px; gap: 1px; padding: 5px 3px;
+    inset: var(--middle) calc(45px + var(--right)) auto auto; transform: translateY(-50%);
+    margin: 0; max-height: none
+  }
+  .immersive.controls-open .dock-lens #edge[data-side=left] ~ #tools {
+    right: auto; left: calc(45px + var(--left))
+  }
+  .immersive.controls-open .dock-lens #tools button { min-height: 49px; width: 100%; font-size: 12px }
+  .immersive.controls-open .dock-lens #tools hr,
+  .immersive.controls-open .dock-lens #stats :is(#liveCodec,#size,#rate,i) { display: none }
+  .immersive.controls-open .dock-lens #stats,
+  .immersive.controls-open .dock-lens #lens {
+    inset: auto auto calc(100% - var(--middle) + 34px) calc(6px + var(--left));
+    width: 94px; margin: 0; border-radius: 21px; padding-inline: 3px
+  }
+  .immersive.controls-open .dock-lens #stats {
+    flex-direction: column; padding: 3px; gap: 2px; font-size: 12px
+  }
+  .immersive.controls-open .dock-lens #lens { top: calc(var(--middle) - 24px); bottom: auto }
+  .immersive.controls-open .dock-lens #edge[data-side=left] ~ :is(#stats,#lens) {
+    left: auto; right: calc(6px + var(--right))
+  }
+}
+@media (orientation:portrait) {
+  .immersive #reachButton { display: flex }
   .immersive.reach #viewport { padding: var(--top) var(--right) var(--bottom) var(--left); background: radial-gradient(ellipse at 50% 100%,#143238,#080f14 80%) }
   .immersive.reach #display { border-radius: 14px; box-shadow: 0 0 0 1px #e5fdfd39, 0 12px 30px #0008 }
 }

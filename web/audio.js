@@ -89,6 +89,7 @@ export class AudioSink {
     this.packetBytes = this.recovered = 0
     this.playout = {}
     this.shortened = 0
+    this.lastDecoded = this.lastSignal = -Infinity
     port.onmessage = ({data:{shorten, ...stats}}) => {
       this.trim = shorten && !this.paused
       this.playout = stats
@@ -105,10 +106,18 @@ export class AudioSink {
       packetBytes: this.packetBytes, recovered: this.recovered, shortenedMs:Math.round(this.shortened/48)}
   }
 
+  // Only a coarse recent status leaves the worker. Do not retain
+  // levels or samples in the session history or diagnostic export.
+  signal(now) {
+    if (this.paused || this.closed || now - this.lastDecoded > 5000) return 'waiting'
+    return now - this.lastSignal <= 5000 ? 'present' : 'quiet'
+  }
+
   setPaused(paused) {
     if (this.paused === paused || this.closed) return
     this.paused = paused
     if (paused) {
+      this.lastDecoded = this.lastSignal = -Infinity
       this.pending.length = 0
       this.cutoff = this.latest
       this.trim = false
@@ -119,6 +128,7 @@ export class AudioSink {
   feed(data, pts, config, copy = false) {
     if (this.closed) return
     if (config) {
+      this.lastDecoded = this.lastSignal = -Infinity
       if (this.decoder) {
         this.port.postMessage('clear')
         retire(this.decoder)
@@ -182,6 +192,15 @@ export class AudioSink {
     samples.copyTo(pcm.subarray(0,n), {planeIndex:0, format:'f32-planar'})
     if (samples.numberOfChannels === 1) pcm.set(pcm.subarray(0,n), n)
     else samples.copyTo(pcm.subarray(n), {planeIndex:1, format:'f32-planar'})
+    // Check either channel before handing the buffer to the worklet.
+    // Ignore tiny AAC residuals below -60 dBFS. Exit on the first hit.
+    this.lastDecoded = performance.now()
+    for (let i = 0; i < pcm.length; i++) {
+      if (Math.abs(pcm[i]) >= .001) {
+        this.lastSignal = this.lastDecoded
+        break
+      }
+    }
     const data = this.trim ? shorten(pcm, n) : pcm
     this.trim = false
     this.shortened += n - data.length/2

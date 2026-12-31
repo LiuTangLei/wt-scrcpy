@@ -156,7 +156,11 @@ func (g *gateway) session(s *wt.Session) {
 	}
 	hash := sha256.Sum256([]byte(h.Token))
 	h.Token = ""
-	if subtle.ConstantTimeCompare(hash[:], g.tokenHash[:]) != 1 {
+	expected := &g.tokenHash
+	if g.desktop != nil {
+		expected = g.desktop.approved.Load()
+	}
+	if expected == nil || subtle.ConstantTimeCompare(hash[:], expected[:]) != 1 {
 		reject(s, stream, 401, "auth")
 		return
 	}
@@ -315,7 +319,7 @@ func readDatagrams(ctx context.Context, s *wt.Session, clock *videoClock, points
 			return
 		}
 		if len(b) == 1 && b[0] == queueHint {
-			clock.relayed.Store(true)
+			clock.relayPressure(time.Since(clock.start))
 			continue
 		}
 		if len(b) == 5 && b[0] == windowHint {
@@ -390,7 +394,7 @@ func serveMirror(parent context.Context, s *wt.Session, m *mirror, stream *wt.St
 	contact := time.NewTimer(0)
 	contact.Stop()
 	defer contact.Stop()
-	rates := newRateControl(q, m.fps)
+	rates := newRateControl(m.captureProfile(q), m.fps)
 	reply := json.NewEncoder(stream)
 	for {
 		var e input
@@ -470,7 +474,7 @@ func serveMirror(parent context.Context, s *wt.Session, m *mirror, stream *wt.St
 				return err
 			}
 			q = requested
-			if changed, resize := rates.preset(q, time.Since(clock.start)); changed {
+			if changed, resize := rates.preset(m.captureProfile(q), time.Since(clock.start)); changed {
 				if err := rates.target.apply(m.control, resize); err != nil {
 					return fmt.Errorf("video profile: %w", err)
 				}

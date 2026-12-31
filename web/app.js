@@ -1,9 +1,10 @@
 import { exitLabel, localize, t } from './locale.js'
 import { names, bitrate, decoderOffers } from './codecs.js'
-import { Session, prepareMedia, probeGateway, networkError } from './client.js'
+import { Session, prepareMedia, prepareGateway, probeGateway, networkError } from './client.js'
 import { bindInput, sameVideoShape } from './input.js'
 import { bindHandle, readView, saveView } from './gestures.js'
-import { layoutDisplay, bindComposer, bindDialogs } from './view.js'
+import { layoutDisplay, bindComposer, bindDialogs, bindLens } from './view.js'
+import { bindAccess } from './access.js'
 import { bindInsights } from './insights.js'
 
 localize()
@@ -14,8 +15,8 @@ const canvas = $('display')
 const form = $('connect')
 const tune = $('tune')
 const token = $('token')
-const theme = document.querySelector('meta[name="theme-color"]')
-let session, credentials, retryTimer, retryAudio, toastTimer, retries = 0
+const themes = Array.from(document.querySelectorAll('meta[name="theme-color"]'), meta => [meta, meta.content])
+let session, credentials, retryTimer, heldAudio, toastTimer, unlocking, retries = 0
 let mediaReady = false, canPlayAudio = false
 const picture = {width:1, height:1}
 let hasConnected = false, retryPaused = false, hinted = false
@@ -64,7 +65,9 @@ function updateTune() {
   const reconnect = needsReconnect()
   $('applyTune').disabled = !reconnect && tune.elements.quality.value === form.elements.quality.value
   $('applyTune').textContent = t(reconnect ? '应用并重连' : '应用画质')
-  $('tuneHint').textContent = t(reconnect ? '画面会短暂停顿，全屏和静音设置保持不变。' : '只换画质，控制和声音保持连接。为优先保证帧率，实际码率和分辨率可能低于所选档位。')
+  $('tuneHint').textContent = t(reconnect ? '画面会短暂停顿，全屏和静音设置保持不变。' :
+    session.fastSoftware && tune.elements.quality.value === 'fast' ? '手机用软件编码时，120 FPS 流畅档会缩小画面。试试 H.264，或选均衡查看小字。' :
+    '只换画质，控制和声音保持连接。为优先保证帧率，实际码率和分辨率可能低于所选档位。')
 }
 tune.onchange = updateTune
 
@@ -78,7 +81,7 @@ function icon(button, id, label) {
 function status(message) {
   message = t(message)
   $('status').textContent = message
-  $('submit').querySelector('span').textContent = body.classList.contains('busy') ? message + '…' : t('连接设备')
+  $('submit').querySelector('span').textContent = body.classList.contains('busy') ? message + '…' : t(quick.submit)
 }
 
 function toast(message) {
@@ -122,12 +125,20 @@ function controls(on) {
   $('grip').title = t(on ? '隐藏控制栏' : '显示控制栏')
   $('grip').setAttribute('aria-label', $('grip').title)
   if (on) hideControls = setTimeout(() => {
-    if (!document.querySelector('dialog[open], #tools :focus-visible, #stats :focus-visible, #grip:focus-visible')) controls(false)
+    if (!lens.dragging && !document.querySelector('dialog[open], #tools :focus-visible, #stats :focus-visible, #grip:focus-visible, #lens :focus-visible')) controls(false)
   }, 5500)
 }
 
+let fullOnGesture = false
 function requestFull() {
+  fullOnGesture = false
   if (document.fullscreenEnabled && !document.fullscreenElement) {
+    // A passkey or terminal confirmation can outlive the Connect tap.
+    // Keep immersive layout and finish on the next real gesture.
+    if (navigator.userActivation?.isActive === false) {
+      fullOnGesture = true
+      return
+    }
     document.documentElement.requestFullscreen({navigationUI: 'hide'}).then(() => {
       // A delayed permission response may arrive after cancel or rejection.
       if (!credentials?.full && document.fullscreenElement) return document.exitFullscreen()
@@ -152,9 +163,12 @@ document.addEventListener('visibilitychange', updateWakeLock)
 
 function immersive(on) {
   reach(false)
+  lens.close()
   controls(false)
   body.classList.toggle('immersive', on)
-  theme.content = on ? '#000000' : body.classList.contains('live') ? '#10191e' : '#e3f5ef'
+  for (const [meta, initial] of themes) {
+    meta.content = on ? '#000000' : body.classList.contains('live') ? '#10191e' : initial
+  }
   updateWakeLock()
   $('edge').hidden = !on
   handle.reset()
@@ -164,11 +178,14 @@ function immersive(on) {
   }
   $('full').querySelector('span').textContent = on ? exitLabel : t('全屏')
   icon($('full'), on ? 'shrink' : 'expand', on ? '退出全屏' : '进入全屏')
-  if (!on && document.fullscreenElement) document.exitFullscreen().catch(() => {})
+  if (!on) {
+    fullOnGesture = false
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
+  }
   fit()
 }
 
-function send(message) {
+function send(message, stamp) {
   if (!session?.streaming) return
   if (session.blocked && message.type !== 'release') {
     // The worker may have resized the canvas before its size message runs.
@@ -176,9 +193,9 @@ function send(message) {
     if (session.locked || (message.type !== 'move' && message.type !== 'up') ||
         !sameVideoShape(picture, canvas.width, canvas.height)) return
   }
-  session.send(message)
+  session.send(message, stamp)
 }
-const release = bindInput(canvas, send, () => session?.streaming && !session.blocked && !document.hidden)
+const release = bindInput(canvas, send, () => session?.streaming && !session.blocked && !document.hidden && !lens.dragging)
 document.addEventListener('keydown', e => {
   if (e.key === 'Tab') body.classList.add('tabbing')
   session?.activity()
@@ -194,8 +211,20 @@ document.addEventListener('pointerup', event => {
 }, {capture:true})
 const focusDisplay = () => canvas.focus({preventScroll:true})
 const portrait = matchMedia('(orientation: portrait)')
+const lens = bindLens(fit, controls)
+function toggleLens() {
+  if (!session?.streaming || session.blocked || !body.classList.contains('immersive')) return false
+  reach(false)
+  lens.toggle()
+  return true
+}
+$('lensButton').onclick = () => {
+  $('moreDialog').close()
+  toggleLens()
+}
 function reach(on) {
   if (on && (!portrait.matches || !body.classList.contains('immersive') || !session?.streaming || session.blocked)) return false
+  if (on) lens.close()
   if (body.classList.contains('reach') === on) return true
   release()
   controls(false)
@@ -212,7 +241,7 @@ $('reachButton').onclick = () => {
   toggleReach()
 }
 $('viewport').addEventListener('pointerdown', event => {
-  if (event.target === $('viewport') && body.classList.contains('reach')) {
+  if (event.isPrimary && event.target === $('viewport') && body.classList.contains('reach')) {
     event.preventDefault()
     reach(false)
   }
@@ -220,21 +249,35 @@ $('viewport').addEventListener('pointerdown', event => {
 portrait.addEventListener('change', () => reach(false))
 const handle = bindHandle({
   view,
-  reach: toggleReach,
+  hold: () => portrait.matches ? toggleReach() : toggleLens(),
   toggle: () => controls(!body.classList.contains('controls-open')),
-  navigate(key) {
+  navigate(key, stamp) {
     controls(false)
-    send({type:'key', key})
+    send({type:'key', key}, stamp)
     focusDisplay()
   },
   refit: fit,
 })
 const composer = bindComposer(send, editing => {
-  if (editing) reach(false)
+  if (editing) {
+    reach(false)
+    lens.close()
+  }
   release()
   controls(false)
   if (!editing && session?.streaming) focusDisplay()
 }, fit)
+// Only a user-initiated paste on the focused display can fill the
+// composer. Preview the entire draft locally and wait for Send.
+canvas.addEventListener('paste', event => {
+  if (document.activeElement !== canvas || !session?.streaming || session.blocked || !$('composer').hidden) return
+  const text = event.clipboardData?.getData('text/plain')
+  if (!text) return
+  event.preventDefault()
+  if (text.length > $('text').maxLength) return toast('文字过长，请分段粘贴')
+  $('text').value = text
+  $('keyboardButton').click()
+})
 bindDialogs(() => {
   if (!session?.streaming) return
   if (body.classList.contains('controls-open')) controls(true)
@@ -243,6 +286,7 @@ bindDialogs(() => {
 const insights = bindInsights({canvas, getSession: () => session, release, prepare: clearOverlays, openInfo})
 function clearOverlays() {
   reach(false)
+  lens.close()
   insights.stop()
   composer.close()
   composer.resetFocus()
@@ -257,6 +301,7 @@ function recovering(on, switching = false) {
   body.classList.toggle('recovering', on)
   body.classList.toggle('switching', on && switching)
   $('recovery').hidden = !on
+  $('retryNow').hidden = true
   for (const id of ['viewport', 'edge', 'tools', 'stats']) $(id).inert = on
   if (on) {
     $('recoverLabel').textContent = t(switching ? '正在应用画质设置' : '正在恢复连接')
@@ -265,14 +310,34 @@ function recovering(on, switching = false) {
     $('stopRetry').focus({preventScroll:true})
   }
 }
-function retry() {
-  retryPaused = document.hidden
-  if (!retryPaused) {
-    const output = retryAudio
-    retryAudio = null
-    connect({output, offers:credentials.offers})
-  }
+function scheduleRetry() {
+  clearOverlays()
+  busy(true)
+  retries++
+  recovering(true)
+  // Only treat offline as a hint after a real failure. A LAN relay can
+  // still be reachable, so allow an immediate manual attempt as well.
+  const offline = navigator.onLine === false
+  const delay = offline ? 20000 : retries === 1 ? 0 : 3600
+  const message = offline ? '等待网络恢复' : '连接中断，正在重连'
+  status(message)
+  $('recoverLabel').textContent = t(message)
+  $('retryNow').hidden = !delay
+  retryTimer = setTimeout(retry, delay)
 }
+
+function retry() {
+  if (!credentials || !hasConnected || session) return
+  clearTimeout(retryTimer)
+  retryPaused = document.hidden
+  if (retryPaused) return
+  recovering(true)
+  const output = heldAudio
+  heldAudio = null
+  connect({output, offers:credentials.offers})
+}
+$('retryNow').onclick = retry
+window.addEventListener('online', retry)
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     insights.stop()
@@ -287,6 +352,13 @@ function soundState() {
   const sink = session?.audio
   const available = Boolean(sink && !sink.failed)
   $('mute').hidden = !available
+  const signal = available && sink.configured && !sink.paused && sink.signal
+  const label = $('audioSignal')
+  label.hidden = $('signalLabel').hidden = !signal
+  if (signal) {
+    label.dataset.state = signal
+    label.textContent = t(signal === 'present' ? '有信号' : signal === 'quiet' ? '接近静音' : '暂无数据')
+  }
   if (!available) {
     $('soundInfo').textContent = t(credentials?.audio ? '不可用' : '已关闭')
     return
@@ -297,11 +369,113 @@ function soundState() {
   else $('soundInfo').textContent = sink.configured ? 'AAC · 48 kHz · ' + sink.queuedMs + ' ms' : t('等待音频')
 }
 
+// A file selection fills the form only. It never starts a session or
+// navigates to an address from the file. Ignore late reads after a manual
+// edit, a different selection, a submission or page navigation.
+let importID = 0
+const loadAccess = $('loadAccess')
+function importState(loaded = false) {
+  importID++
+  loadAccess.dataset.state = loaded ? 'loaded' : 'idle'
+  loadAccess.querySelector('span').textContent = t(loaded ? '已导入' : '导入配置')
+  loadAccess.querySelector('use').setAttribute('href', loaded ? '#checkmark' : '#folder')
+}
+token.addEventListener('input', () => {
+  importState()
+  if (!$('submit').disabled) $('error').hidden = true
+})
+loadAccess.onclick = () => $('accessFile').click()
+$('accessFile').onchange = event => {
+  const file = event.target.files[0]
+  event.target.value = ''
+  if (file) importSetup(file)
+}
+// A password field strips newlines on paste. Inspect a complete setup
+// first, so neither the address nor a device key can turn into a login.
+token.addEventListener('paste', event => {
+  const data = event.clipboardData
+  if (!data) return
+  const text = data.getData('text/plain')
+  if (!data.files.length && !/[\r\n]/.test(text.trim())) return
+  event.preventDefault()
+  importSetup(data.files[0] || text)
+})
+function canImport() {
+  return !credentials && !quick.active && !loadAccess.hidden && !loadAccess.disabled
+}
+// Cancel file navigation even when a session or verification is active.
+for (const action of ['dragover','drop']) {
+  document.addEventListener(action, event => {
+    const data = event.dataTransfer
+    if (!data?.types.includes('Files')) return
+    event.preventDefault()
+    const ready = canImport() && !document.querySelector('dialog[open]')
+    if (action === 'dragover') {
+      data.dropEffect = ready ? 'copy' : 'none'
+      token.parentElement.classList.toggle('drop', ready)
+    } else {
+      token.parentElement.classList.remove('drop')
+      if (ready && data.files.length === 1) importSetup(data.files[0])
+    }
+  })
+}
+document.addEventListener('dragleave', event => {
+  if (!event.relatedTarget) token.parentElement.classList.remove('drop')
+})
+async function importSetup(source) {
+  if (!canImport()) return
+  clearInput()
+  const id = importID
+  const error = $('error')
+  const fail = msg => {
+    importState()
+    error.textContent = t(msg)
+    error.hidden = false
+  }
+  const invalid = '请选用浏览器配置 browser.wt-browser。'
+  const pasted = typeof source === 'string'
+  if ((pasted ? source.length : source.size) > 1024) return fail(invalid)
+  loadAccess.dataset.state = 'reading'
+  loadAccess.querySelector('span').textContent = t('读取中…')
+  try {
+    const data = pasted ? source : await source.text()
+    if (id !== importID) return
+    const parts = data.replaceAll('\r\n','\n').replace(/\n$/, '').split('\n')
+    if (parts.length !== 3 || parts[0] !== 'wt-scrcpy browser' || !/^[!-~]{32,256}$/.test(parts[2])) return fail(invalid)
+    if (parts[1] !== location.origin) return fail('此配置属于另一个网址。请核对域名和端口。')
+    // A slow cloud file can finish after a tap on the eye button.
+    maskKey()
+    token.value = parts[2]
+    importState(true)
+    error.hidden = true
+  } catch {
+    if (id === importID) fail('无法读取文件，请重新选择。')
+  }
+}
+
+function maskKey() {
+  token.type = 'password'
+  icon($('reveal'), 'eye', '显示密钥')
+}
+
+function clearInput() {
+  importState()
+  token.value = ''
+  token.parentElement.classList.remove('drop')
+  maskKey()
+  $('error').hidden = true
+}
+const quick = bindAccess({
+  currentKey: () => session?.streaming ? credentials?.key : null, clearInput, notify:toast,
+})
+
 function disconnect(message = '') {
+  unlocking?.abort()
+  unlocking = null
   clearTimeout(retryTimer)
   retryPaused = false
-  retryAudio?.close().catch(() => {})
-  retryAudio = null
+  heldAudio?.close().catch(() => {})
+  heldAudio = null
   release()
   session?.close()
   // A cancelled profile change can be between ports with a retained image.
@@ -310,9 +484,8 @@ function disconnect(message = '') {
   recovering(false)
   session = credentials = null
   insights.reset()
-  token.value = ''
-  token.type = 'password'
-  icon($('reveal'), 'eye', '显示密钥')
+  clearInput()
+  quick.reset()
   retries = 0
   hasConnected = hinted = false
   showWorkspace(false)
@@ -342,6 +515,22 @@ function setVideo(settings) {
   showRates(form)
 }
 
+// Start sound in the original tap, even when device verification or
+// the first codec check finishes after transient activation expires.
+function startAudio(output) {
+  try {
+    const audio = output || new AudioContext({latencyHint:'interactive', sampleRate:48000})
+    if (audio.state !== 'running') audio.resume().catch(() => {})
+    return audio
+  } catch { return null }
+}
+
+function beginConnection() {
+  const output = heldAudio
+  heldAudio = null
+  connect({output})
+}
+
 function connect({released, output, previous, offers, restored, began} = {}) {
   if (!credentials) return
   busy(true)
@@ -356,13 +545,7 @@ function connect({released, output, previous, offers, restored, began} = {}) {
   $('fpsValue').textContent = '– FPS'
   $('rate').textContent = '– Mbps'
   $('gatewayRtt').textContent = $('rtt').textContent = '– ms'
-  let audio = null
-  if (credentials.audio) {
-    try {
-      audio = output || new AudioContext({latencyHint:'interactive', sampleRate:48000})
-      if (audio.state !== 'running') audio.resume().catch(() => {})
-    } catch { audio = null }
-  }
+  const audio = credentials.audio ? startAudio(output) : null
   insights.reset()
   const attempt = new Session(worker, audio, {
     nextCodec(released, output, offers, began) {
@@ -377,7 +560,10 @@ function connect({released, output, previous, offers, restored, began} = {}) {
       $('recoverLabel').textContent = t('正在恢复原画质')
       connect({released, output, offers:previous.offers, restored:true})
     }),
-    status,
+    status(message) {
+      status(message)
+      if (hasConnected && body.classList.contains('recovering')) $('recoverLabel').textContent = t(message)
+    },
     locked(blocked) {
       if (session !== attempt) return
       if (blocked) {
@@ -410,6 +596,7 @@ function connect({released, output, previous, offers, restored, began} = {}) {
       if (!sameVideoShape(picture, w, h)) {
         release()
         insights.stop()
+        lens.close()
         composer.resetFocus()
       }
       picture.width = w
@@ -457,14 +644,10 @@ function connect({released, output, previous, offers, restored, began} = {}) {
     failed(reason, retryable, output) {
       if (attempt !== session) return
       release()
-      retryAudio = output
+      heldAudio = output
       session = null
       if (retryable && hasConnected && retries < 2) {
-        clearOverlays()
-        busy(true)
-        status('连接中断，正在重连')
-        retryTimer = setTimeout(retry, [0, 3600][retries++])
-        recovering(true)
+        scheduleRetry()
       } else disconnect(reason)
     },
   })
@@ -488,22 +671,46 @@ token.addEventListener('keydown', event => {
   event.preventDefault()
   form.requestSubmit()
 })
-form.addEventListener('submit', event => {
+form.addEventListener('submit', async event => {
   event.preventDefault()
-  if (credentials || $('submit').disabled || !token.value.trim()) return
+  if (credentials || $('submit').disabled) return
+  let key = token.value.trim()
+  const audio = canPlayAudio && $('audio').checked
+  if (!quick.active && !/^[!-~]{32,256}$/.test(key)) {
+    clearInput()
+    $('error').textContent = t('连接密钥不正确，请重新输入')
+    $('error').hidden = false
+    token.focus()
+    return
+  }
+  if (quick.active) {
+    const {signal} = unlocking = new AbortController()
+    busy(true)
+    $('error').hidden = true
+    status(quick.waiting)
+    if (audio) heldAudio = startAudio()
+    prepareGateway()
+    try {
+      key = await quick.unlock(signal)
+    } catch (error) {
+      if (!signal.aborted) disconnect(quick.failure(error))
+      return
+    }
+    if (signal.aborted) return
+    unlocking = null
+  }
+  if (!key) return
   credentials = {
-    session: crypto.randomUUID(), key: token.value.trim(), quality: form.elements.quality.value, audio: canPlayAudio && $('audio').checked,
+    session: crypto.randomUUID(), key, quality: form.elements.quality.value, audio,
     fps: Number(form.elements.fps.value), codec: $('codec').value, full: $('startFull').checked,
   }
   if (credentials.full) requestFull()
   form.classList.remove('key-entry')
   token.blur()
-  token.value = ''
-  token.type = 'password'
-  icon($('reveal'), 'eye', '显示密钥')
+  clearInput()
   // A fast paste and Go can beat the worker's decoder checks. Keep the
   // explicit action cancellable without sending the key before readiness.
-  if (mediaReady) connect()
+  if (mediaReady) beginConnection()
   else {
     busy(true)
     status('正在检测解码能力')
@@ -576,7 +783,7 @@ for (const container of [$('tools'), $('moreDialog')]) {
     const {key, action} = button.dataset
     if (!key && !action) return
     release()
-    send(key ? {type: 'key', key} : {type: action})
+    send(key ? {type: 'key', key} : {type: action}, event.timeStamp)
     if (key === 'VolumeUp' || key === 'VolumeDown') return
     $('moreDialog').close()
     if (body.classList.contains('immersive')) controls(!action && key !== 'Power')
@@ -596,10 +803,13 @@ $('full').onclick = () => {
   immersive(enter)
   canvas.focus({preventScroll: true})
 }
-canvas.addEventListener('pointerdown', () => controls(false))
+canvas.addEventListener('pointerdown', () => { if (!lens.dragging) controls(false) })
 for (const target of [canvas, $('grip')]) {
   target.addEventListener('pointerup', e => {
-    if (e.isTrusted) session?.audio?.resumeFromGesture()
+    if (!e.isTrusted) return
+    session?.audio?.resumeFromGesture()
+    // bindInput delivers the lift first. Never resize under another finger.
+    if (fullOnGesture && credentials?.full && session?.streaming && !$('viewport').classList.contains('touching')) requestFull()
   })
 }
 document.addEventListener('fullscreenchange', () => {
@@ -609,7 +819,7 @@ document.addEventListener('fullscreenchange', () => {
   }
 })
 for (const b of document.querySelectorAll('button[title]')) {
-  if (!b.textContent.trim()) b.setAttribute('aria-label', b.title)
+  if (!b.textContent.trim() && !b.hasAttribute('aria-label')) b.setAttribute('aria-label', b.title)
 }
 
 $('networkCheck').hidden = !isSecureContext || !window.WebTransport
@@ -670,14 +880,24 @@ const worker = prepareMedia(canvas, (supported, codecs) => {
   }
   mediaReady = true
   canPlayAudio = supported
-  $('audio').disabled = !supported || Boolean(credentials)
+  $('audio').disabled = !supported || Boolean(credentials || unlocking)
   if (!supported) $('audio').parentElement.title = t('此浏览器不支持 AAC 解码')
   if (credentials) {
     credentials.codec = $('codec').value
-    connect()
+    beginConnection()
   }
 }, reason => {
   disconnect(reason)
   $('submit').disabled = true
+  loadAccess.hidden = true
 })
-if (worker) $('submit').disabled = false
+if (worker) {
+  $('submit').disabled = false
+  if (location.protocol === 'https:') {
+    prepareGateway().then(remote => {
+      if (!$('submit').disabled || credentials) loadAccess.hidden = remote?.relay === false
+    })
+    token.addEventListener('focus', prepareGateway)
+    loadAccess.addEventListener('click', prepareGateway)
+  }
+}

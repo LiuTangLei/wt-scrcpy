@@ -81,6 +81,23 @@ func TestScrcpy52FramesAndRotation(t *testing.T) {
 
 // Simulate a slow sender. The queue is full when the third frame reaches
 // readVideo. A newer IDR must evict the stale group, with dimensions intact.
+func TestRelayPressureDoesNotWaitForWriter(t *testing.T) {
+	v := &videoClock{pressure: make(chan uint32, 1)}
+	v.relayPressure(0)
+	v.group.Store(3)
+	v.latest.Store(100_000)
+	v.relayPressure(time.Second)
+	if len(v.pressure) != 0 || v.relayed.Load() != 0 {
+		t.Fatal("stale signal affected a still picture")
+	}
+	v.latest.Store(1_010_000)
+	v.relayPressure(1040 * time.Millisecond)
+	v.relayPressure(1050 * time.Millisecond)
+	if len(v.pressure) != 1 || <-v.pressure != 3 || v.relayed.Load() != 3 {
+		t.Fatal("live signal did not reach both controller and sender")
+	}
+}
+
 func TestVideoBackpressure(t *testing.T) {
 	var wire videoWire
 	wire.record(0x80000000, 738, 1600, "")

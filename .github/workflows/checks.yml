@@ -121,7 +121,12 @@ jobs:
           unzip -q dist/*-"$TARGET".zip -d "$RUNNER_TEMP/package"
           node tests/browser/smoke.mjs "$RUNNER_TEMP"/package/*/wt-scrcpy
           ROUTE=relay node tests/browser/auto.mjs "$RUNNER_TEMP"/package/*/wt-scrcpy
+          CODEC=h264 node tests/browser/arrival.mjs "$RUNNER_TEMP"/package/*/wt-scrcpy
           LINK=device CODEC=h264 node tests/browser/handoff.mjs "$RUNNER_TEMP"/package/*/wt-scrcpy
           CODEC=h264 node tests/browser/handoff.mjs "$RUNNER_TEMP"/package/*/wt-scrcpy
-          if [[ "$RUNNER_OS" == Linux ]]; then CODEC=av1; fi
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            node tests/browser/desktop.mjs "$RUNNER_TEMP"/package/*/wt-scrcpy
+            node tests/browser/passkey.mjs "$RUNNER_TEMP"/package/*/wt-scrcpy
+            CODEC=av1
+          fi
           ROUTE=relay node tests/browser/smoke.mjs "$RUNNER_TEMP"/package/*/wt-scrcpy

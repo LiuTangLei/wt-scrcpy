@@ -182,7 +182,7 @@ type videoClock struct {
 	flush         atomic.Bool
 	pressure      chan uint32
 	paced         atomic.Uint32
-	relayed       atomic.Bool
+	relayed       atomic.Uint32
 	audio         bool
 	windowRate    atomic.Uint32
 	broken        atomic.Uint32
@@ -200,6 +200,24 @@ func (v *videoClock) recordWindow(rate uint32) {
 		if old != 0 && old <= rate || v.windowRate.CompareAndSwap(old, rate) {
 			return
 		}
+	}
+}
+
+// Notify the controller even when the writer is blocked. A relay hint
+// refers to a live video burst, never to the next change on a still screen.
+func (v *videoClock) relayPressure(now time.Duration) {
+	group := v.group.Load()
+	if group == 0 || now.Microseconds()-v.latest.Load() > 150_000 {
+		return
+	}
+	v.relayed.Store(group)
+	v.signalPressure(group)
+}
+
+func (v *videoClock) signalPressure(group uint32) {
+	select {
+	case v.pressure <- group:
+	default:
 	}
 }
 
@@ -347,6 +365,10 @@ func sendVideo(ctx context.Context, s *wt.Session, r io.Reader, codec string, fp
 			current = 0
 			continue
 		}
+		hint := clock.relayed.Swap(0)
+		if hint != 0 {
+			retiring = hint
+		}
 		if f.key && (clock.flush.Swap(false) || retiring != 0 && f.group != retiring) {
 			abandon()
 			retiring = 0
@@ -357,7 +379,7 @@ func sendVideo(ctx context.Context, s *wt.Session, r io.Reader, codec string, fp
 		// Let a short burst drain before admitting the next large
 		// frame. If Android already supplied a replacement key, keep
 		// its full prediction chain and skip the superseded picture.
-		relayed := clock.relayed.Swap(false)
+		relayed := hint == f.group
 		rising := relayed
 		if !relayed {
 			var rate uint32
@@ -366,17 +388,13 @@ func sendVideo(ctx context.Context, s *wt.Session, r io.Reader, codec string, fp
 		}
 		if rising && f.captured.After(quiet) {
 			quiet = f.captured.Add(time.Second)
-			select {
-			case clock.pressure <- f.group:
-			default:
-			}
 			if relayed {
 				// The relay is already draining the second hop. Give the
 				// encoder one frame for a replacement, then retire buffered
 				// data on the old stream as soon as the new key arrives.
-				retiring = f.group
 				pauseVideo(ctx, time.Second/time.Duration(fps))
 			} else {
+				clock.signalPressure(f.group)
 				// Include any early pause in the per-frame write budget.
 				if wait := time.Until(f.captured.Add(burstPause)); wait > 0 {
 					pauseVideo(ctx, wait)

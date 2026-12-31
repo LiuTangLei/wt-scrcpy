@@ -10,6 +10,8 @@ __pycache__/
 .env.*
 *.key
 *.wt-device
+*.wt-browser
+acme/
 *.pem
 *.p12
 *.pfx

@@ -103,34 +103,77 @@ func (g *gateway) acceptDevice(w http.ResponseWriter, req *http.Request) {
 	}
 }
 
+// A NAT path can disappear without a close packet. Opening a stream or
+// queueing a write does not prove the waiting phone is still reachable.
+// The device sends its first line before launching capture. Read that line
+// within the existing handshake, without adding another round trip.
+func startDevice(ctx context.Context, device *wt.Session, h hello) (*wt.Stream, *bufio.Scanner) {
+	probe, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	remote, err := device.OpenStreamSync(probe)
+	if err != nil {
+		return nil, nil
+	}
+	deadline, _ := probe.Deadline()
+	remote.SetDeadline(deadline)
+	if err := json.NewEncoder(remote).Encode(h); err != nil {
+		return nil, nil
+	}
+	lines := messages(remote)
+	stop := context.AfterFunc(ctx, func() { remote.CancelRead(0) })
+	defer stop()
+	if !lines.Scan() || ctx.Err() != nil {
+		return nil, nil
+	}
+	remote.SetDeadline(time.Time{})
+	return remote, lines
+}
+
+// A device retry can be ten seconds away. Keep the authenticated stream
+// (and Cancel) alive through a full backoff interval.
+func (r *relay) attach(ctx context.Context, control *wt.Stream, h hello) (*wt.Session, *wt.Stream, *bufio.Scanner) {
+	wait, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	notice := time.After(400 * time.Millisecond)
+	for {
+		select {
+		case <-wait.Done():
+			return nil, nil, nil
+		case <-notice:
+			notice = nil
+			if relayLine(control, []byte(`{"type":"waiting"}`)) != nil {
+				return nil, nil, nil
+			}
+		case device := <-r.waiting:
+			remote, lines := startDevice(wait, device, h)
+			if lines == nil {
+				device.CloseWithError(0, "unreachable")
+				continue
+			}
+			// Forward even an explicit rejection. Never retry a refusal.
+			if relayLine(control, lines.Bytes()) != nil {
+				device.CloseWithError(0, "browser left")
+				return nil, nil, nil
+			}
+			return device, remote, lines
+		}
+	}
+}
+
 // The relay terminates both encrypted connections. It never forwards the
 // browser key, interprets codec payloads or accepts a target address.
 func (r *relay) forward(browser *wt.Session, control *wt.Stream, input *bufio.Scanner, h hello) bool {
 	ctx, cancel := context.WithCancel(browser.Context())
 	defer cancel()
-	var device *wt.Session
-	select {
-	case device = <-r.waiting:
-	case <-ctx.Done():
-		return false
-	case <-time.After(2500 * time.Millisecond):
-		reject(browser, control, 504, "offline")
+	device, remote, lines := r.attach(ctx, control, h)
+	if device == nil {
+		if ctx.Err() == nil {
+			reject(browser, control, 504, "offline")
+		}
 		return false
 	}
 	defer device.CloseWithError(0, "detached")
 
-	setup, stop := context.WithTimeout(ctx, 3*time.Second)
-	remote, err := device.OpenStreamSync(setup)
-	stop()
-	if err != nil {
-		reject(browser, control, 504, "offline")
-		return false
-	}
-	remote.SetWriteDeadline(time.Now().Add(2 * time.Second))
-	if err := json.NewEncoder(remote).Encode(h); err != nil {
-		reject(browser, control, 504, "offline")
-		return false
-	}
 	go relayMedia(ctx, device, browser)
 	go relayDatagrams(ctx, browser, device, func(n int) bool { return n == moveSize || n == feedbackSize || n == edgeSize })
 	if h.Audio {
@@ -152,7 +195,7 @@ func (r *relay) forward(browser *wt.Session, control *wt.Stream, input *bufio.Sc
 	}()
 	replies := make(chan error, 1)
 	go func() {
-		replies <- relayMessages(remote, control, messages(remote), 18*time.Second, timing.reply)
+		replies <- relayMessages(remote, control, lines, 18*time.Second, timing.reply)
 	}()
 	select {
 	case <-ctx.Done():
@@ -184,15 +227,19 @@ func relayInput(ctx context.Context, browser, device *wt.Session) error {
 	return err
 }
 
+func relayLine(to *wt.Stream, line []byte) error {
+	to.SetWriteDeadline(time.Now().Add(2 * time.Second))
+	_, err := to.Write(append(line, '\n'))
+	return err
+}
+
 func relayMessages(from, to *wt.Stream, lines *bufio.Scanner, timeout time.Duration, process func([]byte) []byte) error {
 	for {
 		from.SetReadDeadline(time.Now().Add(timeout))
 		if !lines.Scan() {
 			return lines.Err()
 		}
-		line := process(lines.Bytes())
-		to.SetWriteDeadline(time.Now().Add(2 * time.Second))
-		if _, err := to.Write(append(line, '\n')); err != nil {
+		if err := relayLine(to, process(lines.Bytes())); err != nil {
 			return err
 		}
 	}
@@ -254,10 +301,16 @@ func relayLane(ctx context.Context, in *wt.ReceiveStream, to *wt.Session, signal
 	// Backpressure must reach the source. Never queue whole frames at
 	// the relay. If the reader stalls, abandon this lane at both hops.
 	buf := make([]byte, 16<<10)
+	var kind byte
 	for {
 		n, err := in.Read(buf)
 		if n > 0 {
-			signal()
+			if kind == 0 {
+				kind = buf[0]
+			}
+			if kind == 1 { // A video burst must never pause the audio lane.
+				signal()
+			}
 			out.SetWriteDeadline(time.Now().Add(250 * time.Millisecond))
 			if _, writeErr := out.Write(buf[:n]); writeErr != nil {
 				in.CancelRead(1)

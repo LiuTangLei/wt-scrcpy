@@ -164,13 +164,67 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
     : language === 'zh' ? '网关配置' : 'Gateway config')
   await tap('#guideDialog .close')
   assert(!existsSync(join(dir, 'events')))
-  await loc('#token').fill('intentionally-wrong')
+  await loc('#token').fill('intentionally-wrong-browser-access-key')
   await click('#submit')
   await loc('#error').waitFor()
   assert.match(await loc('#error').textContent(), language === 'en' ? /Incorrect access key/ : /连接密钥不正确/)
   await wait(() => !document.fullscreenElement)
   assert(!existsSync(join(dir, 'events')))
-  await loc('#token').fill(token)
+  if (relay) {
+    const pick = loc('#accessFile')
+    assert(await loc('#loadAccess').isVisible())
+    const pasteSetup = text => loc('#token').evaluate((input, text) => {
+      const event = new Event('paste', {cancelable:true})
+      Object.defineProperty(event,'clipboardData',{value:{files:[],getData:() => text}})
+      return input.dispatchEvent(event)
+    }, text)
+    assert.equal(await pasteSetup('https://other.example.org\n' + token),false)
+    assert.equal(await loc('#token').inputValue(),'')
+    const fileText = ['wt-scrcpy browser',origin,token,''].join('\r\n')
+    assert.equal(await pasteSetup(fileText),false)
+    assert(await loc('#token').evaluate((el,key) => el.value === key && el.type === 'password', token))
+    await loc('#token').fill('')
+    assert(await loc('#manualKey').evaluate((box,text) => {
+      const file = new File([text],'browser.wt-browser')
+      for (const action of ['dragover','drop']) {
+        const event = new Event(action,{bubbles:true,cancelable:true})
+        Object.defineProperty(event,'dataTransfer',{value:{types:['Files'],files:[file]}})
+        if (box.dispatchEvent(event) || box.classList.contains('drop') !== (action === 'dragover')) return false
+      }
+      return true
+    },fileText))
+    await loc('#loadAccess[data-state=loaded]').waitFor()
+    assert(await loc('#token').evaluate((el,key) => el.value === key && el.type === 'password', token))
+    assert(!existsSync(join(dir,'events')))
+    await pick.setInputFiles(join(dir,'relay','device.wt-device'))
+    await wait(() => document.querySelector('#error').textContent.includes('browser.wt-browser'))
+    assert.equal(await loc('#token').inputValue(),'')
+    await pick.setInputFiles({name:'browser.wt-browser', mimeType:'text/plain',
+      buffer:Buffer.from('wt-scrcpy browser\nhttps://other.example.org\n' + token + '\n')})
+    await wait(() => /domain|域名/.test(document.querySelector('#error').textContent))
+    assert.equal(await loc('#token').inputValue(),'')
+    // Simulate a provider fetching an iCloud file. Tapping Reveal
+    // during the wait must not reveal the key when it arrives.
+    await page.evaluate(() => {
+      const read = File.prototype.text
+      File.prototype.text = function() {
+        File.prototype.text = read
+        return new Promise(resolve => { window.resumeFile = () => resolve(read.call(this)) })
+      }
+    })
+    await pick.setInputFiles(join(dir,'relay','browser.wt-browser'))
+    await loc('#loadAccess[data-state=reading]').waitFor()
+    await tap('#reveal')
+    await page.evaluate(() => window.resumeFile())
+    await loc('#loadAccess[data-state=loaded]').waitFor()
+    assert(await loc('#error').isHidden())
+    assert(await loc('#token').evaluate((el,key) => el.value===key && el.type==='password',token))
+    assert.equal(await pick.inputValue(),'')
+    assert(!existsSync(join(dir,'events')))
+  } else {
+    assert(await loc('#loadAccess').isHidden())
+    await loc('#token').fill(token)
+  }
   // iOS shrinks the visual viewport without moving the layout viewport.
   const beside = await page.evaluate(() => {
     Object.defineProperty(visualViewport, 'height', {configurable:true, value:innerHeight-340})
@@ -203,6 +257,13 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
   await page.mouse.move(box.x+box.width/2,box.y+box.height/2)
   await page.mouse.down()
   await color(1)
+  // A second thumb at the handle's height must still land on the
+  // picture. Inspect hit testing while the first contact is captured.
+  assert(await loc('#grip').evaluate(grip => {
+    const panel = document.querySelector('#display').getBoundingClientRect()
+    const r = grip.getBoundingClientRect()
+    return r.left < panel.right && document.elementFromPoint(panel.right-2,r.top+r.height/2)?.id === 'display'
+  }))
   // Lose the one datagram for the new position. A held finger should
   // arrive before pointerup, with the same sequence and expiry.
   await media.evaluate(() => {
@@ -243,6 +304,7 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
   for (let i=0; i<50 && !read('events').includes('touch 3 0'); i++) await page.waitForTimeout(10)
   assert.match(read('events'), /touch 0 1 [^\n]+\ntouch 3 0 /)
   assert.equal(lifts(),beforeCancel)
+  assert.equal(await loc('#grip').evaluate(el => getComputedStyle(el).pointerEvents), 'auto')
   const startGrip = await loc('#grip').boundingBox()
   await page.mouse.move(startGrip.x + 14, startGrip.y + 20)
   await page.mouse.down()
@@ -250,6 +312,7 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
   await page.mouse.up()
   const reach = await loc('#display').boundingBox()
   assert(reach.height < box.height * .7 && reach.x > box.x && reach.y > box.y)
+  assert(reach.x + reach.width <= startGrip.x + .5, 'handle covers the one-handed picture')
   await page.mouse.move(reach.x + reach.width * .5, reach.y + reach.height * .5)
   await page.mouse.down()
   await color(1)
@@ -334,7 +397,11 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
   await page.mouse.move(box.x+box.width*.34,box.y+box.height*.42)
   await page.mouse.down()
   await color(1)
-  await page.setViewportSize({width:844,height:390})
+  const insets = values => page.evaluate(v => {
+    for (const [side, px] of Object.entries(v)) document.body.style.setProperty('--'+side, px+'px')
+  },values)
+  await insets({left:47,right:47,top:0,bottom:21})
+  await page.setViewportSize({width:874,height:402})
   await wait(() => document.querySelector('#workspace.side-controls'))
   await color(2)
   await page.mouse.up()
@@ -346,7 +413,91 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
   const keys = await loc('#tools').boundingBox()
   const info = await loc('#stats').boundingBox()
   assert(keys.x > portrait.x + portrait.width && info.x + info.width < portrait.x)
-  assert(keys.x + keys.width <= 844 && keys.y >= 0 && keys.y + keys.height <= 390)
+  async function checkTargets() {
+    const controls = loc('#tools button, #lens button:visible, #mute, #fps, #grip')
+    const clipped = await controls.evaluateAll(buttons => buttons.flatMap(el => {
+      const r = el.getBoundingClientRect()
+      const hit = document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)
+      // A translated 44px button can measure 43.99998 during reveal.
+      // Check the layout size and hit-test its actual screen position.
+      if (el.offsetWidth >= 44 && el.offsetHeight >= 44 && r.left >= 47 && r.right <= innerWidth-47 &&
+          r.top >= 0 && r.bottom <= innerHeight-21 && el.contains(hit)) return []
+      return [[el.id || el.dataset.key, r.x, r.y, r.width, r.height, hit?.id || hit?.tagName]]
+    }))
+    assert.deepEqual(clipped, [], 'landscape controls must be tappable within the safe area')
+  }
+  await checkTargets()
+  const beforePan = read('events').split('touch 0 ').length
+  await tap('#moreButton')
+  await tap('#lensButton')
+  const map = await loc('#lensMap').boundingBox()
+  assert.equal(await loc('#lensMap').getAttribute('aria-label'), language === 'zh' ? '移动视野' : 'Pan the view')
+  const twice = await loc('#display').boundingBox()
+  async function checkGutters() {
+    const box = await loc('#display').boundingBox()
+    const panel = await loc('#lens').boundingBox()
+    const stats = await loc('#stats').boundingBox()
+    const tools = await loc('#tools').boundingBox()
+    const handle = await loc('#grip').boundingBox()
+    assert(stats.y >= 0 && stats.y + stats.height < panel.y)
+    if (handle.x > box.x) {
+      assert(panel.x + panel.width < box.x && stats.x + stats.width < box.x)
+      assert(tools.x > box.x + box.width && tools.x + tools.width <= handle.x)
+    } else {
+      assert(panel.x > box.x + box.width && stats.x > box.x + box.width)
+      assert(tools.x >= handle.x + handle.width && tools.x + tools.width < box.x)
+    }
+    await checkTargets()
+  }
+  await checkGutters()
+  assert(map.width >= 44 && map.height >= 44 && Math.abs(twice.height/portrait.height-2) < .01)
+  await page.mouse.move(map.x + map.width/2, map.y + map.height/2)
+  await page.mouse.down()
+  await page.mouse.move(map.x + map.width/2, map.y + map.height + 8, {steps:6})
+  await page.mouse.up()
+  const panned = await loc('#display').boundingBox()
+  assert(Math.abs(panned.y + panned.height - portrait.y - portrait.height) < 1)
+  const frame = await loc('#lensFrame').boundingBox()
+  const grab = Math.round(frame.y + frame.height*.28)
+  await page.mouse.move(map.x + map.width/2,grab)
+  await page.mouse.down()
+  assert(Math.abs((await loc('#display').boundingBox()).y - panned.y) < 1)
+  await page.mouse.move(map.x + map.width/2,grab-11)
+  assert(Math.abs((await loc('#lensFrame').boundingBox()).y - frame.y + 11) < 1)
+  await page.mouse.move(map.x + map.width/2,grab+4)
+  await page.mouse.up()
+  assert.equal(read('events').split('touch 0 ').length, beforePan)
+  await page.mouse.move(portrait.x + portrait.width / 2,portrait.y + portrait.height / 2)
+  await page.mouse.down()
+  await color(1)
+  await page.mouse.up()
+  await color(2)
+  assert.match(read('events'), /touch 0 1 (79|80) (239|240) 160 320/)
+  assert(await loc('#lensMap').isHidden())
+  await showControls()
+  await tap('#lensScale')
+  assert.equal(await loc('#lensScale').textContent(),'3×')
+  await checkGutters()
+  await tap('#moreButton')
+  await tap('[name=side][value=left]')
+  await tap('#moreDialog .close')
+  await showControls()
+  await checkGutters()
+  await tap('#lensClose')
+  assert(Math.abs((await loc('#display').boundingBox()).height - portrait.height) < 1)
+  const longPress = async () => {
+    const grip = await loc('#grip').boundingBox()
+    await page.mouse.move(grip.x + grip.width/2,grip.y + grip.height/2)
+    await page.mouse.down()
+    await page.waitForTimeout(500)
+    await page.mouse.up()
+  }
+  await longPress()
+  assert(await loc('#lensMap').isVisible())
+  await longPress()
+  assert(await loc('#lensMap').isHidden())
+  assert(Math.abs((await loc('#display').boundingBox()).height - portrait.height) < 1)
+  await insets({top:59,left:0,right:0,bottom:34})
   await page.setViewportSize({width:390,height:844})
   await wait(() => !document.querySelector('#workspace.side-controls'))
   await showControls()
@@ -359,6 +510,7 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
   }
   assert.equal(await loc('#codecBadge').textContent(), {av1:'AV1',h264:'H.264',h265:'H.265'}[codec])
   assert((await loc('#soundInfo').textContent()).includes('AAC'))
+  await wait(() => document.querySelector('#audioSignal[data-state=present]:not([hidden])'))
   const tabBar = () => loc('.info-switch').boundingBox()
   const tabs = await tabBar()
   await tap('#motionTab')
@@ -506,6 +658,16 @@ await run(generateColors, async ({page, origin, language, engine, codec, relay, 
   await loc('#text').fill('unsent draft')
   await tap('#done')
   assert.equal(await loc('#text').inputValue(), '')
+  // A paste on the focused display opens a local draft. Nothing leaves
+  // the page until Send. Never interact with the test machine's clipboard.
+  await loc('#display').evaluate(canvas => {
+    canvas.focus()
+    const paste = new Event('paste', {cancelable:true})
+    Object.defineProperty(paste,'clipboardData',{value:{getData:()=>'private draft'}})
+    canvas.dispatchEvent(paste)
+  })
+  assert.equal(await loc('#text').inputValue(), 'private draft')
+  await tap('#done')
   await showControls()
   await tap('#moreButton')
   await tap('[data-key=VolumeDown]')

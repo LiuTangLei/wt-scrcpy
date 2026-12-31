@@ -374,6 +374,27 @@ func TestWindowContractionOnLoss(t *testing.T) {
 	}
 }
 
+func TestRepeatedWindowCutsLeaveRoomForRetransmission(t *testing.T) {
+	r := newRateControl(profiles["balanced"], 120)
+	var s motionSample
+	s.clock.audio = true
+	s.step(r, 20*time.Millisecond, 15, true)
+	cut := func(rate uint32, want int) {
+		t.Helper()
+		s.clock.recordWindow(rate)
+		changed, resize := s.step(r, 20*time.Millisecond, 15, false)
+		if !changed || resize || r.target.bitrate != want || r.fps != 120 || s.clock.flush.Load() {
+			t.Fatalf("window %d, want %d bps at 120 fps, got %+v", rate, want, r)
+		}
+	}
+	cut(6_000_000, 5_100_000)
+	cut(4_000_000, 2_500_000)
+	for range 4 {
+		s.step(r, 20*time.Millisecond, 15, false)
+	}
+	cut(2_000_000, 1_500_000)
+}
+
 func TestPathDelayDistinguishesBurstFromGrowingQueue(t *testing.T) {
 	var p pathDelay
 	now := time.Unix(1, 0)
@@ -482,6 +503,77 @@ func TestPathPressureCutsOnlyRateAndCoalescesAcrossHops(t *testing.T) {
 	}
 	if r.early(s.now+time.Second, false) {
 		t.Fatal("stale reading triggered a new cut")
+	}
+}
+
+func TestSharpCutGetsTimeToReachTheBrowser(t *testing.T) {
+	r := newRateControl(profiles["balanced"], 120)
+	var s motionSample
+	for range 8 {
+		s.step(r, 20*time.Millisecond, 15, true)
+	}
+	if !r.early(s.now, true) {
+		t.Fatal("expected sharp cut")
+	}
+	// Reports for the old group keep arriving in a backed-up connection.
+	// Restarting the surface would add another IDR to the same queue.
+	for i := 1; i <= 11; i++ {
+		s.now += 50 * time.Millisecond
+		s.clock.frames.Add(6)
+		s.clock.latest.Store(s.now.Microseconds())
+		_, resize := r.observe(s.now, &s.clock, s.report, true)
+		if resize != (i == 11) {
+			t.Fatalf("resize at %d ms = %v", 50*i, resize)
+		}
+	}
+}
+
+// The iPhone changed orientation while MediaCodec was repeating a still
+// picture at 10 Hz. The first report after the pause arrived just before
+// the six queued pictures. No media, control or flight-window loss occurred.
+func TestPausedReaderOnSparseFrames(t *testing.T) {
+	for _, signal := range []string{"caught up", "still behind", "drop", "window", "motion"} {
+		t.Run(signal, func(t *testing.T) {
+			r := newRateControl(profiles["fast"], 120)
+			var clock videoClock
+			sample := delivery{Mark: 16_583_557, Received: 16, Drawn: 16, HeldMS: 43, RTT: 2}
+			clock.frames.Store(16)
+			clock.latest.Store(sample.Mark)
+			r.observe(16_627_403*time.Microsecond, &clock, sample, true)
+			clock.frames.Add(6)
+			clock.latest.Store(17_191_179)
+			sample.HeldMS = 753
+			switch signal {
+			case "drop":
+				clock.drops.Add(1)
+			case "window":
+				clock.recordWindow(1_200_000)
+			case "motion":
+				clock.frames.Add(35)
+			}
+			changed, _ := r.observe(17_355_492*time.Microsecond, &clock, sample, true)
+			if signal != "caught up" && signal != "still behind" {
+				if !changed || r.target.bitrate >= r.limit.bitrate {
+					t.Fatal("paused feedback masked a real constraint")
+				}
+				return
+			}
+			if changed || clock.flush.Load() {
+				t.Fatal("cut the bitrate on a single stale report")
+			}
+			if signal == "caught up" {
+				sample.Mark, sample.HeldMS, sample.Received, sample.Drawn = 17_191_179, 35, 22, 20
+				sample.RTT = 227
+			} else {
+				clock.frames.Add(1)
+				clock.latest.Store(17_381_000)
+				sample.HeldMS += 50
+			}
+			changed, _ = r.observe(17_405_492*time.Microsecond, &clock, sample, true)
+			if changed != (signal == "still behind") {
+				t.Fatalf("wrong response to next delivery sample: %+v", r.target)
+			}
+		})
 	}
 }
 
@@ -599,6 +691,29 @@ func TestSevereCapturePressureSkipsOneMoreReset(t *testing.T) {
 		if r.target.size != tc.edge || r.target.bitrate != r.limit.bitrate || r.lastAdjustment != "capture" {
 			t.Fatalf("wrong response to %+v: %+v", tc, r.target)
 		}
+	}
+}
+
+func TestGrowingCaptureQueue(t *testing.T) {
+	r := newRateControl(profiles["fast"], 120)
+	r.target.size = 800
+	var c videoClock
+	c.longEdge.Store(800)
+	// The encoder is producing 40 FPS and falling a quarter second
+	// behind. Act at the first severe report after 300 ms of pressure.
+	for i, delay := range []int64{40, 75, 90, 135, 165, 175, 200, 240, 285} {
+		now := time.Duration(i+1) * 50 * time.Millisecond
+		c.latest.Store(now.Microseconds())
+		c.captureUS.Store(delay * 1000)
+		frames := int64(c.frames.Add(2))
+		d := delivery{Mark: now.Microseconds() - 2000, Received: frames, Drawn: frames, RTT: 2}
+		_, resized := r.observe(now, &c, d, true)
+		if resized != (delay == 285) {
+			t.Fatalf("unexpected resize=%v at %d ms of delay", resized, delay)
+		}
+	}
+	if r.target.size != 512 || r.target.bitrate != r.limit.bitrate || r.lastAdjustment != "capture" {
+		t.Fatalf("unnecessary extra resize or bitrate cut: %+v", r.target)
 	}
 }
 

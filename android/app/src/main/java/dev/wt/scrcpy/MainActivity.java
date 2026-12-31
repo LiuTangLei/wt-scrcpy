@@ -5,9 +5,12 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.NotificationManager;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.graphics.Insets;
 import android.net.Uri;
 import android.net.InetAddresses;
@@ -21,7 +24,9 @@ import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import java.io.ByteArrayOutputStream;
@@ -30,7 +35,6 @@ import java.io.InputStream;
 import java.net.URI;
 import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
-import java.util.Locale;
 
 import rikka.shizuku.Shizuku;
 
@@ -38,7 +42,11 @@ public final class MainActivity extends Activity {
     private static final int GRANT = 10, NOTIFY = 11, DEVICE = 12, CERT = 13, LAN = 14;
     private EditText host, key;
     private TextView heading, summary, auth, warning;
-    private Button toggle, grant, trust;
+    private Button toggle, grant, trust, load;
+    private boolean imported, startAfterGrant, resumed, manual;
+    private SavedRelay saved;
+    private CheckBox remember;
+    private int fileRequest;
     private String ca = "";
 
     private final Shizuku.OnBinderReceivedListener connected = this::showPermission;
@@ -46,7 +54,12 @@ public final class MainActivity extends Activity {
     private final Shizuku.OnRequestPermissionResultListener result = (code, value) -> {
         if (code != GRANT) return;
         showPermission();
-        if (!RelayService.authorized()) warning(R.string.lost);
+        if (!RelayService.authorized()) {
+            startAfterGrant = false;
+            warning(R.string.lost);
+        } else if (startAfterGrant && resumed) {
+            start();
+        }
     };
 
     @Override public void onCreate(Bundle state) {
@@ -54,6 +67,18 @@ public final class MainActivity extends Activity {
         getWindow().setDecorFitsSystemWindows(false);
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false);
         setContentView(R.layout.main);
+        // Leave room for translated action labels and enlarged system text.
+        Configuration config = getResources().getConfiguration();
+        if (config.screenWidthDp < 96 + 214 * config.fontScale) {
+            for (int id : new int[]{R.id.authRow, R.id.importRow, R.id.pasteRow, R.id.quickActions}) {
+                LinearLayout row = findViewById(id);
+                row.setOrientation(LinearLayout.VERTICAL);
+                LinearLayout.LayoutParams first = (LinearLayout.LayoutParams) row.getChildAt(0).getLayoutParams();
+                first.width = LinearLayout.LayoutParams.MATCH_PARENT;
+                first.weight = 0;
+                row.getChildAt(1).setPaddingRelative(0, 0, 0, 0);
+            }
+        }
         findViewById(R.id.surface).setOnApplyWindowInsetsListener((v, insets) -> {
             Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
             int extra = Math.max(0, (v.getResources().getDisplayMetrics().widthPixels - safe.left - safe.right
@@ -75,10 +100,54 @@ public final class MainActivity extends Activity {
                 new AlertDialog.Builder(this).setTitle(R.string.guide).setMessage(R.string.steps)
                         .setPositiveButton(R.string.close, null)
                         .setNeutralButton(R.string.setup_link, (dialog, which) -> openGuide()).show());
-        grant.setOnClickListener(v -> authorize());
+        grant.setOnClickListener(v -> authorize(false));
         findViewById(R.id.home).setOnClickListener(v -> moveTaskToBack(true));
+        findViewById(R.id.retry).setOnClickListener(v ->
+                startService(new Intent(this, RelayService.class).setAction(RelayService.RETRY)));
         findViewById(R.id.response).setOnClickListener(v -> startActivity(new Intent(this, ResponseActivity.class)));
-        findViewById(R.id.importKey).setOnClickListener(v -> choose(DEVICE));
+        saved = new SavedRelay(this);
+        remember = findViewById(R.id.remember);
+        findViewById(R.id.switchSetup).setOnClickListener(v -> {
+            if (manual) clearEditor(true);
+            manual = !manual;
+            fileRequest++;
+            startAfterGrant = false;
+            render();
+        });
+        findViewById(R.id.forget).setOnClickListener(v ->
+                new AlertDialog.Builder(this).setMessage(R.string.forget_confirm)
+                        .setPositiveButton(R.string.remove_saved, (d,w) -> {
+                            setSetupEnabled(false);
+                            saved.remove(removed -> {
+                                setSetupEnabled(true);
+                                if (removed && !manual) clearEditor(true);
+                                render();
+                                if (!removed) warning(R.string.remove_failed);
+                            });
+                        }).setNegativeButton(android.R.string.cancel, null).show());
+        load = findViewById(R.id.importKey);
+        load.setOnClickListener(v -> choose(DEVICE));
+        findViewById(R.id.pasteSetup).setOnClickListener(v -> {
+            fileRequest++;
+            startAfterGrant = false;
+            ClipData clip;
+            try {
+                clip = getSystemService(ClipboardManager.class).getPrimaryClip();
+            } catch (RuntimeException e) {
+                warning(R.string.bad_setup);
+                return;
+            }
+            pasteSetup(clip);
+        });
+        if (!RelayService.running && getLastNonConfigurationInstance() instanceof String[] draft) {
+            manual = !draft[4].isEmpty();
+            if (!draft[1].isEmpty()) protect();
+            host.setText(draft[0]);
+            key.setText(draft[1]);
+            ca = draft[2];
+            if (!ca.isEmpty()) trust.setText(R.string.custom_ca);
+            if (!draft[3].isEmpty()) markImported(true);
+        }
         trust.setOnClickListener(v -> {
             if (!ca.isEmpty()) {
                 ca = "";
@@ -103,6 +172,22 @@ public final class MainActivity extends Activity {
         });
     }
 
+    // Survive a rotation in memory. Never serialize the secret in activity state.
+    @Override public Object onRetainNonConfigurationInstance() {
+        if (RelayService.running) return null;
+        return new String[] {host.getText().toString(), key.getText().toString(), ca, imported ? "1" : "", manual ? "1" : ""};
+    }
+
+    @Override protected void onDestroy() {
+        saved.cancel();
+        super.onDestroy();
+    }
+
+    private void markImported(boolean ready) {
+        imported = ready;
+        load.setText(ready ? R.string.loaded : R.string.load_key);
+    }
+
     // Popup errors cover the import button on small screens. Inline
     // messages leave both the file picker and the keyboard accessible.
     private EditText configureField(int id, int errorId) {
@@ -113,6 +198,15 @@ public final class MainActivity extends Activity {
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
             @Override public void afterTextChanged(Editable text) {
                 error.setVisibility(View.GONE);
+                fileRequest++;
+                startAfterGrant = false;
+                if (imported) {
+                    markImported(false);
+                    if (field == host) {
+                        key.setText("");
+                        warning(R.string.removed);
+                    }
+                }
             }
         });
         return field;
@@ -131,7 +225,19 @@ public final class MainActivity extends Activity {
         render();
     }
 
+    @Override protected void onResume() {
+        super.onResume();
+        resumed = true;
+        if (startAfterGrant && RelayService.authorized()) start();
+    }
+
+    @Override protected void onPause() {
+        resumed = false;
+        super.onPause();
+    }
+
     @Override protected void onStop() {
+        startAfterGrant = false;
         RelayService.observer = null;
         Shizuku.removeBinderReceivedListener(connected);
         Shizuku.removeBinderDeadListener(died);
@@ -147,7 +253,7 @@ public final class MainActivity extends Activity {
     private void showPermission() {
         boolean granted = RelayService.authorized();
         auth.setText(granted ? R.string.authorized : Shizuku.pingBinder() ? R.string.not_granted : R.string.not_running);
-        auth.setTextColor(granted ? 0xFF00776A : 0xFF486660);
+        auth.setTextColor(getColor(granted ? R.color.accent : R.color.muted));
         grant.setVisibility(granted ? View.GONE : View.VISIBLE);
         grant.setText(Shizuku.pingBinder() ? R.string.grant : R.string.open);
     }
@@ -164,32 +270,64 @@ public final class MainActivity extends Activity {
         int detail = R.string.preparing_body;
         if (state == R.string.online) detail = R.string.online_body;
         if (state == R.string.active) detail = R.string.active_body;
-        if (state == R.string.reconnecting) detail = R.string.retry_body;
+        if (state == R.string.dns) detail = R.string.dns_body;
         if (state == R.string.occupied) detail = R.string.occupied_body;
-        summary.setText(live ? detail : R.string.idle_body);
+        if (live && (state == R.string.reconnecting || state == R.string.unreachable)) {
+            int port = URI.create(RelayService.endpoint).getPort();
+            summary.setText(getString(R.string.retry_body, port < 0 ? 443 : port));
+        } else {
+            summary.setText(live ? detail : R.string.idle_body);
+        }
         findViewById(R.id.setup).setVisibility(live ? View.GONE : View.VISIBLE);
         findViewById(R.id.live).setVisibility(live ? View.VISIBLE : View.GONE);
-        toggle.setText(live ? R.string.stop : R.string.start);
-        toggle.setBackgroundTintList(ColorStateList.valueOf(live ? 0xFFA73528 : 0xFF00776A));
+        boolean stored = !saved.origin().isEmpty();
+        if (!stored || live) manual = false;
+        boolean quick = stored && !manual;
+        findViewById(R.id.saved).setVisibility(stored ? View.VISIBLE : View.GONE);
+        findViewById(R.id.editor).setVisibility(quick ? View.GONE : View.VISIBLE);
+        ((TextView) findViewById(R.id.savedHost)).setText(saved.origin());
+        ((Button) findViewById(R.id.switchSetup)).setText(quick ? R.string.another : R.string.use_saved);
+        remember.setVisibility(!live && !stored && saved.available() ? View.VISIBLE : View.GONE);
+        if (remember.getVisibility() != View.VISIBLE) remember.setChecked(false);
+        toggle.setText(live ? R.string.stop : quick ? R.string.unlock : R.string.start);
+        toggle.setBackgroundTintList(live ? ColorStateList.valueOf(0xFFA73528) : null);
+        toggle.setTextColor(getColor(live ? android.R.color.white : R.color.start_text));
         warning(!live && state != R.string.offline ? state : 0);
+        ((TextView) findViewById(R.id.liveEndpoint)).setText(RelayService.endpoint);
         if (live) {
+            boolean retrying = RelayService.canRetry();
+            findViewById(R.id.retry).setVisibility(retrying ? View.VISIBLE : View.GONE);
+            findViewById(R.id.home).setVisibility(retrying ? View.GONE : View.VISIBLE);
             boolean active = state == R.string.active;
             boolean waiting = state == R.string.online;
             TextView title = findViewById(R.id.liveHeading);
             title.setText(active ? R.string.sharing_heading : waiting ? R.string.live_heading : R.string.pending_heading);
-            title.setTextColor(active ? 0xFFA73528 : 0xFF123E38);
+            title.setTextColor(getColor(active ? R.color.warning : R.color.ink));
             ((TextView) findViewById(R.id.liveBody)).setText(active ? R.string.sharing_body :
                     waiting ? R.string.live_body : R.string.pending_body);
-            key.setText("");
-            key.clearFocus();
-            ca = "";
-            trust.setText(R.string.system_ca);
-            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
-            getWindow().getInsetsController().hide(WindowInsets.Type.ime());
+            clearEditor(stored);
         }
     }
 
-    private void authorize() {
+    private void clearEditor(boolean clearHost) {
+        key.setText("");
+        if (clearHost) host.setText("");
+        key.clearFocus();
+        ca = "";
+        trust.setText(R.string.system_ca);
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        getWindow().getInsetsController().hide(WindowInsets.Type.ime());
+    }
+
+    private void setSetupEnabled(boolean enabled) {
+        for (int id : new int[]{R.id.toggle, R.id.hostField, R.id.keyField, R.id.trust,
+                R.id.importKey, R.id.pasteSetup, R.id.remember, R.id.switchSetup, R.id.forget}) {
+            findViewById(id).setEnabled(enabled);
+        }
+    }
+
+    private void authorize(boolean connect) {
+        startAfterGrant = false;
         warning(0);
         try {
             if (!Shizuku.pingBinder()) {
@@ -203,9 +341,11 @@ public final class MainActivity extends Activity {
                 Intent app = getPackageManager().getLaunchIntentForPackage("moe.shizuku.privileged.api");
                 if (app != null) startActivity(app);
             } else {
+                startAfterGrant = connect;
                 Shizuku.requestPermission(GRANT);
             }
         } catch (RuntimeException e) {
+            startAfterGrant = false;
             warning(R.string.lost);
         }
     }
@@ -219,6 +359,7 @@ public final class MainActivity extends Activity {
     }
 
     private void choose(int kind) {
+        fileRequest++;
         try {
             startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
                     .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), kind);
@@ -232,68 +373,90 @@ public final class MainActivity extends Activity {
         if (resultCode != RESULT_OK || intent == null || intent.getData() == null || RelayService.running) return;
         Uri uri = intent.getData();
         if (!"content".equals(uri.getScheme())) return;
+        int generation = ++fileRequest;
         new Thread(() -> {
             try (InputStream in = getContentResolver().openInputStream(uri)) {
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
                 byte[] buf = new byte[1024];
                 for (int n; in != null && (n = in.read(buf)) != -1;) {
-                    if (out.size() + n > 32768) throw new IOException("Oversize file");
+                    if (out.size() + n > (request == DEVICE ? 1024 : 32768)) throw new IOException("Oversize file");
                     out.write(buf, 0, n);
                 }
-                String value = out.toString(StandardCharsets.US_ASCII.name()).trim();
+                String value = out.toString(StandardCharsets.US_ASCII.name());
                 runOnUiThread(() -> {
-                    if (isDestroyed() || RelayService.running) return;
-                    warning(0);
+                    if (!canImport(generation)) return;
                     if (request == DEVICE) {
-                        String[] parts = value.split("\\r?\\n", -1);
-                        if (parts.length > 2 || !parts[parts.length - 1].matches("[!-~]{32,256}")
-                                || (parts.length == 2 && (!parts[0].startsWith("https://") || parts[0].length() > 264))) {
-                            warning(R.string.bad_key);
-                            return;
-                        }
-                        protect();
-                        if (parts.length == 2) host.setText(parts[0]);
-                        key.setText(parts[parts.length - 1]);
-                    } else if (request == CERT && value.startsWith("-----BEGIN CERTIFICATE-----")) {
-                        ca = value;
+                        importDevice(value);
+                    } else if (request == CERT && value.trim().startsWith("-----BEGIN CERTIFICATE-----")) {
+                        warning(0);
+                        ca = value.trim();
                         trust.setText(R.string.custom_ca);
                     } else {
-                        warning(request == CERT ? R.string.bad_ca : R.string.bad_key);
+                        warning(R.string.bad_ca);
                     }
                 });
             } catch (IOException | RuntimeException e) {
-                runOnUiThread(() -> warning(R.string.no_file));
+                runOnUiThread(() -> {
+                    if (canImport(generation)) warning(R.string.no_file);
+                });
             }
         }, "wt-file").start();
     }
 
-    private void start() {
-        if (RelayService.running) return;
-        warning(0);
-        if (!RelayService.authorized()) {
-            authorize();
+    private void pasteSetup(ClipData clip) {
+        // Only accept text already present in a single item. Never open a clipboard URI.
+        CharSequence text = clip != null && clip.getItemCount() == 1 ? clip.getItemAt(0).getText() : null;
+        if (text == null || text.length() > 1024) {
+            warning(R.string.bad_setup);
             return;
         }
-        String value = host.getText().toString().trim().toLowerCase(Locale.ROOT)
-                .replace('。', '.').replace('．', '.').replace('：', ':').replace('／', '/');
-        if (!value.contains("://")) value = "https://" + value;
-        if (value.endsWith("/")) value = value.substring(0, value.length()-1);
+        importDevice(text.toString());
+    }
+
+    private void importDevice(String value) {
+        String[] parts;
         try {
-            URI uri = URI.create(value);
-            if (!"https".equals(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null
-                    || !value.equals("https://" + uri.getRawAuthority()) || value.endsWith(":")
-                    || uri.getPort() == 0 || uri.getPort() > 65535) throw new IllegalArgumentException();
-            if (uri.getPort() == 443) value = "https://" + uri.getHost();
-            host.setText(value);
+            parts = RelaySetup.device(value);
+        } catch (IllegalArgumentException e) {
+            warning(R.string.bad_setup);
+            return;
+        }
+        warning(0);
+        protect();
+        markImported(false);
+        host.setText(parts[0]);
+        key.setText(parts[1]);
+        markImported(true);
+        findViewById(R.id.page).requestFocus();
+        getWindow().getInsetsController().hide(WindowInsets.Type.ime());
+    }
+
+    private boolean canImport(int generation) {
+        return !isDestroyed() && !isFinishing() && !RelayService.running && generation == fileRequest;
+    }
+
+    private void start() {
+        if (RelayService.running || !toggle.isEnabled()) return;
+        warning(0);
+        startAfterGrant = false;
+        int generation = ++fileRequest;
+        boolean quick = !manual && !saved.origin().isEmpty();
+        String value;
+        try {
+            value = RelaySetup.endpoint(quick ? saved.origin() : host.getText().toString());
         } catch (IllegalArgumentException e) {
             findViewById(R.id.hostError).setVisibility(View.VISIBLE);
             host.requestFocus();
             return;
         }
         String secret = key.getText().toString().trim();
-        if (!secret.matches("[!-~]{32,256}")) {
+        if (!quick && !RelaySetup.validKey(secret)) {
             findViewById(R.id.keyError).setVisibility(View.VISIBLE);
             key.requestFocus();
+            return;
+        }
+        if (!RelayService.authorized()) {
+            authorize(true);
             return;
         }
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -310,8 +473,26 @@ public final class MainActivity extends Activity {
             notificationSettings();
             return;
         }
+        if (!quick && !remember.isChecked()) {
+            connect(value, secret, ca);
+            return;
+        }
+        setSetupEnabled(false);
+        saved.verify(value, quick ? null : new String[] {secret, ca}, setup -> {
+            setSetupEnabled(true);
+            if (!canImport(generation)) return;
+            if (setup == null || !resumed) {
+                render();
+                warning(R.string.verify_failed);
+                return;
+            }
+            connect(value, setup[0], setup[1]);
+        });
+    }
+
+    private void connect(String value, String secret, String certificate) {
         startForegroundService(new Intent(this, RelayService.class)
-                .putExtra("origin", value).putExtra("key", secret).putExtra("ca", ca));
+                .putExtra("origin", value).putExtra("key", secret).putExtra("ca", certificate));
     }
 
     // Public cloud relays need no access to nearby devices.

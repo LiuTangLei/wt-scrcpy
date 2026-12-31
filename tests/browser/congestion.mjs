@@ -214,4 +214,4 @@ await run(prepare, async ({page,origin,token,read,errors}) => {
     source:'synthetic H.264, ' + fps + ' FPS, AAC', route:'relay', link:uplink ? 'device uplink' : 'browser downlink', mode, oneWayMs, queueMs,
     extraOneWayMs:delayOnly ? 32 : 0, rampMs:delayOnly ? 250 : 0,
     startup, firstFrame, scheduledOnly, requests, stalls, windows, finalDrawAgeMs:round(tail), finalAudioBufferAgeMs:audioAgeMs, tracks, limits},null,2))
-}, link)
+}, {network:link})

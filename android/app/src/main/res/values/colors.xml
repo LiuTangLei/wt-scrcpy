@@ -1,0 +1,16 @@
+<resources>
+    <color name="ink">#143933</color>
+    <color name="muted">#486660</color>
+    <color name="hint">#566E69</color>
+    <color name="accent">#006B5F</color>
+    <color name="warning">#AB3429</color>
+    <color name="sky">#DDF5EB</color>
+    <color name="mist">#F3F9F7</color>
+    <color name="background">#F4F8F8</color>
+    <color name="panel">#FFFFFF</color>
+    <color name="outline">#D4E6E1</color>
+    <color name="field">#F6FAF9</color>
+    <color name="border">#BBD4CE</color>
+    <color name="start_button">#00776A</color>
+    <color name="start_text">#FFFFFF</color>
+</resources>

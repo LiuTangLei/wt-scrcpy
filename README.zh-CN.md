@@ -4,7 +4,7 @@
 
 用 iPhone 上的 Safari 或电脑上的浏览器操控 Android 手机。wt-scrcpy 用基于 [scrcpy 5.2](https://github.com/Genymobile/scrcpy/releases/tag/v5.2) 的[定制采集端](capture/scrcpy-5.2.patch)采集画面和可选的系统声音，经 WebTransport 传输。**家里没有公网 IP 也能用。** 可以让安卓手机自己连接中继，也可以把手机用 USB 接在一台常开的电脑上。
 
-[**下载 v0.3.0**](https://github.com/LiuTangLei/wt-scrcpy/releases/tag/v0.3.0) · [安卓 APK](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.3.0/wt-scrcpy-v0.3.0-android.apk) · [签名证书指纹](SECURITY.md#android-release-identity) · [文件校验值](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.3.0/SHA256SUMS)
+[**按系统下载**](#下载) · [v0.4.0](https://github.com/LiuTangLei/wt-scrcpy/releases/tag/v0.4.0) · [安卓 APK](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.4.0/wt-scrcpy-v0.4.0-android.apk) · [签名证书指纹](SECURITY.md#android-release-identity) · [文件校验值](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.4.0/SHA256SUMS)
 
 每台中继同时服务一部手机、一位操作者。自动选择时优先硬件编解码，支持 H.265、AV1、H.264，最高可请求 120 FPS，支持 AAC、多点触控和手机沉浸模式。
 
@@ -14,41 +14,44 @@
   <img src="docs/sheet.zh-CN.png" width="31%" alt="设备控制、手柄位置、安全区和画面侧转">
 </p>
 
-预览使用合成视频流，图中读数仅反映演示场景。[单手操作](docs/reach.zh-CN.png) · [桌面界面](docs/desktop.zh-CN.png) · [iPhone 全屏与手势](#让-iphone-全屏显示)
+预览使用合成视频流，图中读数仅反映演示场景。[单手操作](docs/reach.zh-CN.png) · [局部放大](docs/zoom.zh-CN.png) · [桌面界面](docs/desktop.zh-CN.png) · [iPhone 全屏与手势](#让-iphone-全屏显示)
 
 ## 选一条连接方式
 
-| 使用场景 | 手机这端 | iPhone 访问 |
+- **就在电脑上用**。接上 USB 线，[启动并核对六位数字](#在电脑上试用直连)。
+- **远控家里的手机，有常开的电脑**。手机用 USB 接电脑，从家里主动连接[自己的云中继](docs/relay.zh-CN.md)，适合长期无人值守。
+- **不留电脑**。Android 11 及以上可以[用 APK 和 Shizuku](docs/relay.zh-CN.md#不留电脑直接用-android-11-及以上手机)直接连接中继。重启手机后需要在手机上重新开启共享。
+- **同一私网或 VPN 内**。通过 HTTPS [直连电脑](#在私网直连电脑)。
+
+iPhone 只需浏览器。[云端部署指南](docs/relay.zh-CN.md)提供独占服务器自动签发证书、复用 Nginx 以及 Docker Compose 的步骤。家里只需能向外建立 UDP 连接。两段加密连接都终止于中继，管理员能读取画面、声音和操作，请只用可信服务器。
+
+## 下载
+
+| 系统 | 下载 | 如何启动 |
 | --- | --- | --- |
-| 手机长期放在家里，路由器没有公网 IP | USB 接电脑，运行 `-connect` 主动连云端 | [自己的域名](docs/relay.zh-CN.md) |
-| 手机旁没有电脑，重启后能在手机上操作 | Android 11+，安装 wt-scrcpy APK 并授权 Shizuku | [同一个中继网页](docs/relay.zh-CN.md) |
-| 两端在同一私网或 VPN，能直连电脑 | USB 接电脑，在电脑上运行直连网关 | [网关的 HTTPS 地址](#从-iphone-或其他设备访问) |
+| Windows | [Intel / AMD x64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.4.0/wt-scrcpy-v0.4.0-windows-amd64.zip) · [ARM64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.4.0/wt-scrcpy-v0.4.0-windows-arm64.zip) | `Start.cmd` |
+| macOS | [Apple silicon](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.4.0/wt-scrcpy-v0.4.0-darwin-arm64.zip) · [Intel](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.4.0/wt-scrcpy-v0.4.0-darwin-amd64.zip) | `Start.command` |
+| Linux | [Intel / AMD x64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.4.0/wt-scrcpy-v0.4.0-linux-amd64.zip) · [ARM64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.4.0/wt-scrcpy-v0.4.0-linux-arm64.zip) | `./start.sh` |
+| Android 11+ | [APK · arm64-v8a / x86_64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.4.0/wt-scrcpy-v0.4.0-android.apk) | 被控手机安装 |
 
-**[部署云端中继与 Nginx →](docs/relay.zh-CN.md)**　家里只需能向外建立 UDP 连接。云服务器可以沿用已有的 Nginx，网页占 TCP 443，WebTransport 单独走 UDP 8443。中继终止两段加密连接，管理员能访问画面、声音和控制内容，请使用你信任的服务器。
-
-iPhone 上只需浏览器。APK 装在被控安卓手机上。USB 接入时可以省去 APK，想测触控响应时再装。Windows 版没有 Authenticode 签名，macOS 版未办理 Apple 公证，也可以[从源码构建](#从源码构建)。
+ZIP 按运行 wt-scrcpy 的电脑或服务器选。对照 [SHA256SUMS](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.4.0/SHA256SUMS) 核验文件。Windows 版未做代码签名，macOS 版未办理公证，也可以[从源码构建](#从源码构建)。APK 授权前请核对[签名证书指纹](SECURITY.md#android-release-identity)。USB 接入时无需安装 APK，想测触控、声音或流畅度时再装。
 
 ## 在电脑上试用直连
 
-1. 在网关电脑安装 [Android SDK Platform Tools](https://developer.android.com/tools/releases/platform-tools)。在你有权管理的 Android 手机上开启 USB 调试，用数据线连接电脑，解锁并[允许这台电脑调试](https://developer.android.com/tools/adb#Enabling)。
-2. 按**网关电脑**的平台选择 ZIP。macOS 选 `darwin`，Linux 选 `linux`，Windows 选 `windows`。苹果芯片等 ARM64 电脑选 `arm64`，Intel 或 AMD 的 x64 电脑选 `amd64`。用 `SHA256SUMS` 核对下载文件。解压整个目录，保留程序旁边的 `wt-server-v5.2.jar`。
-3. 在解压目录打开终端，执行下面三条命令。Windows 在 PowerShell 里把 `./wt-scrcpy` 换成 `.\wt-scrcpy.exe`。多台设备已授权时，在两条网关命令末尾都加上 `-serial 设备序列号`。
+1. 完整解压 ZIP，保留可执行文件旁的 `wt-server-v5.2.jar`。在自己的手机上开启 [USB 调试](https://developer.android.com/tools/adb#Enabling)，用数据线接入电脑。
+2. 双击上表中的 Windows 或 macOS 启动器，Linux 在终端执行 `./start.sh`。缺少 ADB 时，输入 `D` 并回车可打开 [Google 平台工具下载页](https://developer.android.com/tools/releases/platform-tools)。将解压出的 `platform-tools` 文件夹放在可执行文件旁，按回车重新检查。
+3. 解锁手机，核对并允许电脑调试。连接多台时按提示选设备序号。如果目录中已有 `device.wt-device`，直接回车仅在本机使用。明确选择 **2** 才会向显示的中继共享。
+4. 在本机自动打开的网页点**连接设备**。核对网页与启动窗口的六位数字，确认一致才在启动窗口按回车。输入 `N` 再回车可拒绝。点**断开**结束控制，按 Ctrl+C 停止服务。
 
-```sh
-adb devices
-./wt-scrcpy -check
-./wt-scrcpy
-```
+启动器运行 `./wt-scrcpy -open`，只在 `127.0.0.1` 监听。8787 被占用时会自动寻找可用端口。网页没有弹出时，在本机浏览器打开启动窗口显示的完整地址。这个本机 HTTP 页面会固定 WebTransport 临时证书。
 
-4. 在**这台电脑**的浏览器打开 [http://127.0.0.1:8787](http://127.0.0.1:8787)，粘贴终端本次显示的连接密钥，点「连接设备」。结束时点「断开」，再在终端按 Ctrl+C 停止网关。未指定密钥文件时，每次启动都会生成新密钥。
-
-本机模式只在回环地址提供 HTTP 网页，WebTransport 连接通过指纹核对临时证书。请保留地址里的 `127.0.0.1`。从另一台手机、平板或电脑访问时，按下一节配置 HTTPS。
+如需手动启动，运行 `./wt-scrcpy -check` 检查后执行 `./wt-scrcpy`。Windows 使用 `.\wt-scrcpy.exe`，多台设备时两条命令都加 `-serial 序列号`。手动模式下在本机访问 [http://127.0.0.1:8787](http://127.0.0.1:8787)，粘贴终端打印的临时密钥，重启程序会更换密钥。
 
 ## 从 iPhone 或其他设备访问
 
 建议使用 [Safari 26.4 或更新版本](https://webkit.org/blog/17862/webkit-features-for-safari-26-4/)，或 [Chrome 159 或更新版本](https://chromestatus.com/release-notes/159)。浏览器需要支持 HTTP/3 上的 [WebTransport](https://www.w3.org/TR/webtransport/)、[数据报写入接口](https://developer.mozilla.org/en-US/docs/Web/API/WebTransportDatagramDuplexStream/createWritable)，以及在独立线程运行的 WebCodecs 和 OffscreenCanvas。声音还需要 AAC 解码和 AudioWorklet。可用编解码格式取决于操作系统和硬件。
 
-已部署[云端中继](docs/relay.zh-CN.md)时，直接访问中继的网页地址，输入**浏览器密钥**，然后按下文设置全屏。
+已部署[云端中继](docs/relay.zh-CN.md)时，先核对域名，再点**导入配置**选 `browser.wt-browser`，也可以拖入文件或将全文粘贴到密钥框。`device.wt-device` 只交给被控端。验证通过后，网页可等手机上线约 12 秒。
 
 ### 在私网直连电脑
 
@@ -64,11 +67,13 @@ adb devices
   -token-file access.key
 ```
 
-在 Safari 打开与 `-origin` 完全相同的地址。域名使用小写，省略末尾的斜杠、路径和默认的 `:443`。示例会监听所有 IPv4 网卡，请限制防火墙来源或改为私网地址。能访问网关且持有密钥的人可以操控手机。对外开放前请阅读[安全说明](SECURITY.md)。
+在 Safari 打开与 `-origin` 完全相同的地址。域名使用小写，省略末尾的斜杠、路径和默认的 `:443`。示例会监听所有网卡，请同时检查 IPv4 和 IPv6 的防火墙规则，或指定私网地址。能访问网关且持有密钥的人可以操控手机。对外开放前请阅读[安全说明](SECURITY.md)。
 
 ### 让 iPhone 全屏显示
 
 小屏触控设备默认选「流畅、自动帧率、连接后全屏」。在 Safari 菜单中点「共享」，选择「添加到主屏幕」。如果没看到，先点「查看更多」。开启「作为网页 App 打开」，点「添加」。从主屏幕图标启动，连接后就能用独立窗口操作。这样可以去掉 Safari 地址栏，iOS 仍可能保留系统状态栏和底部手势条。[Apple 图文说明](https://support.apple.com/zh-cn/guide/iphone/iphea86e5236/ios)
+
+在个人设备上经常使用时，可从常用的窗口连接，点**更多 → 快速连接**。支持的 HTTPS 域名可用通行密钥加密保存本机副本。清除数据或更换设备后需要原件。[如何移除本机副本](SECURITY.md#中文安全提示)。
 
 轻点侧边手柄打开控制栏。手柄上的滑动只在松手时执行一次，画面内的手势直接交给 Android。
 
@@ -88,6 +93,8 @@ adb devices
 | --- | --- |
 | 点按、长按、拖动、双指缩放 | 直接触摸画面。拖到目标位置继续按住时，浏览器在 32 毫秒后补发一次位置，减少丢包造成的偏差。编码分辨率变化时，只要画面比例和方向保持一致，就能继续拖动。鼠标支持点击、拖动和滚轮。 |
 | 返回、主屏幕、最近任务 | 点控制栏，或使用 Esc、Home、End。鼠标右键也可返回。部分按键可能由浏览器接管。 |
+| 局部放大 | 点「更多 → 局部放大」，横屏也可长按手柄。拖动小地图里的取景框平移，点倍数可切换 2×、3×、1.5×。双指捏合画面仍交给 Android。轻点手柄可重新显示小地图。 |
+| 从电脑粘贴 | 焦点在画面上时按 ⌘/Ctrl + V，核对草稿后点「发送」。 |
 | 输入文字 | 选中 Android 输入框，点「键盘」，输入或粘贴文字，点「发送」或按 ⌘/Ctrl + Enter。发送会覆盖 Android 剪贴板并粘贴。关闭键盘会清空未发送的草稿。 |
 | 输入时看清小字 | 先点手机画面里的输入位置，再打开「键盘」。当画面被键盘压窄时，点放大镜把该区域放大到窗口宽度，沿右侧滑块上下移动，再点一次恢复。 |
 | 退格和回车 | 输入栏下方的两个按键直接操作 Android。按 Esc 可收起输入栏。外接键盘可直接使用方向键和可打印 ASCII 字符。 |
@@ -95,7 +102,7 @@ adb devices
 | 单手点到屏幕顶部 | 竖屏全屏时长按侧边手柄，画面会缩到同侧下方。轻点空白处或再次长按即可还原。 |
 | 连接中换挡 | 在「更多 → 画质」中对照实收尺寸与当前长边上限。只换画质，控制和声音保持连接。网络或编码器承压时，调高档位后会等画面稳定再逐级恢复。切换编码或帧率上限会短暂重连，保留全屏和静音选择。 |
 | 隐藏控制栏 | 轻点手柄。直接操作画面也会收起工具。 |
-| 断开连接 | 全屏时点「更多 → 断开连接」。普通模式也可点页顶的「断开」。系统中断手势或连接超时时，会向 Android 发送取消手势，避免把中断当成抬手点击。过期的点击和文字会被丢弃。原窗口保留全屏和声音选择，最多重连两次，可随时取消。 |
+| 断开连接 | 全屏时点「更多 → 断开连接」。普通模式也可点页顶的「断开」。系统中断手势或连接超时时，会向 Android 发送取消手势，避免把中断当成抬手点击。网页卡住时会取消按住的手指，过期的点击、滚动和按键会被丢弃。原窗口保留全屏和声音选择，最多重连两次。浏览器报告离线时先等网络恢复，最多等 20 秒，可随时取消。 |
 | 查看实时状态 | 点设备名、FPS 或全屏顶部状态条，查看首帧就绪时间、编解码、各环节帧率、控制往返时间、两段中继耗时、声音缓冲和间断。 |
 | 移动键盘焦点 | 用 Tab 或 Shift+Tab 切换网页控件。全屏时选中侧边手柄，按回车或空格展开。 |
 | 切换语言 | 在连接前点 EN 或中文，也可以在页面地址后加 `?lang=zh` 或 `?lang=en`。 |
@@ -117,6 +124,8 @@ adb devices
 建议先试「流畅 + 自动编码 + 自动帧率」。网关会结合 Android 编码器和浏览器解码能力选择格式。Android 10 及以上还会参考厂商提供的[性能点](https://developer.android.com/media/optimize/performance/codec)，优先选能覆盖当前画面尺寸和目标帧率的硬件编码器。硬件条件相当时优先 H.265，其次 AV1、H.264。只有软件编码可用时，通常 H.264 更省处理器资源。也可以手动指定格式。连接前会标出本浏览器无法解码的格式。具体分辨率和手机端编码能力在连接时确认。
 
 自动编码下，如果手机列出的编码器启动失败，或浏览器无法解码实际视频，页面会在首帧前尝试双方都支持的其他格式。每种格式最多试一次。手选编码只使用指定格式。界面显示实际采用的格式，首帧时间包含切换耗时。
+
+选择「流畅 + 120 FPS」时，为了减少编码排队，软件 H.265 的长边上限是 512 像素，软件 AV1 是 640 像素。想看清小字可试试 H.264，或选择「均衡」。
 
 自动帧率会在 Android 上报硬件编码器，且浏览器接受硬解偏好或报告流畅、节能解码时请求 120 FPS，其他情况请求 60 FPS。[浏览器最终自行决定是否使用硬解](https://www.w3.org/TR/webcodecs/#hardware-acceleration)。120 FPS 是请求上限，实际帧率还受画面变化、采集、编码、带宽、解码、屏幕刷新率和省电设置影响。
 
@@ -140,18 +149,20 @@ adb devices
 
 没有手机也可以[测量浏览器处理能力](CONTRIBUTING.md#measure-the-video-path)。脚本生成 60 或 120 FPS 的 H.264、H.265 或 AV1 动态画面和 AAC 测试音，分别统计解码、绘制和刷新回调中的画面更新。[弱网测试](CONTRIBUTING.md#measure-a-bandwidth-drop)会在本机模拟带宽骤降或随机丢包，记录最长停顿、限速段绘制帧率和恢复过程。[换网测试](CONTRIBUTING.md#test-network-changes)还能分别切断浏览器和手机的旧路径，验证触点释放和音频恢复。
 
-**升级提醒**　设备通道更新到 `/device/v4`，触控与心跳分开传输。请一起更新中继、手机端或 USB 网关和配套采集端，刷新网页或重新打开主屏幕应用。
+**[从 0.3 升级中继](docs/relay.zh-CN.md#升级更换密钥和停用)**时请用 `-init-relay` 同时生成两份新配置。一起更新中继、手机端或 USB 网关和配套采集端。电脑端改用 `-connect device.wt-device`，浏览器重新打开页面或主屏幕应用。
 
 ## 常见问题
 
 | 现象 | 优先检查 |
 | --- | --- |
 | 无设备、未授权或离线 | 解锁手机、确认 USB 调试授权，运行 `adb devices` 和 `-check`。 |
-| 中继已连接，设备端离线 | 确认 APK 或电脑端显示已上线。分端口部署时设备端应使用 UDP 端口。详见[排查步骤](docs/relay.zh-CN.md)。 |
+| Linux 显示 `no permissions` 或 Windows 识别不到手机 | Linux 检查当前用户组的 USB 权限和设备的 udev 规则。Windows 检查厂商提供的 ADB 驱动。详见 [Android USB 配置指南](https://developer.android.com/studio/run/device?hl=zh-cn)。 |
+| macOS 阻止打开启动器 | 核对下载文件后，参考 [Apple 的说明](https://support.apple.com/zh-cn/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac)。也可自行从源码构建。 |
+| 中继已连接，设备端离线 | 查看 APK 或电脑端提示，核对域名、UDP 端口及中继占用情况。详见[排查步骤](docs/relay.zh-CN.md#4-从-iphone-连接)。 |
 | 能打开网页，连接失败 | 填写密钥前先点**使用指南 → 检查连接**。检查访问地址与 `-origin` 是否一致、证书链是否受信任、显示的 UDP 端口是否可达。可先直连网关排除代理干扰。 |
 | 设备已被占用 | 在另一窗口断开。每个网关同时只允许一位操作者。 |
 | 编码不支持或黑屏 | 试试「自动」或「H.264 + 流畅」。受保护的内容可能无法采集。 |
-| 没有声音 | 连接前打开「同步声音」并解锁手机。若浏览器暂停播放，点「播放声音」。 |
+| 没有声音 | 连接前打开「同步声音」并解锁手机。点 FPS 看最近 5 秒的信号。如果接近静音，试试安卓版「触控响应测试 → 播放测试音」。有信号时检查浏览器播放、本机音量和蓝牙输出。 |
 | 服务端文件校验失败 | 从对应版本的发布包重新取出文件，或用 `-server 路径` 指定经过核验的副本。 |
 
 ## 从源码构建

@@ -262,6 +262,11 @@ class Link {
           if (msg.code === 422) this.alternatives = msg.alternatives
           return this.fail(failures[msg.code] || networkError, [502, 503, 504].includes(msg.code), msg.code === 415 || msg.code === 422)
         }
+        if (msg.type === 'waiting' && !this.streaming) {
+          this.post({op:'status', starting:true, value:'等待手机上线'})
+          clearTimeout(this.timer)
+          this.timer = setTimeout(() => this.fail(failures[504], true), 16500)
+        }
         if (msg.type === 'starting' && !this.streaming) {
           this.post({op:'status', starting:true, value:'正在启动投屏'})
           clearTimeout(this.timer)
@@ -390,6 +395,14 @@ class Link {
     const fresh = p.receivedAt && now - p.arrival <= 1250
     const id = this.contacts.keys().next().value
     if (!fresh && !id) return
+    // A healthy worker can outlive a stalled window with pointerup
+    // waiting in its event queue. Ask only during a quiet hold. A drag
+    // already proves that the window is handling input.
+    if (id && now - this.lastActivity > 200) {
+      this.send({type:'release'})
+      return
+    }
+    if (id && now - this.lastActivity > 60) this.post({op:'checkInput'})
     const packet = new Uint8Array(56)
     const view = new DataView(packet.buffer)
     if (fresh) {
@@ -417,7 +430,10 @@ class Link {
       const now = performance.now()
       // Probe a silent path before any more interaction with a stale screen.
       if (!this.guard.goal && now - this.lastPong > 1600) {
-        return this.resume(Math.min(1800, Math.max(800, 3 * this.rtt)))
+        // A blocked reader can release several heartbeats together. Keep
+        // input gated, but let a fresh probe use the balance of the host's
+        // 2.8 s foreground silence allowance before replacing the path.
+        return this.resume(Math.min(1800, Math.max(1200, 3 * this.rtt)))
       }
       this.feedback(now)
     }, 50)
@@ -440,7 +456,7 @@ class Link {
       const reading = stats.still && !this.hidden && !this.contacts.size && now - this.lastActivity >= 2500
       this.send({type:'ping', id:Math.floor(now) >>> 0, hidden:this.hidden, stillUs:reading ? p.drawnAt : undefined})
       if (!this.hidden && time >= (this.since || 0)) this.cadence.sample(stats, this.limits, dt)
-      this.post({op:'stats', value:stats, metrics:{
+      this.post({op:'stats', value:stats, audioSignal:p.audio?.signal(now), metrics:{
         link:this.history.snapshot(), limits:this.limits, cadence:this.cadence.points,
         received:p.received, decoded:p.decoded, frames:p.frames, repairs:this.guard.repairs,
         audio:p.audio?.snapshot(),

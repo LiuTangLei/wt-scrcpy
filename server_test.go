@@ -38,7 +38,7 @@ func clientPrefix(t *testing.T, page []byte) string {
 func TestEmbeddedClient(t *testing.T) {
 	client := func(endpoint string) (*http.ServeMux, string) {
 		mux := http.NewServeMux()
-		if err := registerAssets(mux, endpoint); err != nil {
+		if err := registerAssets(mux, endpoint, false); err != nil {
 			t.Fatal(err)
 		}
 		page := httptest.NewRecorder()
@@ -190,26 +190,13 @@ func TestHTTPSAndWebTransport(t *testing.T) {
 		cert:      write("server.crt", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leaf.Certificate[0]})),
 		key:       write("server.key", pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})),
 		tokenFile: write("access", []byte(token+"\n"))}
-	t.Run("export private Android setup without a listener", func(t *testing.T) {
-		relay := c
-		relay.relay = true
-		relay.udpListen = "0.0.0.0:8443"
-		relay.deviceKeyFile = c.tokenFile
-		relay.exportDevice = filepath.Join(dir, "phone.wt-device")
-		if run(t.Context(), relay) == nil {
-			t.Fatal("accepted the browser key as the device key")
-		}
-		secret := newToken()
-		relay.deviceKeyFile = write("device", []byte(secret+"\n"))
-		if err := run(t.Context(), relay); err != nil {
+	t.Run("private relay check without a listener", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "relay")
+		if err := run(t.Context(), config{initDir: dir, origin: c.origin, udpPort: "8443"}); err != nil {
 			t.Fatal(err)
 		}
-		data, err := os.ReadFile(relay.exportDevice)
-		if err != nil || string(data) != "https://127.0.0.1:8443\n"+secret+"\n" {
-			t.Fatal("expected only the public WebTransport endpoint and device key")
-		}
-		if !errors.Is(run(t.Context(), relay), os.ErrExist) {
-			t.Fatal("overwrote a device setup file")
+		if err := run(t.Context(), config{relayDir: dir, cert: c.cert, key: c.key, check: true, listen: addr}); err != nil {
+			t.Fatal(err)
 		}
 	})
 	g := &gateway{pending: make(chan struct{}, 12)}

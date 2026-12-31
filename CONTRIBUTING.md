@@ -33,7 +33,12 @@ BROWSER=webkit CODEC=h265 LANG_TEST=zh node tests/browser/smoke.mjs local/test/*
 ROUTE=relay BROWSER=webkit CODEC=h265 LANG_TEST=zh node tests/browser/smoke.mjs local/test/*/wt-scrcpy
 ROUTE=relay BROWSER=chromium CODEC=av1 LANG_TEST=en node tests/browser/smoke.mjs local/test/*/wt-scrcpy
 ROUTE=relay BROWSER=webkit LANG_TEST=zh node tests/browser/auto.mjs local/test/*/wt-scrcpy
+ROUTE=relay BROWSER=webkit CODEC=h264 node tests/browser/arrival.mjs local/test/*/wt-scrcpy
+BROWSER_CHANNEL=chrome CODEC=h264 node tests/browser/desktop.mjs local/test/*/wt-scrcpy
+BROWSER_CHANNEL=chrome CODEC=h264 node tests/browser/passkey.mjs local/test/*/wt-scrcpy
 ```
+
+The arrival test starts the device after the operator and checks cancellation. The desktop test uses a fake URL opener with a child process to confirm a browser instance at the terminal. The passkey test uses a Chrome virtual platform authenticator. It covers an interrupted unlock, protected local storage and expired fullscreen activation without interacting with the host credential manager.
 
 The automatic selection test makes the preferred encoder fail before its codec tag, after its stream header and during the actual WebCodecs configuration check. It verifies manual selection, a fast retry, the next supported codec, the explicit FPS request and AAC playback. WebKit uses HEVC and AVC. Chromium uses AV1 and AVC.
 
@@ -56,7 +61,7 @@ BROWSER=webkit node tests/browser/handoff.mjs local/test/*/wt-scrcpy
 BROWSER=webkit LINK=device node tests/browser/handoff.mjs local/test/*/wt-scrcpy
 ```
 
-Both tests hold a finger down, stop forwarding packets in both directions on one UDP socket, then lift the finger. They check that Android receives one gesture cancellation without a tap, the input lock, automatic reconnection, subsequent touch and audio from the same playback context. Times in the JSON are milliseconds from the cut. The loopback setup leaves the HTTPS page and new UDP sockets reachable. A real network change may also interrupt DNS, TLS or UDP access.
+The device-side scenario first delays the browser's heartbeat reader for 1.68 s on a static picture and checks that control stays gated until a fresh confirmation, without restarting capture. Both tests hold a finger down, stop forwarding packets in both directions on one UDP socket, then lift the finger. They check that Android receives one gesture cancellation without a tap, the input lock, automatic reconnection, subsequent touch and audio from the same playback context. Times in the JSON are milliseconds from the cut. The loopback setup leaves the HTTPS page and new UDP sockets reachable. A real network change may also interrupt DNS, TLS or UDP access.
 
 ### Measure input during packet loss
 

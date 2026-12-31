@@ -94,6 +94,7 @@ await run(generateMotion, async ({page,origin,language,engine,codec,relay,read,t
     const [file] = await Promise.all([page.waitForEvent('download'),tap('#motionSave')])
     const json = readFileSync(await file.path(),'utf8')
     assert(!json.includes(token) && !json.includes(new URL(origin).host))
+    assert(!/"(?:audioSignal|signal|lastSignal|lastDecoded)"\s*:/.test(json), 'sound activity in export')
     const {motionTest:report, audioDropped, audioDropReasons} = JSON.parse(json)
     assert(Number.isInteger(audioDropReasons.startupOverflow))
     assert.equal(audioDropped, Object.values(audioDropReasons).reduce((sum,n) => sum+n, 0))

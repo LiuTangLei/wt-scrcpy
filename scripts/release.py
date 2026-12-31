@@ -59,13 +59,13 @@ def get_server(pins, path):
     return name, data
 
 
-def archive(dest, stem, files, executable=None):
+def archive(dest, stem, files, executables=()):
     path = dest / (stem + ".zip")
     with zipfile.ZipFile(path, "w") as z:
         for name, data in sorted(files.items()):
             item = zipfile.ZipInfo(stem + "/" + name)
             item.create_system = 3
-            item.external_attr = (0o100755 if name == executable else 0o100644) << 16
+            item.external_attr = (0o100755 if name in executables else 0o100644) << 16
             z.writestr(item, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
     with zipfile.ZipFile(path) as z:
         if z.testzip() is not None:
@@ -90,13 +90,13 @@ def android_source_digest(names, read):
         if name.endswith("_test.go"):
             continue
         if (name.startswith(("android/", "capture/", "licenses/", "web/")) or
-                name in ("go.mod", "go.sum", "LICENSE", "NOTICE", "scripts/android.py", "scripts/release.py") or
+                name in ("go.mod", "go.sum", "LICENSE", "NOTICE", "scripts/android.py", "scripts/release.py", "deploy/nginx-https.conf") or
                 ("/" not in name and name.endswith((".go", ".h", ".c")))):
             records.append(f"{sha256(read(name))}  {name}\n")
     return sha256("".join(records).encode("ascii"))
 
 
-def add_android(stage, source, tag, server, common, public):
+def add_android(stage, source, tag, server, common, public, expected_signer):
     """Only stage the exact signed bytes that pass all release checks."""
     path = stage / f"wt-scrcpy-{tag}-android.apk"
     shutil.copyfile(source, path)
@@ -105,6 +105,8 @@ def add_android(stage, source, tag, server, common, public):
     signer = re.findall(r"\bcertificate SHA-256 digest: ([a-f0-9]{64})$", certs, re.M)
     if "Number of signers: 1" not in certs.splitlines() or len(signer) != 1 or "CN=Android Debug" in certs:
         raise SystemExit("Expected one release signer")
+    if expected_signer is not None and signer[0] != expected_signer:
+        raise SystemExit("APK signer does not match the expected certificate")
     subprocess.run(["zipalign", "-c", "-P", "16", "4", path], check=True)
     badging = subprocess.check_output(["aapt2", "dump", "badging", path], text=True)
     code = re.search(rb"(?m)^\s*versionCode\s*=\s*([0-9]+)\s*$", public["android/app/build.gradle"])
@@ -164,9 +166,13 @@ def main():
     parser.add_argument("--output", type=Path, default=ROOT / "dist", help="new or empty directory")
     parser.add_argument("--server", type=Path, help="local copy of the pinned wt-scrcpy capture server")
     parser.add_argument("--android-apk", type=Path, help="verify and include a signed release APK")
+    parser.add_argument("--expected-apk-signer", type=str.lower, help="require an exact SHA-256 certificate fingerprint (64 hex digits)")
     parser.add_argument("--tag", help="require an exact v-prefixed release tag")
     parser.add_argument("--check-manifest", action="store_true", help="compare the manifest to tracked files and exit")
     args = parser.parse_args()
+    if args.expected_apk_signer is not None:
+        if not args.android_apk or not re.fullmatch("[0-9a-f]{64}", args.expected_apk_signer):
+            parser.error("Use --expected-apk-signer with --android-apk and a 64-digit hex fingerprint")
     names = source_list()
     if args.check_manifest:
         check_manifest(names)
@@ -191,7 +197,7 @@ def main():
         stage, src = Path(temp) / "assets", Path(temp) / "src"
         stage.mkdir()
         if args.android_apk:
-            add_android(stage, args.android_apk, tag, server, common, public)
+            add_android(stage, args.android_apk, tag, server, common, public, args.expected_apk_signer)
         for name, data in public.items():
             path = src / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -200,7 +206,14 @@ def main():
         for target in ([args.target] if args.target else TARGETS):
             files = common.copy()
             exe = build(src, target, files)
-            archive(stage, f"wt-scrcpy-{tag}-{target}", files, exe)
+            launcher = "Start.cmd" if target.startswith("windows-") else "Start.command"
+            entry = public["scripts/" + launcher]
+            if launcher == "Start.cmd":
+                entry = entry.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+            elif target.startswith("linux-"):
+                launcher = "start.sh"
+            files[launcher] = entry
+            archive(stage, f"wt-scrcpy-{tag}-{target}", files, (exe, launcher))
         sums = [f"{sha256(path.read_bytes())}  {path.name}\n" for path in sorted(stage.iterdir())]
         (stage / "SHA256SUMS").write_bytes("".join(sums).encode("ascii"))
         if out.exists():

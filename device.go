@@ -8,10 +8,12 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"time"
 
 	"github.com/quic-go/quic-go"
+	"github.com/quic-go/quic-go/http3"
 	wt "github.com/quic-go/webtransport-go"
 )
 
@@ -23,7 +25,7 @@ var (
 
 // No device-side listener. QUIC keepalives maintain the NAT binding even
 // while idle, and no capture starts until an authenticated operator arrives.
-func runDevice(ctx context.Context, origin, key string, start mirrorStarter, roots *x509.CertPool, state func(string)) error {
+func runDevice(ctx context.Context, origin, key string, start mirrorStarter, roots *x509.CertPool, state func(string), retry *deviceRetry) error {
 	if !validOrigin(origin) || !validKey(key) {
 		return errEndpoint
 	}
@@ -32,37 +34,63 @@ func runDevice(ctx context.Context, origin, key string, start mirrorStarter, roo
 	if port == "" {
 		port = "443"
 	}
-	addr := net.JoinHostPort(u.Hostname(), port)
+	var lastAddr netip.Addr
 	// The dialer is used serially, once per waiting session.
 	var conn *quic.Conn
 	d := &wt.Transport{
 		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, ServerName: u.Hostname(), RootCAs: roots},
 		QUICConfig: &quic.Config{
 			EnableDatagrams: true, EnableStreamResetPartialDelivery: true,
-			KeepAlivePeriod: 5 * time.Second, MaxIdleTimeout: 15 * time.Second,
+			// Leave room inside the relay's 12 s wait for a silent NAT
+			// change, one lost keepalive, backoff and a new handshake.
+			KeepAlivePeriod: 3 * time.Second, MaxIdleTimeout: 6 * time.Second,
 		},
 		Config: &wt.Config{MaxIncomingStreams: 1, MaxIncomingUniStreams: 1, MaxIncomingData: 128 << 10},
 		DialAddr: func(ctx context.Context, _ string, cfg *tls.Config, q *quic.Config) (*quic.Conn, error) {
-			var err error
-			conn, err = quic.DialAddr(ctx, addr, cfg, q)
+			addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip", u.Hostname())
+			if err != nil {
+				return nil, err
+			}
+			orderRoutes(addrs, lastAddr)
+			conn, err = dialRelay(ctx, addrs, port, cfg, q)
 			return conn, err
 		},
 	}
 	headers := http.Header{"Origin": {origin}, "Authorization": {"Bearer " + key}}
 	defer d.Close()
+	defer retry.replace(nil)
 	delay := time.Second
 	state("connecting")
 	for {
-		setup, cancel := context.WithTimeout(ctx, 9*time.Second)
+		// A failed QUIC dial can consume five seconds or more. Count it
+		// toward the retry interval so a new path has time to join a
+		// browser already waiting at the relay.
+		next := time.Now().Add(10 * time.Second)
+		attempt := retry.attempt(ctx)
+		setup, cancel := context.WithTimeout(attempt, 9*time.Second)
 		resp, s, err := d.Dial(setup, origin+devicePath, headers.Clone())
 		cancel()
 		if err == nil {
+			delay = time.Second
+			lastAddr = conn.RemoteAddr().(*net.UDPAddr).AddrPort().Addr().Unmap()
 			state("online")
 			used := serveDevice(ctx, s, conn, start, state)
 			s.CloseWithError(0, "finished")
-			if used && ctx.Err() == nil {
+			if ctx.Err() != nil {
+				// Transport schedules the QUIC close asynchronously. Wait for
+				// it before a CLI process exits, or the relay can still assign
+				// a browser to the departed idle host until its path times out.
+				conn.CloseWithError(quic.ApplicationErrorCode(http3.ErrCodeNoError), "")
+				return nil
+			}
+			if used {
 				// Re-arm immediately for a profile change or a new operator.
-				delay = time.Second
+				continue
+			}
+			if _, idle := errors.AsType[*quic.IdleTimeoutError](context.Cause(conn.Context())); idle {
+				// Silence has already cost several seconds. A fresh path
+				// can join a waiting browser while this attempt is valid.
+				state("reconnecting")
 				continue
 			}
 		}
@@ -84,13 +112,24 @@ func runDevice(ctx context.Context, origin, key string, start mirrorStarter, roo
 			default:
 				state("reconnecting")
 			}
+		} else if attempt.Err() != nil {
+			// Retry requested during DNS or QUIC setup.
+			delay = time.Second
+			state("connecting")
+			continue
+		} else if _, dns := errors.AsType[*net.DNSError](err); dns {
+			state("dns")
 		} else {
-			state("reconnecting")
+			state("unreachable")
 		}
 		select {
-		case <-ctx.Done():
-			return nil
-		case <-time.After(delay):
+		case <-attempt.Done():
+			if ctx.Err() != nil {
+				return nil
+			}
+			delay = time.Second
+			state("connecting")
+		case <-time.After(min(delay, max(time.Second, time.Until(next)))):
 			delay = min(delay*2, 10*time.Second)
 		}
 	}

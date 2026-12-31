@@ -68,6 +68,7 @@ func checkMirrorLifecycle(t *testing.T, end string, reverse bool) {
 		return m, nil
 	}
 	var stopDevice context.CancelFunc
+	var retry deviceRetry
 	if reverse {
 		var deviceCtx context.Context
 		deviceCtx, stopDevice = context.WithCancel(ctx)
@@ -76,7 +77,7 @@ func checkMirrorLifecycle(t *testing.T, end string, reverse bool) {
 		g.startMirror = nil
 		g.origin, g.pin, g.relay = "https://"+addr, "", newRelay(key)
 		done := make(chan error, 1)
-		go func() { done <- runDevice(deviceCtx, "https://"+addr, key, start, roots, func(string) {}) }()
+		go func() { done <- runDevice(deviceCtx, "https://"+addr, key, start, roots, func(string) {}, &retry) }()
 		defer func() {
 			cancel()
 			select {
@@ -146,6 +147,11 @@ func checkMirrorLifecycle(t *testing.T, end string, reverse bool) {
 	}
 	wantMsg("starting")
 	wantMsg("ready")
+	if reverse {
+		// A notification that raced with a successful connection
+		// must not tear down control or media for the operator.
+		retry.replace(nil)
+	}
 	if msg.FPS != 120 || msg.Kind != "hw" || msg.Codec != "h265" || msg.Encoder != "test.hevc" {
 		t.Fatalf("bad negotiation: %+v", msg)
 	}
@@ -365,12 +371,12 @@ func checkMirrorLifecycle(t *testing.T, end string, reverse bool) {
 }
 
 func TestSelectAuthorizedDevice(t *testing.T) {
-	const list = "List of devices attached\r\nfixture\tdevice\r\nsecond\tdevice\r\nbad\toffline\r\nusb\tunauthorized\r\n"
-	if got, err := deviceFromList(list, "fixture"); got != "fixture" || err != nil {
+	const list = "List of devices attached\r\nfixture\tdevice\r\nsecond\tdevice\r\nbad\toffline\r\nusb\tunauthorized\r\nlinux\tno permissions (missing udev rules?)\r\n"
+	if got, err := authorizedDevices(list, "fixture"); err != nil || len(got) != 1 || got[0] != "fixture" {
 		t.Fatal(got, err)
 	}
-	for serial, reason := range map[string]string{"": "multiple", "usb": "unauthorized", "bad": "offline", "absent": "no matching"} {
-		if _, err := deviceFromList(list, serial); err == nil || !strings.Contains(err.Error(), reason) {
+	for serial, reason := range map[string]string{"": "multiple", "usb": "unauthorized", "bad": "offline", "linux": "udev", "absent": "no matching"} {
+		if _, err := authorizedDevices(list, serial); err == nil || !strings.Contains(err.Error(), reason) {
 			t.Fatalf("selection %q: %v", serial, err)
 		}
 	}

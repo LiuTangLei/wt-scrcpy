@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { createSocket } from 'node:dgram'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { run } from './fixture.mjs'
+import { run, colors } from './fixture.mjs'
 
 const now = () => performance.timeOrigin + performance.now()
 const path = {
@@ -45,11 +45,9 @@ const path = {
   },
 }
 
-function prepare({generate, encoder, format, dir, codec}) {
-  assert.equal(codec, 'h264')
-  writeFileSync(join(dir,'control-clock'), '')
-  for (const color of ['blue', 'green']) generate('-i', 'color=c='+color+':size=160x320',
-    '-frames:v', '1', '-pix_fmt', 'yuv420p', '-c:v', encoder, '-tune', 'zerolatency', '-f', format, '160-'+color)
+function prepare(options) {
+  writeFileSync(join(options.dir,'control-clock'), '')
+  colors(options)
 }
 
 await run(prepare, async ({page, origin, token, errors, read}) => {
@@ -160,4 +158,4 @@ await run(prepare, async ({page, origin, token, errors, read}) => {
   assert.equal(edges.length,windows.length*2)
   assert.equal(read('events').split('start ').length-1,1)
   assert(stats.every(s => s.count >= 8), 'too few windows aligned with both the heartbeat and the pointer event')
-}, path)
+}, {network:path})

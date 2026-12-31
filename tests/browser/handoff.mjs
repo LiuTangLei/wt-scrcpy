@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { createSocket } from 'node:dgram'
 import { join } from 'node:path'
 import { writeFileSync } from 'node:fs'
-import { run } from './fixture.mjs'
+import { run, colors } from './fixture.mjs'
 
 const device = process.env.LINK === 'device'
 
@@ -35,11 +35,10 @@ const path = {
   },
 }
 
-function prepare({generate, encoder, format, dir}) {
+function prepare(options) {
   // A locked or idle screen produces no traffic to trip a video write deadline.
-  if (device) writeFileSync(join(dir,'still'),'')
-  for (const color of ['blue', 'green']) generate('-i','color=c='+color+':size=160x320',
-    '-frames:v','1','-pix_fmt','yuv420p','-c:v',encoder,'-tune','zerolatency','-f',format,'160-'+color)
+  if (device) writeFileSync(join(options.dir,'still'),'')
+  colors(options)
 }
 
 await run(prepare, async ({page,origin,token,read,errors}) => {
@@ -57,11 +56,19 @@ await run(prepare, async ({page,origin,token,read,errors}) => {
   await page.selectOption('#codec','h264')
   await page.check('#audio')
   await page.fill('#token',token)
+  if (device) {
+    // Lose the waiting host's mapping before the very first request.
+    // Only a new device socket can restore it. Keep the original login.
+    await page.locator('#submit:enabled').waitFor()
+    assert.equal(path.peers.size, 1)
+    path.peers.values().next().value.online = false
+  }
   await page.press('#token','Enter')
-  await page.locator('#display').waitFor()
+  await page.locator('#display').waitFor({timeout:17000})
   await page.waitForFunction(() => window.analysis.matches >= 8)
-  assert.equal(path.peers.size, 2)
-  const old = [...path.peers.values()][device ? 0 : 1]
+  const established = device ? 3 : 2
+  assert.equal(path.peers.size, established)
+  const old = [...path.peers.values()].at(-1)
   if (!device) {
     // The same access key in another tab must not evict this session.
     const rival = await page.context().newPage()
@@ -147,6 +154,30 @@ await run(prepare, async ({page,origin,token,read,errors}) => {
     const pings = await worker.evaluate(() => self.reading)
     assert(pings.length && pings.every(stamp => stamp === 0), 'local interaction allowed a resize')
     await page.tap('#infoDialog .close')
+    // A stalled reader can hold a reply behind the next two probes.
+    // Keep the confirmed still image, but give no input to either session
+    // until a post-stall probe has confirmed its timestamp.
+    await worker.evaluate(() => {
+      const proto = ReadableStreamDefaultReader.prototype
+      const read = proto.read
+      const decoder = new TextDecoder()
+      proto.read = async function(...args) {
+        const result = await read.apply(this,args)
+        if (!self.stalled && result.value instanceof Uint8Array &&
+            result.value[0] === 123 && decoder.decode(result.value).startsWith('{"type":"pong"')) {
+          self.stalled = performance.now()
+          proto.read = read
+          await new Promise(resolve => setTimeout(resolve, 1680))
+        }
+        return result
+      }
+    })
+    const paused = page.locator('body.recovering #viewport[inert]')
+    await paused.waitFor({state:'attached',timeout:5500})
+    await page.touchscreen.tap(r.x+r.width/2, r.y+r.height/2)
+    await paused.waitFor({state:'detached',timeout:4200})
+    assert.equal(path.peers.size, established, 'a late reply restarted the capture')
+    assert(!read('events').includes('touch '), 'tap while verifying a stale picture reached Android')
   }
   await page.mouse.move(r.x+r.width/2,r.y+r.height/2)
   await page.mouse.down()
@@ -155,6 +186,10 @@ await run(prepare, async ({page,origin,token,read,errors}) => {
   assert(count.total > 8 && (!device || count.still >= 5))
   assert.match(read('events'), /touch 0 1/)
   assert.doesNotMatch(read('events'), /touch [13] 0/, 'a valid long press expired')
+  if (!device) await page.evaluate(() => {
+    Object.defineProperty(navigator,'onLine',{value:false,configurable:true})
+    window.dispatchEvent(new Event('offline'))
+  })
   const cut = performance.now()
   const elapsed = () => Math.round(performance.now()-cut)
   old.online = false
@@ -163,10 +198,20 @@ await run(prepare, async ({page,origin,token,read,errors}) => {
   await page.mouse.move(r.x+r.width*.75,r.y+r.height/2)
   await page.waitForTimeout(75)
   await page.mouse.up()
-  let released, locked
+  let released, locked, resumed
   while (elapsed() < 15000) {
     if (!released && read('events').includes('touch 3 0')) released = elapsed()
     if (!locked && await page.locator('body.recovering #viewport[inert]').count()) locked = elapsed()
+    if (!device && !resumed && await page.isVisible('#retryNow')) {
+      assert.equal(await page.textContent('#recoverLabel'), 'Waiting for network')
+      assert(await page.locator('#viewport[inert]').count())
+      assert.equal(path.peers.size,3,'spent a reconnect while the browser reported offline')
+      resumed = elapsed()
+      await page.evaluate(() => {
+        delete navigator.onLine
+        window.dispatchEvent(new Event('online'))
+      })
+    }
     if (await page.locator('#error:visible').count()) break
     if (locked && await page.locator('body.live.immersive:not(.recovering)').count()) break
     await page.waitForTimeout(40)
@@ -174,8 +219,9 @@ await run(prepare, async ({page,origin,token,read,errors}) => {
   const recovered = elapsed()
   const reason = await page.locator('#error').textContent()
   const outputs = await page.evaluate(() => window.outputs.map(c => c.state))
-  console.log(JSON.stringify({released,locked,recovered,reason,outputs,paths:path.peers.size}))
+  console.log(JSON.stringify({released,locked,resumed,recovered,reason,outputs,paths:path.peers.size}))
   assert.equal(reason,'')
+  if (!device) assert(resumed && recovered - resumed < 3200)
   assert(released < 1200 && locked < 2600 && recovered < 7000)
   assert(!read('events').includes('touch 1 0'), 'an interrupted press committed a tap')
   assert.deepEqual(outputs,['running'])
@@ -212,4 +258,4 @@ await run(prepare, async ({page,origin,token,read,errors}) => {
   } else await page.evaluate(() => window.dispatchEvent(new Event('pagehide')))
   await page.waitForFunction(() => window.outputs.every(c => c.state === 'closed'))
   assert.deepEqual(errors,[])
-}, path)
+}, {network:path})

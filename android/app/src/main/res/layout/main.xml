@@ -1,4 +1,5 @@
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/surface" android:layout_width="match_parent" android:layout_height="match_parent"
     android:fillViewport="true" android:overScrollMode="ifContentScrolls">
     <LinearLayout android:id="@+id/page" android:orientation="vertical"
@@ -9,7 +10,9 @@
             <ImageView android:layout_width="38dp" android:layout_height="38dp"
                 android:src="@drawable/ic_logo" android:contentDescription="@null"/>
             <TextView style="@style/Label" android:layout_width="0dp" android:layout_weight="1"
-                android:layout_marginStart="10dp" android:text="@string/app_name" android:textSize="20sp"/>
+                android:layout_marginStart="10dp" android:text="@string/app_name" android:maxLines="1"
+                android:autoSizeTextType="uniform" android:autoSizeMinTextSize="13sp"
+                android:autoSizeMaxTextSize="20sp" android:autoSizeStepGranularity="1sp"/>
             <Button android:id="@+id/guide" style="@style/Action" android:text="@string/guide"/>
         </LinearLayout>
         <TextView android:id="@+id/status" style="@style/Label"
@@ -18,7 +21,7 @@
         <TextView android:id="@+id/summary" style="@style/Note" android:layout_marginTop="6dp"/>
         <LinearLayout android:id="@+id/setup" android:orientation="vertical"
             android:layout_width="match_parent" android:layout_height="wrap_content">
-            <LinearLayout android:orientation="horizontal" android:gravity="center_vertical"
+            <LinearLayout android:id="@+id/authRow" android:orientation="horizontal" android:gravity="center_vertical"
                 android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:layout_marginTop="16dp" android:background="@drawable/panel"
                 android:paddingStart="17dp" android:paddingEnd="9dp" android:paddingVertical="9dp">
@@ -29,35 +32,63 @@
                 </LinearLayout>
                 <Button android:id="@+id/grant" style="@style/Action"/>
             </LinearLayout>
-            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            <LinearLayout android:id="@+id/saved" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:visibility="gone" android:orientation="vertical" android:layout_marginTop="10dp"
+                android:background="@drawable/panel" android:paddingHorizontal="17dp" android:paddingTop="18dp" android:paddingBottom="8dp">
+                <TextView style="@style/Label" android:text="@string/saved_title"/>
+                <TextView android:id="@+id/savedHost" style="@style/Label" android:layout_marginTop="8dp"
+                    android:textSize="18sp" android:textColor="@color/accent" android:textDirection="ltr"/>
+                <TextView style="@style/Note" android:layout_marginTop="5dp" android:text="@string/saved_description"/>
+                <LinearLayout android:id="@+id/quickActions" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp" android:gravity="center_vertical" android:orientation="horizontal">
+                    <Button android:id="@+id/switchSetup" style="@style/Action" android:layout_width="0dp"
+                        android:layout_weight="1" android:gravity="start|center_vertical" android:paddingStart="0dp" android:paddingEnd="6dp"/>
+                    <Button android:id="@+id/forget" style="@style/Action"
+                        android:textColor="@color/warning" android:text="@string/remove_saved"/>
+                </LinearLayout>
+            </LinearLayout>
+            <LinearLayout android:id="@+id/editor" android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:layout_marginTop="10dp" android:orientation="vertical" android:background="@drawable/panel"
-                android:paddingHorizontal="17dp" android:paddingTop="18dp" android:paddingBottom="8dp">
-                <TextView style="@style/Label" android:text="@string/host"/>
-                <EditText android:id="@+id/hostField" android:importantForAutofill="no" style="@style/Field" android:inputType="textUri"
-                    android:imeOptions="actionNext|flagForceAscii|flagNoPersonalizedLearning"
-                    android:hint="@string/host_hint" android:maxLength="264"/>
-                <TextView android:id="@+id/hostError" style="@style/FieldError" android:text="@string/bad_host"/>
-                <LinearLayout android:orientation="horizontal" android:gravity="center_vertical"
-                    android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="5dp">
+                android:paddingHorizontal="17dp" android:paddingTop="6dp" android:paddingBottom="8dp">
+                <LinearLayout android:id="@+id/importRow" android:orientation="horizontal" android:gravity="center_vertical"
+                    android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="0dp">
                     <TextView style="@style/Label" android:layout_width="0dp" android:layout_weight="1"
-                        android:text="@string/device_key"/>
+                        android:labelFor="@id/hostField" android:text="@string/host"/>
                     <Button android:id="@+id/importKey" style="@style/Action" android:text="@string/load_key"/>
                 </LinearLayout>
-                <EditText android:id="@+id/keyField" android:importantForAutofill="no" style="@style/Field" android:inputType="textPassword"
+                <!-- Keep the linked labels when filled. The hints give separate examples on empty fields. -->
+                <EditText android:id="@+id/hostField" tools:ignore="LabelFor" android:importantForAutofill="no" style="@style/Field" android:saveEnabled="false" android:layout_marginTop="0dp" android:inputType="textUri"
+                    android:imeOptions="actionNext|flagForceAscii|flagNoPersonalizedLearning"
+                    android:hint="@string/host_hint" android:maxLength="267"/>
+                <TextView android:id="@+id/hostError" style="@style/FieldError" android:text="@string/bad_host"/>
+                <LinearLayout android:id="@+id/pasteRow" android:orientation="horizontal" android:gravity="center_vertical"
+                    android:layout_width="match_parent" android:layout_height="wrap_content">
+                    <TextView style="@style/Label" android:layout_width="0dp" android:layout_weight="1"
+                        android:labelFor="@id/keyField" android:text="@string/device_key"/>
+                    <Button android:id="@+id/pasteSetup" style="@style/Action" android:text="@string/paste_setup"/>
+                </LinearLayout>
+                <EditText android:id="@+id/keyField" tools:ignore="LabelFor" android:importantForAutofill="no" style="@style/Field" android:inputType="textPassword"
                     android:layout_marginTop="0dp" android:hint="@string/key_hint" android:saveEnabled="false"
                     android:maxLength="260" android:imeOptions="actionDone|flagNoPersonalizedLearning"/>
                 <TextView android:id="@+id/keyError" style="@style/FieldError" android:text="@string/bad_key"/>
                 <Button android:id="@+id/trust" style="@style/Action" android:text="@string/system_ca"/>
+                <CheckBox android:id="@+id/remember" style="@style/Note" android:text="@string/remember"
+                    android:minHeight="48dp" android:paddingStart="8dp" android:paddingEnd="0dp"
+                    android:visibility="gone" android:saveEnabled="false"/>
             </LinearLayout>
         </LinearLayout>
         <LinearLayout android:id="@+id/live" android:visibility="gone" android:orientation="vertical"
             android:layout_width="match_parent" android:layout_height="wrap_content"
             android:layout_marginTop="16dp" android:padding="18dp" android:background="@drawable/panel">
             <TextView android:id="@+id/liveHeading" style="@style/Label" android:textSize="18sp"/>
+            <TextView android:id="@+id/liveEndpoint" style="@style/Note" android:textColor="@color/accent"
+                android:layout_marginTop="4dp" android:textDirection="ltr"/>
             <TextView android:id="@+id/liveBody" style="@style/Note" android:layout_marginTop="10dp"/>
+            <Button android:id="@+id/retry" style="@style/Action" android:text="@string/retry"
+                android:visibility="gone" android:layout_marginTop="6dp"/>
             <Button android:id="@+id/home" style="@style/Action" android:text="@string/home" android:layout_marginTop="6dp"/>
         </LinearLayout>
-        <TextView android:id="@+id/warning" style="@style/Note" android:textColor="#AB3429"
+        <TextView android:id="@+id/warning" style="@style/Note" android:textColor="@color/warning"
             android:layout_marginTop="12dp" android:accessibilityLiveRegion="assertive" android:visibility="gone"/>
         <Button android:id="@+id/toggle" style="@style/Primary" android:text="@string/start"/>
         <Button android:id="@+id/response" style="@style/Action" android:text="@string/response"

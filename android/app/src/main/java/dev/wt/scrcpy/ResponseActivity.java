@@ -1,32 +1,91 @@
 package dev.wt.scrcpy;
 
 import android.app.Activity;
+import android.content.res.Configuration;
 import android.graphics.Canvas;
+import android.graphics.Insets;
 import android.graphics.Paint;
+import android.media.AudioManager;
+import android.media.ToneGenerator;
 import android.os.Bundle;
 import android.view.Display;
 import android.view.MotionEvent;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.View;
+import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 /** A local, permission-free target for a physical round trip through scrcpy. */
 public final class ResponseActivity extends Activity {
     private TextView label;
     private int count;
     private MotionView motion;
+    private ToneGenerator tone;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().setDecorFitsSystemWindows(false);
         setContentView(R.layout.response);
+        // Keep all five targets centered in the captured frame, even with
+        // asymmetric system bars. Inset just the two scrollable panels.
+        findViewById(R.id.targetScreen).setOnApplyWindowInsetsListener((v, insets) -> {
+            Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            findViewById(R.id.instructions).setPadding(safe.left, safe.top, safe.right, 0);
+            findViewById(R.id.testControls).setPadding(safe.left, 0, safe.right, safe.bottom);
+            return WindowInsets.CONSUMED;
+        });
+        Configuration config = getResources().getConfiguration();
+        if (config.screenHeightDp < 480 || config.screenHeightDp < 320 * config.fontScale) {
+            findViewById(R.id.testHeading).setVisibility(View.GONE);
+        }
+        if (config.screenHeightDp < 480) {
+            LinearLayout controls = findViewById(R.id.testButtons);
+            if (config.screenWidthDp >= 120 + 200 * config.fontScale) {
+                controls.setOrientation(LinearLayout.HORIZONTAL);
+                if (config.screenWidthDp < 120 + 300 * config.fontScale) {
+                    ((Button) findViewById(R.id.motion)).setText(R.string.motion_short);
+                    ((Button) findViewById(R.id.soundCheck)).setText(R.string.sound_short);
+                }
+            }
+        }
         label = findViewById(R.id.count);
         label.setText(getString(R.string.response_count, count));
         findViewById(R.id.motion).setOnClickListener(v -> startMotion());
+        findViewById(R.id.soundCheck).setOnClickListener(this::playTestSound);
         findViewById(R.id.finish).setOnClickListener(v -> finish());
         ((FrameLayout) findViewById(R.id.testPad)).addView(new Pad());
+    }
+
+    // Deliberate tap only. Use Android's short double beep on the media
+    // stream. Do not change system volume or request microphone access.
+    private void playTestSound(View button) {
+        if (tone != null) return;
+        try {
+            tone = new ToneGenerator(AudioManager.STREAM_MUSIC, 45);
+            if (tone.startTone(ToneGenerator.TONE_PROP_BEEP2)) {
+                ToneGenerator playing = tone;
+                button.postDelayed(() -> {
+                    if (tone == playing) releaseTone();
+                }, 500);
+                return;
+            }
+        } catch (RuntimeException unavailable) {
+            // The output device may be busy or absent.
+        }
+        releaseTone();
+        Toast.makeText(this, R.string.sound_unavailable, Toast.LENGTH_SHORT).show();
+    }
+
+    private void releaseTone() {
+        if (tone != null) {
+            tone.release();
+            tone = null;
+        }
     }
 
     private void startMotion() {
@@ -64,6 +123,7 @@ public final class ResponseActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        releaseTone();
         stopMotion();
         super.onPause();
     }

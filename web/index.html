@@ -3,6 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#103232">
   <meta name="theme-color" content="#e3f5ef">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="wt-scrcpy">
@@ -21,7 +23,9 @@
   <link rel="modulepreload" href="./codecs.js">
   <link rel="modulepreload" href="./client.js">
   <link rel="modulepreload" href="./output.js">
+  <link rel="modulepreload" href="./playout.js">
   <link rel="modulepreload" href="./insights.js">
+  <link rel="modulepreload" href="./access.js">
   <link rel="modulepreload" href="./input.js">
   <link rel="modulepreload" href="./gestures.js">
   <link rel="modulepreload" href="./view.js">
@@ -32,6 +36,9 @@
     <symbol id="guide" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.2 9a2.85 2.85 0 1 1 4.6 2.3C12.5 12.2 12 12.5 12 14m0 3h.01"/></symbol>
     <symbol id="sliders" viewBox="0 0 24 24"><path d="M3 7h4m5 0h9M3 17h10m5 0h3"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></symbol>
     <symbol id="right" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="folder" viewBox="0 0 24 24"><path d="M3 8V6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2m-18-1v10a2 2 0 0 0 2 2h13a2 2 0 0 0 2-1.5L22 11H6.5L5 17"/></symbol>
+    <symbol id="checkmark" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol>
+    <symbol id="passkey" viewBox="0 0 24 24"><circle cx="8" cy="7" r="4"/><path d="M2 21v-1a6 6 0 0 1 9.6-4.8M18 13v2l-1.5 1.6 1.5 1.5-1.5 1.5L18 22l2-2v-7"/><circle cx="19" cy="9.5" r="3.4"/></symbol>
     <symbol id="keyhole" viewBox="0 0 24 24"><rect x="4.5" y="10" width="15" height="11" rx="3"/><path d="M7.5 10V7a4.5 4.5 0 0 1 9 0v3m-4.5 4v3"/></symbol>
     <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
     <symbol id="eyeOff" viewBox="0 0 24 24"><path d="M3 3l18 18M9 5.5Q16 3 22 12a26 26 0 0 1-3 3.8M6 7C3.8 9 2 12 2 12s5.5 10 14 6M10 10a3 3 0 0 0 4 4"/></symbol>
@@ -87,8 +94,19 @@
         <h1><span class="wide">连接手机</span><span class="compact">连接手机</span></h1>
         <p class="sub"><span class="wide">在浏览器中查看和操控 Android 设备</span><span class="compact">Android 远程控制</span></p>
       </div>
-      <label for="token">连接密钥</label>
-      <div class="secret">
+      <div class="key-label">
+        <label for="token" id="keyLabel">连接密钥</label>
+        <button type="button" id="switchKey" hidden></button>
+        <button id="loadAccess" aria-live="polite" type="button" hidden title="选择 browser.wt-browser"><svg aria-hidden="true"><use href="#folder"/></svg><span aria-live="polite">导入配置</span></button>
+        <input id="accessFile" type="file" hidden>
+      </div>
+      <div class="secret" id="desktopKey" role="status" hidden>
+        <svg aria-hidden="true"><use href="#shield"/></svg><span id="desktopHint">点连接后，在启动窗口核对数字</span>
+      </div>
+      <button id="quickKey" class="secret" type="button" aria-controls="passkeyDialog" hidden>
+        <svg aria-hidden="true"><use href="#passkey"/></svg>通行密钥<span>管理</span>
+      </button>
+      <div class="secret" id="manualKey">
         <svg><use href="#keyhole"/></svg>
         <input id="token" type="password" required maxlength="256" enterkeyhint="go" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="off" placeholder="粘贴浏览器密钥">
         <button type="button" id="reveal" title="显示密钥" aria-label="显示密钥"><svg><use href="#eye"/></svg></button>
@@ -127,7 +145,7 @@
       <button class="primary" id="submit" disabled><span>连接设备</span><svg><use href="#right"/></svg></button>
       <button type="button" id="cancel" hidden>取消连接</button>
       <button type="button" id="install" hidden><svg><use href="#plus"/></svg>在 iPhone 上全屏使用</button>
-      <p class="privacy"><svg><use href="#shield"/></svg>传输已加密，密钥仅用于本次连接</p>
+      <p class="privacy"><svg><use href="#shield"/></svg><span id="privacy">传输已加密，密钥仅用于本次连接</span></p>
     </form>
   </main>
   <footer><span>WebTransport</span><i></i><span>HTTP/3</span><i></i><span>scrcpy 5.2</span></footer>
@@ -157,6 +175,13 @@
         <span data-choice="Recent"><svg><use href="#recent"/></svg>最近</span>
       </div>
     </div>
+    <section id="lens" aria-label="局部放大" hidden>
+      <button id="lensMap" aria-label="移动视野" title="拖动取景框平移"><span id="lensFrame"></span></button>
+      <div>
+        <button id="lensScale" title="切换放大倍数">2×</button>
+        <button id="lensClose" aria-label="退出放大" title="退出放大"><svg><use href="#cross"/></svg></button>
+      </div>
+    </section>
     <nav aria-label="手机控制栏" id="tools">
       <button data-key="Back" title="返回 · Esc"><svg><use href="#back"/></svg>返回</button>
       <button data-key="Home" title="主屏幕 · Home"><svg><use href="#home"/></svg>主屏</button>
@@ -191,7 +216,10 @@
       <div class="recover-card">
         <svg><use href="#signal"/></svg>
         <b role="status"><span id="recoverLabel">正在恢复连接</span> <span id="retryCount"></span></b>
-        <button id="stopRetry">断开连接</button>
+        <div class="retry-actions">
+          <button id="retryNow" hidden>立即重试</button>
+          <button id="stopRetry">断开连接</button>
+        </div>
       </div>
     </div>
   </main>
@@ -226,6 +254,8 @@
       </fieldset>
       <label class="audio">横竖不同时侧转画面<input id="turn" type="checkbox" role="switch" aria-describedby="turnHelp"></label>
       <p id="turnHelp">只调整本机显示，不旋转 Android 设备。</p>
+      <button id="passkeySettings" aria-controls="passkeyDialog" hidden>快速连接<span id="passkeyState">设置</span></button>
+      <button id="lensButton" aria-pressed="false" aria-controls="lens">局部放大<span>拖动取景框平移</span></button>
       <button id="reachButton">单手操作<span>长按侧边手柄</span></button>
     </div>
     <div class="sheet-links">
@@ -234,6 +264,13 @@
       <button id="gestureGuide" aria-controls="guideDialog"><svg><use href="#guide"/></svg>手势指南</button>
     </div>
     <button id="endFull"><svg><use href="#disconnect-icon"/></svg>断开连接</button>
+  </dialog>
+  <dialog id="passkeyDialog" aria-labelledby="passkeyTitle" aria-describedby="passkeyHint">
+    <button class="close" aria-label="关闭"><svg><use href="#cross"/></svg></button>
+    <h2 id="passkeyTitle">快速连接</h2>
+    <p id="passkeyHint"></p>
+    <p id="passkeyError" role="alert" hidden></p>
+    <button class="primary" id="passkeyAction"></button>
   </dialog>
   <dialog id="tuneDialog" aria-labelledby="tuneTitle">
     <button class="close" aria-label="关闭"><svg><use href="#cross"/></svg></button>
@@ -298,6 +335,7 @@
         <dt data-relay hidden>浏览器 ↔ 中继</dt><dd data-relay id="browserRtt" hidden></dd>
         <dt data-relay hidden>中继 ↔ 设备端</dt><dd data-relay id="deviceRtt" hidden></dd>
         <dt>声音 / 缓冲</dt><dd id="soundInfo"></dd>
+        <dt id="signalLabel" hidden>音频信号 · 近 5 秒</dt><dd id="audioSignal" hidden></dd>
       </dl>
     </div>
     <p><span data-relay hidden>两段往返取自同一次控制消息，不含画面编解码。</span>浏览器自行决定是否启用硬件解码。画面更新按浏览器刷新回调中看到的新帧统计，静止时帧率会下降。</p>
@@ -339,6 +377,7 @@
           <span>浏览器接收<b id="receiveGap"></b></span>
           <span>绘制<b id="drawGap"></b></span>
         </div>
+        <p id="refreshNote" hidden>绘制快于浏览器刷新回调。保留 120 FPS 可缩短等帧时间，选 60 FPS 可减轻设备负担。</p>
         <p id="motionHelp">点「测 30 秒」，再触碰画面开始。可滑动任意应用或点安卓版的流畅度测试。画面静止时帧率会下降。</p>
         <dl class="details">
           <dt>目标 / 收到的码率</dt><dd id="targetActual"></dd>
@@ -346,7 +385,7 @@
           <dt id="limitLabel">调整次数</dt><dd id="limitChanges"></dd>
           <dt id="changeLabel" hidden>最近调整</dt><dd id="changeReason" hidden></dd>
           <dt id="queueLabel">采集排队估计</dt><dd id="captureQueue"></dd>
-          <dt id="runUpdatesLabel" hidden>画面更新估计</dt><dd id="runUpdates" hidden></dd>
+          <dt>画面更新估计</dt><dd id="runUpdates"></dd>
           <dt>绘制间隔 · P95</dt><dd id="gapTail"></dd>
           <dt id="runMaxLabel" hidden>最长绘制间隔</dt><dd id="runMax" hidden></dd>
           <dt>间隔超 100 ms</dt><dd id="slowGaps"></dd>
@@ -410,16 +449,21 @@
     <h3>全屏手势</h3>
     <p id="gestureHelp">轻点侧边手柄展开控制栏，上下拖动可移位。向内滑动后松手返回，斜向上回主屏，斜向下看最近任务。滑回手柄可取消。</p>
     <p>竖屏全屏时，长按侧边手柄把画面缩到惯用手一侧。轻点空白处或再次长按即可还原。</p>
+    <p>在“更多”点“局部放大”，横屏时也可长按手柄。拖动取景框移动视野，点倍数切换大小。直接触摸画面仍然操作手机。轻点手柄再次显示取景框。</p>
     <p>在“更多”中切换左右手柄和安全区。延伸到边缘时，摄像头或系统手势条可能会挡住部分内容。</p>
     <h3>准备手机</h3>
     <p>用电脑时，连接 USB 并在 Android 上允许调试。用 wt-scrcpy 安卓版时，授权 Shizuku 并启动连接。使用云端中继时，先让设备端上线。</p>
     <h3>建立连接</h3>
-    <p>在这里粘贴浏览器连接密钥。设备密钥只用于手机或电脑连接中继。手机默认流畅，桌面默认均衡，需要看清小字时可选择高清。</p>
+    <p id="accessGuide">先核对网址。可以粘贴浏览器密钥，也可以选择或拖入 browser.wt-browser，或把文件内容粘贴到密钥框。device.wt-device 只交给电脑或 Android。</p>
+    <p id="quickGuide" hidden>在常用的浏览器或主屏幕 App 里连接后，打开“更多 → 快速连接”，用通行密钥加密保存。请保留原始配置。</p>
     <h3>画面与全屏</h3>
     <p>自动模式优先硬件编解码。帧率选自动时，两端能力匹配会请求 120 FPS，其余情况请求 60 FPS。点设备名或帧率可查看当前设置和实际速率。</p>
     <h3>触控与键盘</h3>
     <p>点击、长按、滑动和双指缩放都能直接操作。鼠标右键返回，滚轮滚动。按 Esc 返回、Home 回到主屏幕、End 查看最近任务。</p>
     <p>选中手机输入框，点键盘输入文字。点放大镜查看刚才触摸的位置，拖动边上的滑块可上下移动视野。</p>
+    <p>点一下画面再按 ⌘V 或 Ctrl+V，检查文字后点发送。也可按 ⌘Enter 或 Ctrl+Enter 发送。</p>
+    <h3>听不到声音</h3>
+    <p>连接前开启“同步声音”。点帧率查看近 5 秒的音频信号。有信号时请检查本机音量和蓝牙输出。如果接近静音，在安卓版 wt-scrcpy 的「触控响应测试」里点「播放测试音」。部分应用会限制声音采集。</p>
     <p>开启设备声音时，部分手机会停止本机播放。</p>
     <h3>连接要求</h3>
     <p>建议使用 Safari 26.4、Chrome 159 或更新版本。外网连接需要可信 HTTPS 证书，且 TCP、UDP 端口均可达。</p>

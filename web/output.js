@@ -46,6 +46,7 @@ export class AudioOutput {
 
   setMuted(muted) {
     this.muted = muted
+    if (muted) this.signal = undefined
     this.update()
     if (!muted && this.context.state !== 'running') return this.context.resume()
     return Promise.resolve()

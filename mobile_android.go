@@ -49,15 +49,21 @@ import (
 type mobileRun struct {
 	ctx    context.Context
 	cancel context.CancelFunc
+	retry  deviceRetry
 }
 
-// The Java owner serializes create/stop/dispose. The handle remains valid
+// The Java owner serializes create/retry/stop/dispose. The handle remains valid
 // until run has returned, including when the service is stopped mid-dial.
 
 //export Java_dev_wt_scrcpy_Bridge_create
 func Java_dev_wt_scrcpy_Bridge_create(env *C.JNIEnv, self C.jobject) C.jlong {
 	ctx, cancel := context.WithCancel(context.Background())
-	return C.jlong(cgo.NewHandle(&mobileRun{ctx, cancel}))
+	return C.jlong(cgo.NewHandle(&mobileRun{ctx: ctx, cancel: cancel}))
+}
+
+//export Java_dev_wt_scrcpy_Bridge_retry
+func Java_dev_wt_scrcpy_Bridge_retry(env *C.JNIEnv, self C.jobject, id C.jlong) {
+	cgo.Handle(id).Value().(*mobileRun).retry.replace(nil)
 }
 
 //export Java_dev_wt_scrcpy_Bridge_stop
@@ -133,8 +139,8 @@ func Java_dev_wt_scrcpy_Bridge_run(env *C.JNIEnv, self C.jobject, id C.jlong, ho
 			return
 		}
 	}
-	ctx := cgo.Handle(id).Value().(*mobileRun).ctx
-	err := runDevice(ctx, text(host), text(key), start, roots, state)
+	task := cgo.Handle(id).Value().(*mobileRun)
+	err := runDevice(task.ctx, text(host), text(key), start, roots, state, &task.retry)
 	switch err {
 	case nil:
 	case errDeviceKey:

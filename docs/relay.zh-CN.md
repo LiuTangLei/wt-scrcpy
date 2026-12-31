@@ -1,124 +1,165 @@
 # 家里没有公网 IP，怎样用域名远控
 
-[返回首页](../README.zh-CN.md) · [English](relay.md) · [安全说明](../SECURITY.md)
+[返回使用说明](../README.zh-CN.md) · [English](relay.md) · [安全说明](../SECURITY.md#中文安全提示)
 
-只要有一台自己信任、能接收 UDP 的公网服务器，就可以让家里的 USB 网关或安卓手机主动连接它。家里不需要端口映射、动态域名、固定 IP 或额外的穿透服务。一个中继同时服务一台手机和一个操作者。
+准备一个域名和一台能收发 UDP 的公网服务器。手机或 USB 电脑主动连出，家里即使是 CGNAT 也不用映射端口。每个中继同时服务一台安卓和一个控制端，转发压缩数据，无需显卡。
+
+**请只用自己信任的服务器。** 浏览器和安卓到中继各自加密。云端能读取画面、音频和操作，也能更改网页。调试、配对、ADB 端口都留在家中。
+
+## 1. 选一种部署方式
+
+| 服务器情况 | 允许进入云服务器的端口 | 浏览器打开 | 被控端连接 |
+| --- | --- | --- | --- |
+| [独占 443，自动申请证书](#独占-443自动申请证书) | TCP 443、UDP 443 | `https://phone.example.com` | 同一地址 |
+| [已有 Nginx 和证书](#已有-nginx-和证书) | TCP 443、UDP 8443 | `https://phone.example.com` | `https://phone.example.com:8443` |
+
+把例子中的 `phone.example.com` 全部换成你的专用小写域名。将 A 记录直接指向服务器，云安全组和系统防火墙都要允许对应端口。同时检查 IPv4 和 IPv6 防火墙规则，等网页和 WebTransport 都能通过 IPv6 访问再发布 AAAA 记录。仅转发 HTTP 的 CDN、登录页和 TCP 隧道无法代理或保护 WebTransport。两端都要能发出 UDP。
+
+以下安装命令适用于首次安装、正在运行 [systemd 247 或更新版本](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#LoadCredential=) 的 Linux。在服务器下载匹配架构的 [Linux ZIP](../README.zh-CN.md#下载)，核对校验值，完整解压，在目录内执行。云端无需安装 ADB。脚本会启用开机启动，遇到同名配置或程序就停止。已有安装请看[升级](#升级更换密钥和停用)。
+
+### 独占 443，自动申请证书
+
+给新服务器用。确保公网 TCP 和 UDP 443 都空闲。执行 `-letsencrypt` 表示接受 [Let's Encrypt 订户协议](https://letsencrypt.org/repository/)。域名会出现在公开证书日志中。
+
+```sh
+sudo sh deploy/install-relay.sh -letsencrypt phone.example.com
+```
+
+服务名为 `wt-scrcpy-auto.service`。首次启动通过 [TLS-ALPN-01](https://letsencrypt.org/docs/challenge-types/#tls-alpn-01) 在 TCP 443 验证域名。保持服务运行用于自动续签。用 `sudo journalctl -u wt-scrcpy-auto -f` 查看签发状态，保护好 `/var/lib/wt-scrcpy/acme` 中的账户和证书。
+
+### 已有 Nginx 和证书
+
+使用 [Nginx 1.25.1+ 和 HTTP/2 模块](https://nginx.org/en/docs/http/ngx_http_v2_module.html)。Nginx 只提供网页，浏览器和设备的媒体与控制都直接走 UDP 8443。
 
 ```text
-iPhone Safari ── TCP 443 ──▶ 云端 Nginx ── HTTPS ──▶ 本机 127.0.0.1:8787
-              └─ UDP 8443 ─▶ 云端 wt-scrcpy 中继 ◀─ UDP 8443 ── 安卓 APK 或家用电脑
+Safari ─ TCP 443 ─► Nginx ─ HTTPS ─► 127.0.0.1:8787
+   └─── UDP 8443 ──────────► 中继 ◄── UDP 8443 ─ 安卓或 USB 电脑
 ```
 
-网页走 HTTPS。视频、音频和操作都走 WebTransport，两端都主动发起连接。中继只转发压缩流，无需显卡。**两条连接分别加密，中继能读取画面、声音和操作。** 请使用自管服务器，保护系统、Nginx 和证书。请勿把 ADB、无线调试、配对端口或家庭局域网暴露到公网。
-
-## 1. 选择入口
-
-| 云服务器现状 | 浏览器打开 | 设备端填写 | 入口配置 |
-| --- | --- | --- | --- |
-| TCP 443 已有其他网站 | `https://phone.example.com` | `https://phone.example.com:8443` | 推荐，按下文分端口 |
-| 独占同一地址的 TCP 和 UDP 443 | `https://phone.example.com` | `https://phone.example.com` | 见文末同端口方案 |
-
-下文用 `phone.example.com` 举例，实际使用时统一替换。把域名的 A 记录指向服务器。示例监听 IPv4，仅在 IPv6 也能接通两个端口时才发布 AAAA。使用纯 DNS 解析，确保两个端口都能到达这台服务器。申请包含这个名字、浏览器和安卓系统都信任的完整证书链。
-
-在云安全组和系统防火墙放行 **TCP 443 和 UDP 8443**，能限制来源时尽量限制。只允许本机访问 8787。普通 HTTP 反代、网页鉴权、仅支持 TCP 的隧道或 CDN 无法代替 UDP 入口。两端所在网络也要允许出站 UDP。若网络只放行 UDP 443，可以用文末方案。
-
-## 2. 准备服务和两把密钥
-
-解压匹配云服务器架构的 Linux ZIP，核对 `SHA256SUMS`。以下在解压目录执行，使用可以管理专用配置目录的账号。原生服务示例将四个文件仅授予管理员读取。把证书和私钥放到 `/etc/wt-scrcpy/fullchain.pem` 和 `/etc/wt-scrcpy/privkey.pem`，保留证书续期流程。云端无需 ADB。
+提供管理员控制的证书链和私钥的绝对路径。安装脚本会创建指向这两份文件的链接，并启动 `wt-scrcpy.service`。
 
 ```sh
-umask 077
-install -d -m 700 /etc/wt-scrcpy
-./wt-scrcpy -generate-token /etc/wt-scrcpy/browser.key
-./wt-scrcpy -generate-token /etc/wt-scrcpy/device.key
+sudo sh deploy/install-relay.sh -nginx phone.example.com \
+  /etc/letsencrypt/live/phone.example.com/fullchain.pem \
+  /etc/letsencrypt/live/phone.example.com/privkey.pem
 ```
 
-私下把 `browser.key` 的内容交给操作者，设备端只拿 `device.key`。这两把密钥必须不同，不要放到 URL、命令行参数、截图或配置仓库。生成命令会拒绝覆盖已有文件。
+脚本不会修改现有站点。检查 `/etc/wt-scrcpy/nginx.conf` 的域名、证书路径和系统 CA 包路径，在 Nginx 的 `http { ... }` 内引入一次，再检查配置并重载。
+
+```nginx
+include /etc/wt-scrcpy/nginx.conf;
+```
 
 ```sh
-run_relay() {
-  ./wt-scrcpy -relay -origin https://phone.example.com \
-    -listen 127.0.0.1:8787 -udp-listen 0.0.0.0:8443 \
-    -cert /etc/wt-scrcpy/fullchain.pem -key /etc/wt-scrcpy/privkey.pem \
-    -token-file /etc/wt-scrcpy/browser.key \
-    -device-key-file /etc/wt-scrcpy/device.key "$@"
-}
-run_relay -check
+sudo nginx -t && sudo systemctl reload nginx
 ```
 
-`-origin` 与浏览器地址一致，小写、无路径、无末尾斜杠、省去默认 `:443`。`-udp-listen` 的端口会写进网页连接地址，公网必须使用这个 UDP 端口。`-check` 只检查本地证书、域名和密钥。要用安卓 APK，可再运行下列命令，生成只含设备端地址和设备密钥的私有文件。
+让 TCP 8787 仅限本机。证书续签后执行 `sudo systemctl restart wt-scrcpy.service`，再测试并重载 Nginx。服务启动时会重新读取凭据，重启会断开当前会话。
+
+## 2. 先检查网络，再分发配置
+
+用将要远控的 iPhone 打开 `https://phone.example.com`，点 **使用指南 → 检查连接**。这个检查不需要密钥或手机在线，分别验证网页配置和通往 UDP 端口的 WebTransport 握手。也可单独检查网页路径。
 
 ```sh
-run_relay -export-device "$HOME/Android.wt-device"
+curl --fail https://phone.example.com/config
 ```
 
-## 3. 启动中继并接入 Nginx
+预期有 `"relay":true`。Nginx 方案的 `endpoint` 应为 `https://phone.example.com:8443/control`，独占 443 时没有 `:8443`。网页成功、握手失败时检查 UDP、防火墙、证书链、域名解析和时间。TCP 测试无法证明 UDP 可达。
 
-以下任选一种方式。短时间调试也可以直接在有权读配置的终端运行 `run_relay`，结束时按 Ctrl+C。
+两份文件都是**明文凭据**。用加密文件传输分别交给对应的设备。保留安全的原件，删除下载目录、共享目录及聊天中的多余副本。不要把文件或内容放进网页目录、网址、日志或截图。
 
-**systemd**。把 [服务文件](../deploy/wt-scrcpy.service) 中的域名改为自己的域名。服务通过 `LoadCredential` 读取配置，以动态用户运行。
+| 服务器上的文件 | 交给谁 | 作用 |
+| --- | --- | --- |
+| `/etc/wt-scrcpy/device.wt-device` | 家中电脑或安卓 App | 让被控设备上线，里面含实际 UDP 端口 |
+| `/etc/wt-scrcpy/browser.wt-browser` | iPhone 等控制端 | 验证后查看屏幕、听声音并操作 |
 
-```sh
-install -m 755 wt-scrcpy /usr/local/bin/wt-scrcpy
-install -m 644 deploy/wt-scrcpy.service /etc/systemd/system/wt-scrcpy.service
-systemctl daemon-reload
-systemctl enable --now wt-scrcpy
-systemctl status wt-scrcpy --no-pager
-```
+### 普通账号通过 SFTP 领取配置
 
-**Docker Compose**。从解压后的 Linux 目录运行，宿主机运行 Nginx。[容器](../deploy/compose.yaml) 使用只读文件系统，用户和组均为 65532。挂载目录仅放上述四个文件，使用真实文件，避免符号链接指向容器外。用专用的 65532 组授予读取权限，例如目录 `root:65532`、`0750`，四个文件 `root:65532`、`0640`。启用用户命名空间时按实际映射调整。
+用平时登录 SFTP 的普通账号通过 SSH 登录服务器，在解压的 Linux 目录里一次只运行下面**一条**命令。脚本会调用 `sudo` 读取指定文件。
 
-```sh
-export WT_HOST=phone.example.com
-docker compose -p wt-scrcpy -f deploy/compose.yaml build
-docker compose -p wt-scrcpy -f deploy/compose.yaml run --rm --no-deps relay -check
-docker compose -p wt-scrcpy -f deploy/compose.yaml up -d
-```
+| 接收端 | 命令 |
+| --- | --- |
+| 浏览器 | `sh deploy/transfer.sh browser` |
+| USB 电脑或安卓 App | `sh deploy/transfer.sh device` |
 
-**Nginx**。将 [HTTPS 配置](../deploy/nginx-https.conf) 引入 `http {}`，替换 `server_name` 和 `proxy_ssl_name` 两处域名，检查证书和系统 CA 路径。保留原始 Host、上游 SNI 和证书校验。不要缓存 `/config`。运行 `nginx -t` 通过后重载 Nginx。此时 UDP 8443 应直接到 wt-scrcpy，无需 Nginx 处理 WebTransport。
+保持终端打开，在 SFTP 客户端下载终端显示的文件。下载完成后回到终端，按回车删除临时副本，再为另一端重复操作。服务器意外断电时请检查主目录有无遗留的 `wt-transfer.*` 文件夹。无需开放 root 登录，也无需改动 `/etc/wt-scrcpy` 的服务文件权限。
 
-```sh
-curl --fail --silent --show-error https://phone.example.com/config
-```
-
-应看到 `"relay":true` 和 `"endpoint":"https://phone.example.com:8443/control"`。这个接口不含密钥，只能证明网页路径可用。
-
-用准备远控的网络打开网页，点**使用指南 → 检查连接**。页面会显示读取配置和向指定 UDP 端口建立 WebTransport 连接各花了多久。无需密钥，手机离线也能测。读取配置失败时先检查 HTTP 反代，握手失败时检查 UDP、证书和网页来源。最后还要按下文从外网连接，确认有画面且能操作。
-
-## 4. 选择家里的设备端
+## 3. 在家里选一个设备端
 
 ### 长时间无人值守，推荐 USB 电脑
 
-安装 [Android 平台工具](https://developer.android.com/tools/releases/platform-tools)，手机开启 USB 调试并授权这台电脑。解压与电脑匹配的 ZIP，妥善复制设备密钥到私有目录。在解压目录运行以下命令。Windows 使用 `.\wt-scrcpy.exe`，有多台设备时两条命令都加 `-serial 序列号`。
+手机开启 USB 调试，用数据线接到电脑并授权。下载[该电脑的 ZIP](../README.zh-CN.md#下载) 并解压，把 `device.wt-device` 放在可执行文件旁。运行启动器，确认显示的域名后选 **2**。直接回车只在本机使用。首次缺少 ADB 时按 `D` 再回车可打开官方下载页。电脑保持唤醒，看到“已上线”即可。
+
+也可以从解压目录运行命令。Windows 用 `.\wt-scrcpy.exe`。有多台设备时给两行都加 `-serial 序列号`。
 
 ```sh
-adb devices
-./wt-scrcpy -connect https://phone.example.com:8443 -device-key-file device.key -check
-./wt-scrcpy -connect https://phone.example.com:8443 -device-key-file device.key
+./wt-scrcpy -connect device.wt-device -check
+./wt-scrcpy -connect device.wt-device
 ```
 
-电脑负责 USB 通信和向外连接，保持唤醒。`-check` 离线检查参数、ADB 和 scrcpy 校验值。实际运行才验证公网链路。可用 Ctrl+C 停止。网络中断后会限速重试，凭据被拒或证书无效时先修正配置。
+第一行离线检查文件、ADB 授权和 JAR 校验值。第二行连接，临时掉线会自动重试。证书或凭据错误时请先修正，再手动启动。Ctrl+C 停止共享。
 
 ### 不留电脑，直接用 Android 11 及以上手机
 
-<img src="android.zh-CN.png" width="285" alt="wt-scrcpy 安卓设备端的授权、配置导入和连接界面">
+1. 在 64 位 ARM 或 x86 安卓设备安装 [APK](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.4.0/wt-scrcpy-v0.4.0-android.apk)，核对[签名指纹](../SECURITY.md#android-release-identity)。按 [Shizuku 指南](https://shizuku.rikka.app/zh-hans/guide/setup/)通过无线调试配对、启动。这里使用普通 shell 权限，不接受 root 模式。
+2. 打开 [wt-scrcpy](android.zh-CN.png) 并授权，点 **导入配置** 选择 `device.wt-device`，也可复制其中的两行，点 **粘贴配置**。清除剪贴板里的副本，核对域名和端口。也可填入设备端地址和设备密钥。公网可信证书无需添加私有 CA。
+3. 允许通知，点 **开始连接**。个人手机可选择在本机加密保存。设备密钥和可选私有 CA 用 Android Keystore 保护，地址仍可见。保存或下次解锁时需验证锁屏凭据或强生物识别。也可随时移除保存的副本。
+4. 上线待命时，浏览器通过验证后才开始投屏。在 App 或通知中点 **停止远控** 可让手机离线。从最近任务移除也会停止。重启手机后需要再次启动 Shizuku 和共享。外出前先实测锁屏、切换网络、后台省电策略对连接的影响。
 
-1. 在自己的手机上安装核验过的 wt-scrcpy APK 和 [Shizuku](https://shizuku.rikka.app/zh-hans/guide/setup/)。支持 arm64-v8a 和 x86_64。按指南通过无线调试配对并启动 Shizuku，使用 ADB shell 权限。wt-scrcpy 不接受 root 方式启动的 Shizuku。
-2. 打开 wt-scrcpy 并授权。点击 **导入配置**，选择前面生成的 `Android.wt-device`，核对域名和端口，删除传输副本。也可以填写 `phone.example.com:8443` 和设备密钥。使用公共证书时无需导入 CA。
-3. 允许通知，点击 **开始连接**，等到设备在线，再回到桌面。每次有浏览器通过验证后才开始采集。可在通知或应用内 **停止远控**。从最近任务移除 wt-scrcpy 也会结束共享。
-4. 应用不会把密钥写入设置。重启后需重新启动 Shizuku，重新提供配置并开启连接。系统省电策略也可能中断后台共享。离开前先测试熄屏、锁屏和网络切换。需要长时间无人值守时优先用 USB 电脑。
+## 4. 从 iPhone 连接
 
-## 5. 从 iPhone 连接
+先核对浏览器地址。需要独立全屏窗口时，先[添加到主屏幕](../README.zh-CN.md#让-iphone-全屏显示)，从新图标打开。点 **导入配置** 选 `browser.wt-browser`，或把文件全文粘贴到密钥框。电脑可拖入文件。也可只输入浏览器密钥。建议先选“流畅”和“自动”，有需要再打开音频。
 
-在 Safari 打开 `https://phone.example.com`，建议先添加到主屏幕再启动。输入 **浏览器密钥**，选“流畅 + 自动”，按需开启同步声音和连接后全屏。Android 11 先解锁。点侧边把手，再点状态栏查看两段往返时间、编码器、收解绘帧率和音频队列。详见[手势与全屏操作](../README.zh-CN.md)。
+连上后点侧边手柄，再点帧率可看两段往返时间、编码器和声音。个人设备如有 **更多 → 快速连接**，可通过通行密钥加密保存本地副本。浏览器和主屏幕 App 可能分别保存，清除数据后需要原件。详情见[安全说明](../SECURITY.md#中文安全提示)。
 
-两个网络都要测试。浏览器断开会结束这次采集，设备端仍可等待下一次连接。要撤销分享，从安卓或电脑停止设备端。要撤销密钥，替换对应文件并重启中继，再私下分发新密钥。续期后更新完整证书链和私钥，重启中继并重载 Nginx。
+浏览器断开后，被控端可以继续待命。若看到“等待手机上线”，可在约 12 秒内启动设备端。持续离线时查看安卓 App 或电脑上的提示。修复网络后，安卓可点 **立即重试**。
 
-## 独占 443 或排查问题
+| 设备端提示 | 接下来检查什么 |
+| --- | --- |
+| 无法解析中继域名 | 核对 `device.wt-device` 中的域名和家中网络的 DNS。 |
+| 无法连接中继 | 检查家里能否发出 UDP、服务器能否收到。Nginx 示例中网页走 443，设备端走 UDP 8443。 |
+| 中继已有设备 | 先停止另一台设备端。旧连接异常中断后可能需要几秒才释放。 |
+| 证书或密钥错误 | 核对域名、证书链及设备配置文件。修正后重新启动连接。 |
 
-- **同端口**。使用专用地址，把 [四层配置](../deploy/nginx-stream.conf) 引入顶层 `stream {}`，让 TCP 和 UDP 443 都转给 `127.0.0.1:8787`。中继保留 `-listen 127.0.0.1:8787`，去掉 `-udp-listen`。若选择中继直接监听，改为 `-listen 0.0.0.0:443` 并只授予绑定低端口的权限。两种方式都需要重新导出设备配置。避免和同一地址已有的 HTTPS 或 HTTP/3 监听冲突。
-- **网页能打开但连不上**。检查 `/config`、域名、证书链、系统时间，以及客户端到公网 UDP 端口的连通性。分端口时设备地址必须带 `:8443`，浏览器打开的页面不带。不能用普通 TCP 探测代替实际连接。
-- **离线或占用**。确认只有一个同名设备端在连接，旧会话已断开，电脑没休眠，手机调试授权或前台通知仍有效。异常掉线后等现有会话超时再试。
-- **私有 CA**。浏览器必须自行信任该 CA。电脑可用 `-ca-file ca.pem`，安卓可选择私有 CA，仅用于本次中继连接。Nginx 的上游校验也要信任该 CA。不要关掉证书验证。
-- **操作迟缓**。优先选择到两端往返时间都低、丢包少的服务器。先检查家宽上行以及中继带宽，再试流畅、60 FPS。控制 RTT 不包含显示器、编码和解码耗时。
-- **带宽与流量**。中继收一路视频再发一路。视频平均每 1 Mbps 连续一小时约产生 0.45 GB 云端出站流量。持续 6 Mbps 约 2.7 GB，18 Mbps 约 8.1 GB，另计音频、重传和协议开销。静止画面通常会降低平均码率。
+## 不使用安装脚本
+
+### 手动运行
+
+已有受信任证书时，在空目录的上级创建新配置。下面用同一公网地址的 TCP 和 UDP 443。首行完成后将证书链和私钥复制到 `relay/fullchain.pem`、`relay/privkey.pem` 或给后两行都加 `-cert 路径 -key 路径`。使用有权绑定端口的受限账户。
+
+```sh
+./wt-scrcpy -init-relay ./relay -origin https://phone.example.com
+./wt-scrcpy -relay ./relay -listen 0.0.0.0:443 -check
+./wt-scrcpy -relay ./relay -listen 0.0.0.0:443
+```
+
+无自备证书且同意上述订户协议时，把后两行的 `-listen 0.0.0.0:443` 换成 `-letsencrypt`。保留可写的 `relay/acme`。`-check` 仅检查本地设置，不申请证书，不检查公网。自定义 HTTPS 端口时，给 `-origin` 加上端口并相应修改监听参数。
+
+### Docker Compose 和 Nginx
+
+这是独立的选择。使用与服务器匹配的 Linux ZIP，Nginx 仍在宿主机上。先生成分端口配置，并把证书链和私钥放入新目录，文件名同上。容器只挂载这个目录，请用真实文件，避免指向目录外的链接。
+
+```sh
+sudo ./wt-scrcpy -init-relay /etc/wt-scrcpy -origin https://phone.example.com -udp-port 8443
+```
+
+以下权限适用于常规 Linux Docker，先确认宿主机组 65532 只供这个服务使用。容器以 65532 运行。改用无根容器或用户映射时需对应调整。
+
+```sh
+sudo sh -ec '
+  cd /etc/wt-scrcpy
+  set -- browser.wt-browser device.wt-device fullchain.pem privkey.pem
+  chown root:65532 . "$@"
+  chmod 640 "$@"
+  chmod 750 .
+'
+sudo docker compose -f deploy/compose.yaml up -d --build
+```
+
+按上面的 Nginx 步骤引入配置并检查两条路径。更新证书文件后运行 `sudo docker compose -f deploy/compose.yaml restart relay`，再检查并重载 Nginx。
+
+## 升级、更换密钥和停用
+
+- **从 0.3 升级**。先备份已有配置，在新目录用 `-init-relay` 生成两份新文件。保留原域名和端口方案，同时替换中继程序、服务定义、设备端、配套 JAR 和两端配置。可参照 [systemd 单元](../deploy/wt-scrcpy.service) 和 [Nginx 示例](../deploy/nginx-https.conf) 手动更新。更换单元后执行 `sudo systemctl daemon-reload` 并重启对应服务。设备端启动参数改成 `-connect device.wt-device`，浏览器重新打开页面或主屏幕 App。
+- **吊销密钥**。在新的私有目录按同样的域名和端口重新生成配置。替换服务目录内需吊销的那一份文件，保持文件权限，重启中继，把新文件交给对应一端。若服务器失陷，在干净的环境中更换全部凭据。移除浏览器或安卓保存的本机副本后重新导入。
+- **停用**。用 `sudo systemctl disable --now wt-scrcpy-auto.service` 或 `sudo systemctl disable --now wt-scrcpy.service`，容器部署用 `sudo docker compose -f deploy/compose.yaml down`。移除本服务的 Nginx 引用，验证并重载，关闭只为它开放的端口。保管或销毁专用密钥，不要删除其他站点共用的证书。

@@ -14,13 +14,13 @@ import (
 
 //go:embed web/index.html web/style.css web/manifest.webmanifest web/manifest.en.webmanifest web/mark.svg web/icon.png web/landscape.svg
 //go:embed web/app.js web/audio.js web/codecs.js web/input.js web/locale.js web/media.js web/transport.js
-//go:embed web/view.js web/gestures.js web/remote.css web/coast.svg web/health.js
+//go:embed web/view.js web/gestures.js web/remote.css web/coast.svg web/health.js web/access.js
 //go:embed web/insights.js web/insights.css web/client.js web/output.js web/playout.js
 var assets embed.FS
 
 // Only the immutable, public client files are compressed. Do this once at
 // startup so opening a new tab never runs a compressor alongside capture.
-func registerAssets(mux *http.ServeMux, udpHost string) error {
+func registerAssets(mux *http.ServeMux, udpHost string, desktop bool) error {
 	// OS MIME databases can associate JS or manifests with other types.
 	types := map[string]string{
 		".js":          "text/javascript; charset=utf-8",
@@ -56,6 +56,9 @@ func registerAssets(mux *http.ServeMux, udpHost string) error {
 		switch path.Ext(name) {
 		case ".html":
 			route = "/{$}"
+			if desktop {
+				plain = bytes.Replace(plain, []byte("<html "), []byte("<html data-desktop "), 1)
+			}
 			plain = bytes.ReplaceAll(plain, []byte(`="./`), []byte(`="`+prefix))
 		case ".css", ".js", ".svg":
 			route = prefix + name

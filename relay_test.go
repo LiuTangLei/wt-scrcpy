@@ -20,23 +20,25 @@ import (
 
 func TestDeviceModeFlags(t *testing.T) {
 	const addr = "https://phone.example.com"
-	good := config{listen: "127.0.0.1:8787", connect: addr, deviceKeyFile: "device.key"}
+	good := config{connect: "device.wt-device"}
 	if err := good.validateMode(); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []config{
-		{relay: true}, {relay: true, origin: addr, serial: "phone", deviceKeyFile: "key"},
-		{connect: addr}, {deviceKeyFile: "key"},
+		{relayDir: "relay", origin: addr}, {relayDir: "relay", serial: "phone"},
+		{initDir: "relay"}, {initDir: "relay", origin: addr, check: true}, {autoCert: true},
+		{relayDir: "relay", autoCert: true, cert: "fullchain.pem", key: "privkey.pem"},
+		{relayDir: "relay", key: "privkey.pem"}, {udpPort: "8443"},
 		{udpListen: "127.0.0.1:9000"},
 		func() config { c := good; c.tokenFile = "browser.key"; return c }(),
-		func() config { c := good; c.relay = true; return c }(),
+		func() config { c := good; c.relayDir = "relay"; return c }(),
 		func() config { c := good; c.listen = "0.0.0.0:8787"; return c }(),
 	} {
 		if c.validateMode() == nil {
 			t.Fatal("accepted conflicting roles")
 		}
 	}
-	for _, u := range []string{"http://phone.test", addr + "/", addr + ":443", addr + ":65536", addr + "?key", "https://a@b", addr + devicePath, "https://"} {
+	for _, u := range []string{"http://phone.test", addr + "/", addr + ":443", addr + ":65536", addr + "?key", "https://a@b", addr + devicePath, "https://", "https://[phone.example.com]", "https://sample..test", "https://phone;invalid.test", "https://phone.test:"} {
 		if validOrigin(u) {
 			t.Errorf("accepted %s", u)
 		}
@@ -44,7 +46,7 @@ func TestDeviceModeFlags(t *testing.T) {
 }
 
 func TestRelayAccess(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 14*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
 	tcp, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -116,10 +118,10 @@ func TestRelayAccess(t *testing.T) {
 		}
 	}
 	noop := func(string) {}
-	if err := runDevice(ctx, origin, device, nil, x509.NewCertPool(), noop); !errors.Is(err, errRelayCert) {
+	if err := runDevice(ctx, origin, device, nil, x509.NewCertPool(), noop, nil); !errors.Is(err, errRelayCert) {
 		t.Fatalf("untrusted certificate: %v", err)
 	}
-	if err := runDevice(ctx, origin, browser, nil, roots, noop); !errors.Is(err, errDeviceKey) {
+	if err := runDevice(ctx, origin, browser, nil, roots, noop, nil); !errors.Is(err, errDeviceKey) {
 		t.Fatalf("wrong role: %v", err)
 	}
 	rejection := func(token string, want int) {
@@ -133,12 +135,21 @@ func TestRelayAccess(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		control.SetDeadline(time.Now().Add(4 * time.Second))
+		control.SetDeadline(time.Now().Add(16 * time.Second))
 		if err := json.NewEncoder(control).Encode(hello{Token: token, Session: newToken(), Quality: "fast", Decoders: []decoderOffer{{Codec: "h264"}}}); err != nil {
 			t.Fatal(err)
 		}
-		var reply struct{ Code int }
-		if err := json.NewDecoder(control).Decode(&reply); err != nil || reply.Code != want {
+		var reply struct {
+			Type string
+			Code int
+		}
+		decoder := json.NewDecoder(control)
+		if want == 504 {
+			if err := decoder.Decode(&reply); err != nil || reply.Type != "waiting" {
+				t.Fatalf("missing device wait notice: %+v, %v", reply, err)
+			}
+		}
+		if err := decoder.Decode(&reply); err != nil || reply.Type != "error" || reply.Code != want {
 			t.Fatalf("expected %v, got %+v, %v", want, reply, err)
 		}
 	}

@@ -16,55 +16,6 @@ import (
 	"time"
 )
 
-func selectDevice(ctx context.Context, serial string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
-	defer cancel()
-	b, err := exec.CommandContext(ctx, "adb", "devices").Output()
-	if err != nil {
-		if errors.Is(err, exec.ErrNotFound) {
-			return "", errors.New("adb not found on PATH, install Android SDK Platform Tools")
-		}
-		return "", fmt.Errorf("adb devices: %w", err)
-	}
-	return deviceFromList(string(b), serial)
-}
-
-func deviceFromList(list, serial string) (string, error) {
-	var found string
-	var unauthorized, offline bool
-	for line := range strings.SplitSeq(list, "\n") {
-		f := strings.Fields(line)
-		if len(f) != 2 || (serial != "" && serial != f[0]) {
-			continue
-		}
-		switch f[1] {
-		case "unauthorized":
-			unauthorized = true
-			continue
-		case "offline":
-			offline = true
-			continue
-		case "device":
-		default:
-			continue
-		}
-		if found != "" {
-			return "", errors.New("multiple Android devices, specify -serial from adb devices")
-		}
-		found = f[0]
-	}
-	if found == "" {
-		if unauthorized {
-			return "", errors.New("ADB unauthorized, unlock Android and allow USB debugging on the device")
-		}
-		if offline {
-			return "", errors.New("ADB device offline, reconnect the device and check adb devices")
-		}
-		return "", errors.New("no matching authorized Android device; check adb devices")
-	}
-	return found, nil
-}
-
 type profile struct{ size, bitrate int }
 
 var profiles = map[string]profile{
@@ -74,12 +25,12 @@ var profiles = map[string]profile{
 }
 
 type phone struct {
-	serial string
-	jar    []byte
+	serial, tool string
+	jar          []byte
 }
 
 func (p phone) adb(ctx context.Context, args ...string) *exec.Cmd {
-	return exec.CommandContext(ctx, "adb", append([]string{"-s", p.serial}, args...)...)
+	return exec.CommandContext(ctx, p.tool, append([]string{"-s", p.serial}, args...)...)
 }
 
 type mirror struct {
@@ -247,10 +198,25 @@ func (m *mirror) negotiate(list string, h hello) error {
 	return err
 }
 
+// The high-FPS Fast preset trades pixels for frame time. A software
+// HEVC or AV1 encoder can build a queue before the first swipe is over.
+// Use the same size on startup and when switching presets in a session.
+func (m *mirror) captureProfile(q profile) profile {
+	if q == profiles["fast"] && m.fps == 120 && m.encoder.Kind == "sw" {
+		switch m.encoder.Codec {
+		case "h265":
+			q.size = 512
+		case "av1":
+			q.size = 640
+		}
+	}
+	return q
+}
+
 func (m *mirror) options(q profile, audio bool) []string {
 	args := []string{"log_level=warn", "audio=" + strconv.FormatBool(audio), "clipboard_autosync=false",
 		"audio_codec=aac", "audio_codec_options=priority=0"}
-	return append(args, videoArgs(q, m.encoder, m.fps)...)
+	return append(args, videoArgs(m.captureProfile(q), m.encoder, m.fps)...)
 }
 
 // Android accepted the connection, but the selected video path closed

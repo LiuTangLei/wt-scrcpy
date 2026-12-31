@@ -23,6 +23,7 @@ final class Bridge {
 
     private native long create();
     private native void run(long id, String host, String key, String encoders, String ca);
+    private native void retry(long id);
     private native void stop(long id);
     private native void dispose(long id);
 
@@ -44,6 +45,10 @@ final class Bridge {
                 handle = 0;
             }
         }
+    }
+
+    synchronized void retryNow() {
+        if (handle != 0 && !stopped) retry(handle);
     }
 
     synchronized void cancel() {

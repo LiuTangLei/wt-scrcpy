@@ -13,6 +13,8 @@ import android.content.IntentFilter;
 import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.os.Handler;
 import android.os.Build;
 import android.os.IBinder;
@@ -23,6 +25,7 @@ import android.util.Log;
 import rikka.shizuku.Shizuku;
 
 public final class RelayService extends Service implements ServiceConnection {
+    static final String RETRY = "dev.wt.scrcpy.RETRY";
     static final String STOP = "dev.wt.scrcpy.STOP";
     static final String CHANNEL = "remote_control";
     static final int NOTICE = 41;
@@ -30,6 +33,7 @@ public final class RelayService extends Service implements ServiceConnection {
     // Main-thread state shared with the visible activity. No secrets or
     // commands cross an exported component or a broadcast receiver.
     static boolean running;
+    static String endpoint;
     static int status = R.string.offline;
     static Runnable observer;
 
@@ -38,7 +42,30 @@ public final class RelayService extends Service implements ServiceConnection {
     private Shizuku.UserServiceArgs args;
     private Bridge bridge;
     private boolean closed;
-    private String origin, key, ca;
+    private String key, ca;
+
+    static boolean canRetry() {
+        return running && (status == R.string.unreachable || status == R.string.dns
+                || status == R.string.reconnecting || status == R.string.occupied);
+    }
+
+    private void retryNow() {
+        if (!canRetry() || closed || bridge == null) return;
+        bridge.retryNow();
+        update("connecting");
+    }
+
+    // A changed default network can shorten backoff. It never interrupts
+    // a working connection or overrides another device on the relay.
+    private final ConnectivityManager.NetworkCallback network = new ConnectivityManager.NetworkCallback() {
+        private boolean initial = true;
+        @Override public void onAvailable(Network network) {
+            // Registration also reports the existing default network.
+            if (!initial && status == R.string.connecting && bridge != null && !closed) bridge.retryNow();
+            else if (status != R.string.occupied) retryNow();
+            initial = false;
+        }
+    };
 
     static boolean channelBlocked(NotificationManager nm) {
         NotificationChannel channel = nm.getNotificationChannel(CHANNEL);
@@ -59,6 +86,7 @@ public final class RelayService extends Service implements ServiceConnection {
         filter.addAction(NotificationManager.ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(notifications, filter, RECEIVER_NOT_EXPORTED);
         else registerReceiver(notifications, filter);
+        getSystemService(ConnectivityManager.class).registerDefaultNetworkCallback(network, main);
     }
 
     private static void publish(int next) {
@@ -92,14 +120,19 @@ public final class RelayService extends Service implements ServiceConnection {
             finish(R.string.offline);
             return START_NOT_STICKY;
         }
+        if (RETRY.equals(intent.getAction())) {
+            if (running) retryNow();
+            else stopSelf();
+            return START_NOT_STICKY;
+        }
         if (running || closed) return START_NOT_STICKY;
-        origin = intent.getStringExtra("origin");
+        endpoint = intent.getStringExtra("origin");
         key = intent.getStringExtra("key");
         ca = intent.getStringExtra("ca");
         intent.removeExtra("key");
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel(CHANNEL, getString(R.string.channel), NotificationManager.IMPORTANCE_LOW));
-        if (origin == null || key == null || ca == null || !nm.areNotificationsEnabled()
+        if (endpoint == null || key == null || ca == null || !nm.areNotificationsEnabled()
                 || channelBlocked(nm)) {
             finish(R.string.need_notifications);
             return START_NOT_STICKY;
@@ -139,6 +172,7 @@ public final class RelayService extends Service implements ServiceConnection {
         if (closed || bridge != null) return;
         Bridge task = bridge = new Bridge(IScreen.Stub.asInterface(binder),
                 value -> main.post(() -> update(value)));
+        String origin = endpoint;
         String token = key;
         key = null;
         new Thread(() -> {
@@ -160,10 +194,12 @@ public final class RelayService extends Service implements ServiceConnection {
             case "online": text = R.string.online; break;
             case "active": text = R.string.active; break;
             case "reconnecting": text = R.string.reconnecting; break;
+            case "dns": text = R.string.dns; break;
+            case "unreachable": text = R.string.unreachable; break;
             case "occupied": text = R.string.occupied; break;
             case "rejected": finish(R.string.rejected); return;
             case "certificate": finish(R.string.bad_ca); return;
-            case "endpoint": finish(R.string.bad_host); return;
+            case "endpoint": finish(R.string.bad_endpoint); return;
             case "encoder": finish(R.string.no_encoder); return;
             default: lost(); return;
         }
@@ -172,7 +208,7 @@ public final class RelayService extends Service implements ServiceConnection {
             lost();
         } else if (!nm.areNotificationsEnabled() || channelBlocked(nm)) {
             finish(R.string.need_notifications);
-        } else {
+        } else if (status != text) {
             nm.notify(NOTICE, notification(text));
             publish(text);
         }
@@ -195,12 +231,14 @@ public final class RelayService extends Service implements ServiceConnection {
             catch (RuntimeException ignored) { /* The permission broker has already exited. */ }
         }
         running = false;
+        endpoint = null;
         stopForeground(STOP_FOREGROUND_REMOVE);
         publish(last);
         stopSelf();
     }
 
     @Override public void onDestroy() {
+        getSystemService(ConnectivityManager.class).unregisterNetworkCallback(network);
         unregisterReceiver(notifications);
         finish(R.string.offline);
         super.onDestroy();

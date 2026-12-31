@@ -20,6 +20,28 @@ async function gateway(signal) {
   return {endpoint, options, relay}
 }
 
+// Fetch only the public endpoint while the user prepares the connection.
+// One explicit attempt consumes it. Never reuse it for a retry, a profile
+// change or after a long pause (e.g. a suspended Home Screen app).
+let prepared
+export function prepareGateway() {
+  if (!prepared || Date.now() >= prepared.until) {
+    prepared = {
+      until: Date.now() + 30000,
+      request: gateway(AbortSignal.timeout(5000)).catch(() => null),
+    }
+  }
+  return prepared.request
+}
+
+async function takeGateway(signal) {
+  const next = prepared
+  prepared = null
+  const remote = next && Date.now() < next.until && await next.request
+  signal.throwIfAborted()
+  return remote || gateway(signal)
+}
+
 // Only complete CONNECT. This path has no credentials, never opens a
 // control stream and cannot claim the device or trigger screen capture.
 export async function probeGateway(signal, onConfig) {
@@ -90,7 +112,7 @@ export class Session {
     this.abort = new AbortController()
     try {
       const [remote, decoders, audio] = await Promise.all([
-        gateway(this.abort.signal),
+        takeGateway(this.abort.signal),
         offers || decoderOffers(mode, quality, fps),
         this.audio?.prepare(), released,
       ])
@@ -140,7 +162,11 @@ export class Session {
         if (msg.starting) clearTimeout(this.timer)
         ui.status(msg.value)
         break
-      case 'device': ui.device(msg.value.name, msg.value, this.relay); break
+      case 'device':
+        this.encoderKind = ['hw','sw','hybrid'].includes(msg.value.kind) ? msg.value.kind : undefined
+        this.fastSoftware = this.encoderKind === 'sw' && msg.value.fps === 120 && msg.value.codec !== 'h264'
+        ui.device(msg.value.name, msg.value, this.relay)
+        break
       case 'decoder': ui.decoder(msg.value); break
       case 'resize': ui.resize(msg.width, msg.height); break
       case 'locked':
@@ -166,18 +192,24 @@ export class Session {
         if (msg.report) this.onMeasure = null
         break
       case 'target': this.onTarget?.(msg.color, msg.at); break
+      case 'checkInput': this.activity(); break
       case 'stats':
         msg.metrics.startup = this.metrics.startup
         this.metrics = msg.metrics
-        if (this.audio) this.audio.queuedMs = msg.metrics.audio?.queuedMs ?? 0
+        if (this.audio) {
+          this.audio.queuedMs = msg.metrics.audio?.queuedMs ?? 0
+          this.audio.signal = msg.audioSignal
+        }
         ui.stats(msg.value)
         break
       case 'failed': this.fail(msg.reason, msg.retryable, msg.videoError, msg.alternatives)
     }
   }
 
-  send(value) {
-    this.port?.postMessage({op:'input', value, at:performance.timeOrigin + performance.now()})
+  // Include time spent in the window's event queue in the same expiry
+  // budget as the worker and both network hops.
+  send(value, stamp = performance.now()) {
+    this.port?.postMessage({op:'input', value, at:performance.timeOrigin + stamp})
   }
 
   activity() {

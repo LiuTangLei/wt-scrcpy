@@ -86,7 +86,10 @@ function showMotion(session, report, index) {
   $('changeReason').textContent = reason ? t(reason) : '–'
   $('limitLabel').textContent = t(sample ? '控制往返' : '调整次数')
   $('queueLabel').textContent = t(report && !sample ? '采集排队 · 中位' : '采集排队估计')
-  $('runUpdatesLabel').hidden = $('runUpdates').hidden = !report
+  $('runUpdates').textContent = latest?.updated == null ? '–' : latest.updated + ' FPS'
+  // A worker animation callback can see one of several completed draws.
+  // Explain a sustained difference only on a completed motion run.
+  $('refreshNote').hidden = !report || Boolean(sample) || !(report.drawn >= 90 && report.updated > 0 && report.updated < report.drawn * .75)
   $('runMaxLabel').hidden = $('runMax').hidden = !report || Boolean(sample)
   $('runGapsLabel').hidden = $('runGaps').hidden = report?.audioUnderruns == null
   if (report?.audioUnderruns != null) {
@@ -120,7 +123,6 @@ function showMotion(session, report, index) {
     const description = title + ' · ' + latest.drawn + ' FPS'
     const value = gap ? description + ' · ' + t('最长绘制间隔') + ' ' + ms(gap.drawMs) : description
     $('motionRange').setAttribute('aria-valuetext', sample && reason ? value + ' · ' + t(reason) : value)
-    $('runUpdates').textContent = latest.updated + ' FPS'
     $('runMax').textContent = ms(report.longestMs)
   }
   $('motionMode').querySelector('span').textContent = title
@@ -290,7 +292,7 @@ export function bindInsights({canvas, getSession, release, prepare, openInfo}) {
     // An allowlist, never credentials, device metadata, a URL or frame data.
     const stats = {
       timeUTC: new Date().toISOString(), relay: session.relay, codec: $('videoFormat').textContent,
-      width: canvas.width, height: canvas.height, fpsLimit: parseInt($('fpsCap').textContent,10),
+      encoderKind: session.encoderKind, width: canvas.width, height: canvas.height, fpsLimit: parseInt($('fpsCap').textContent,10),
       received: metrics.received, decoded: metrics.decoded, drawn: metrics.frames, repairs: metrics.repairs,
       audioQueuedMs: metrics.audio?.queuedMs, audioDropped: metrics.audio?.dropped,
       audioDropReasons: metrics.audio?.dropReasons,
