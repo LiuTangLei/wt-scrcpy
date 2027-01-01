@@ -446,17 +446,18 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
     const write = writer.write
     self.finishMove = () => {
       writer.write = write
-      return self.moveSamples
+      return {datagrams:self.moveSamples, settled:self.confirmations}
     }
     if (delay) {
       const later = self.setTimeout
       self.setTimeout = (fn, ms, ...args) => {
-        if (ms !== 32) return later(fn, ms, ...args)
+        if (ms !== 9) return later(fn, ms, ...args)
         self.setTimeout = later
         return later(fn, 620, ...args)
       }
     }
     self.moveSamples = []
+    self.confirmations = []
     const start = performance.now()
     const events = self.moveEvents = []
     const record = type => events.push([Math.round(performance.now()-start), type])
@@ -467,7 +468,7 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
         record(event.type)
         if (event.type === 'settle') {
           const {id,seq,x,y,w,h,untilUs} = event
-          self.moveSamples.push({id,seq,x,y,w,h,untilUs})
+          self.confirmations.push({id,seq,x,y,w,h,untilUs})
         }
       } else if (chunk.byteLength === 56 && new DataView(chunk.buffer,chunk.byteOffset).getUint32(40)) {
         record('hold')
@@ -501,10 +502,11 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
     assert(await media.evaluate(() => self.missedTicks > 0))
     assert(!read('events').includes('touch 3 0'), 'live page lost its contact during timer delay')
   }
-  const [lost, settled, extra] = await media.evaluate(() => self.finishMove())
-  assert(lost)
-  assert.deepEqual(settled, lost)
-  assert.equal(extra, undefined)
+  const {datagrams, settled} = await media.evaluate(() => self.finishMove())
+  assert(datagrams.length === 1 || datagrams.length === 2)
+  if (delayTimers) assert.equal(datagrams.length, 1, 'late timer replayed a settled point')
+  if (datagrams.length === 2) assert.deepEqual(datagrams[1], datagrams[0])
+  assert.deepEqual(settled, [datagrams[0]])
   // A second thumb at the handle's height must still land on the
   // picture. Inspect hit testing while the first contact is captured.
   assert(await loc('#grip').evaluate(grip => {

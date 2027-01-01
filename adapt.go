@@ -525,7 +525,11 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 	// The marker is in the sender's clock domain. An observation of a
 	// frame captured before the last cut cannot show that it failed.
 	// Bound this wait even if no more complete frames arrive.
-	oldQueue := !stalled && r.lastCut != 0 && now-r.lastCut < 550*time.Millisecond && d.Mark <= r.lastCut.Microseconds()
+	// A swipe can end while a smaller key frame is already in flight.
+	// Allow two more 50 ms reports for it before restarting capture.
+	waitingForKey := r.flushed && now < r.scrollUntil && d.HeldMS < 300
+	oldQueue := (!stalled || waitingForKey) && r.lastCut != 0 &&
+		now-r.lastCut < 550*time.Millisecond && d.Mark <= r.lastCut.Microseconds()
 	canCut := !settling && (!hold || cooling && now-r.changed >= time.Second)
 	// A loss can reduce the QUIC flight window before RTT rises.
 	// Leave room for packet overhead, then for retransmissions if
@@ -658,7 +662,10 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 	// resize. If the path cannot grow, spend the proven rate on pixels.
 	partial := next.size > r.target.size && next.size < r.limit.size && r.directRecovery()
 	if (next == r.target || partial) && !network && r.decoderSince == 0 && windowRate == 0 && received > 0 {
-		if rate := r.increase(now, d.KeyBps, src.audio, hold); rate > r.target.bitrate {
+		// During a drag or fling, only spend extra bandwidth that recent
+		// key transfers have demonstrated. Keep restoring a reduced budget.
+		skipSmallProbe := (!idleHands || now < r.scrollUntil) && r.target.bitrate >= r.limit.initial().bitrate
+		if rate := r.increase(now, d.KeyBps, src.audio, hold || skipSmallProbe); rate > r.target.bitrate {
 			next = profile{size: r.target.size, bitrate: rate}
 		}
 	}

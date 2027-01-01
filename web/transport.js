@@ -376,13 +376,22 @@ class Link {
       clearTimeout(contact.timer)
       contact.latest = message
       contact.due = performance.now() + 32
-      contact.timer = setTimeout(contact.settle, 32)
+      contact.timer = setTimeout(contact.repeat, 9)
       this.queuePacket(id, pointPacket(message))
       return
     }
     if (message.type === 'down') {
       const {id} = message
       const contact = {latest:null, timer:0}
+      // Give a lost point one more chance before the next 60 Hz sample.
+      // A faster finger replaces the timer. Never queue a copy behind
+      // other traffic or extend the deadline for reliable confirmation.
+      contact.repeat = () => {
+        const left = contact.due - performance.now()
+        if (left <= 0) return contact.settle()
+        if (!this.sendingPackets) this.queuePacket(id, pointPacket(contact.latest))
+        contact.timer = setTimeout(contact.settle, Math.ceil(left))
+      }
       contact.settle = (now = performance.now()) => {
         if (!contact.latest) return
         if (now - this.lastActivity > 200) return this.send({type:'release'})

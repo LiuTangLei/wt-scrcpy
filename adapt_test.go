@@ -186,31 +186,63 @@ func TestRecoverPixelsWithoutFullDetailBandwidth(t *testing.T) {
 }
 
 func TestConfirmedFreezeCanRetireABlockedKey(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		held, want int
+	}{
+		{"idle", 0, 5},
+		{"fling", 4, 6},
+		{"drag", 7, 8},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRateControl(profiles["detail"], 120)
+			var s motionSample
+			for range 6 {
+				s.step(r, 20*time.Millisecond, 15, true)
+			}
+			s.clock.longEdge.Store(2400)
+			r.target.bitrate = 10_120_000
+			if !r.early(s.now, true) {
+				t.Fatal("missing initial rate cut")
+			}
+			reduced := r.target.bitrate
+			// Input is live but no new picture has completed. An active
+			// drag always defers a resize. A fling only gets a brief grace.
+			for i := 1; i <= tc.want; i++ {
+				s.now += 50 * time.Millisecond
+				s.clock.frames.Add(3)
+				s.clock.latest.Store(s.now.Microseconds())
+				s.report.HeldMS = i * 50
+				if tc.held > 0 && i == tc.held+1 {
+					r.scrollUntil = s.now + 750*time.Millisecond
+				}
+				_, resize := r.observe(s.now, &s.clock, s.report, i > tc.held)
+				if resize != (i == tc.want) {
+					t.Fatalf("resize at %d ms = %t", i*50, resize)
+				}
+			}
+			if r.target != (profile{1024, reduced}) {
+				t.Fatalf("frozen receiver needs a key within the reduced budget, got %+v", r.target)
+			}
+		})
+	}
+}
+
+func TestDragRequiresHeadroomAboveInitialBudget(t *testing.T) {
 	r := newRateControl(profiles["detail"], 120)
 	var s motionSample
-	for range 6 {
-		s.step(r, 20*time.Millisecond, 15, true)
-	}
-	s.clock.longEdge.Store(2400)
-	r.target.bitrate = 10_120_000
-	if !r.early(s.now, true) {
-		t.Fatal("missing initial rate cut")
-	}
-	reduced := r.target.bitrate
-	// The browser still sends reports but has not completed another
-	// picture. A held contact must delay the surface replacement.
-	for i := 1; i <= 6; i++ {
-		s.now += 50 * time.Millisecond
-		s.clock.frames.Add(3)
-		s.clock.latest.Store(s.now.Microseconds())
-		s.report.HeldMS = i * 50
-		_, resize := r.observe(s.now, &s.clock, s.report, i != 5)
-		if resize != (i == 6) {
-			t.Fatalf("resize at %d ms = %t", i*50, resize)
+	for range 16 {
+		if changed, _ := s.step(r, 20*time.Millisecond, 15, false); changed {
+			t.Fatalf("speculative probe while dragging: %+v", r.target)
 		}
 	}
-	if r.target != (profile{1024, reduced}) {
-		t.Fatalf("frozen receiver needs a key within the reduced budget, got %+v", r.target)
+	r.scrollUntil = s.now + 750*time.Millisecond
+	if changed, _ := s.step(r, 20*time.Millisecond, 15, true); changed {
+		t.Fatal("speculative probe during fling")
+	}
+	s.report.KeyBps = 20_000_000
+	if changed, resize := s.step(r, 20*time.Millisecond, 15, true); !changed || resize || r.target.bitrate != 12_000_000 {
+		t.Fatalf("measured bandwidth did not improve the picture: %+v", r.target)
 	}
 }
 
