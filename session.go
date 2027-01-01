@@ -511,6 +511,11 @@ func serveMirror(parent context.Context, s *wt.Session, m *mirror, stream *wt.St
 			if err := c.handle(e); err != nil {
 				return fmt.Errorf("device input: %w", err)
 			}
+			// A fling continues after lift. Keep upgrades out of that
+			// motion without delaying rate changes or emergency cuts.
+			if e.Type == "up" || e.Type == "scroll" {
+				rates.scrollUntil = time.Since(clock.start) + 750*time.Millisecond
+			}
 		}
 		if e.Type == "paste" {
 			// Confirm the control socket write, never echo text or infer

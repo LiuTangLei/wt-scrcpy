@@ -282,6 +282,71 @@ func TestNativePixelsRecoverBeforePeakBitrate(t *testing.T) {
 	}
 }
 
+func TestUltraCombinesRecoveryDuringABandwidthClimb(t *testing.T) {
+	r := newRateControl(profiles["detail"], 120)
+	r.limit.size = 2400
+	r.target = profile{1024, 2_300_000}
+	var s motionSample
+	s.now = 8 * time.Second
+	s.clock.longEdge.Store(1024)
+	s.report.KeyBps = 8_000_000
+	s.step(r, 20*time.Millisecond, 15, true)
+	r.resized, r.stable = time.Second, 4*time.Second
+	r.probeFrom, r.changed = 1_150_000, s.now-probeInterval
+
+	// The last probe held and transfers support another step. Spend it on
+	// a rate update without rebuilding a short-lived 1600px surface.
+	if changed, resize := s.step(r, 20*time.Millisecond, 15, true); !changed || resize || r.target != (profile{1024, 4_600_000}) {
+		t.Fatalf("expected rate-only probe, got %+v", r)
+	}
+	for range 3 {
+		if changed, _ := s.step(r, 20*time.Millisecond, 15, true); changed {
+			t.Fatal("restarted before the rate proved sustainable")
+		}
+	}
+	if _, resize := s.step(r, 20*time.Millisecond, 15, true); !resize || r.target != (profile{2400, 4_600_000}) {
+		t.Fatalf("expected one restart at native resolution, got %+v", r)
+	}
+}
+
+func TestUltraKeepsPartialRecoveryWhenRateIsLimited(t *testing.T) {
+	r := newRateControl(profiles["detail"], 120)
+	r.limit.size = 2400
+	r.target = profile{1024, 2_300_000}
+	var s motionSample
+	s.now = 8 * time.Second
+	s.clock.longEdge.Store(1024)
+	s.report.KeyBps = 2_000_000
+	s.step(r, 20*time.Millisecond, 15, true)
+	r.resized, r.stable, r.changed = time.Second, 4*time.Second, s.now-probeInterval
+	if _, resize := s.step(r, 20*time.Millisecond, 15, true); !resize || r.target != (profile{1600, 2_300_000}) {
+		t.Fatalf("expected an immediate partial recovery, got %+v", r)
+	}
+}
+
+func TestFlingDefersOnlyTheResolutionIncrease(t *testing.T) {
+	r := newRateControl(profiles["detail"], 120)
+	r.limit.size = 2400
+	r.target = profile{1024, 5_500_000}
+	var s motionSample
+	s.now = 8 * time.Second
+	s.clock.longEdge.Store(1024)
+	s.step(r, 20*time.Millisecond, 15, true)
+	r.resized, r.stable = time.Second, 4*time.Second
+	r.scrollUntil = s.now + 750*time.Millisecond
+	s.clock.recordWindow(5_000_000)
+	if changed, resize := s.step(r, 20*time.Millisecond, 15, true); !changed || resize || r.target.bitrate != 4_500_000 {
+		t.Fatalf("rate cut during fling failed: %+v", r)
+	}
+	r.stable, r.resumeProbing = 4*time.Second, time.Minute
+	if _, resize := s.step(r, 20*time.Millisecond, 15, true); resize {
+		t.Fatal("resized during fling")
+	}
+	if _, resize := s.step(r, 20*time.Millisecond, 15, true); !resize || r.target.size != 2400 {
+		t.Fatal("failed to restore after fling")
+	}
+}
+
 func TestRecoveryBudgetFollowsDeliveredDisplay(t *testing.T) {
 	r := newRateControl(profiles["detail"], 120)
 	for _, sample := range []struct{ edge, current, rate, want int }{

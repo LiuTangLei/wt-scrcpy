@@ -62,6 +62,7 @@ type rateControl struct {
 	captureSince, tryLarger time.Duration
 	captureStart            uint64
 	captureStall            bool
+	scrollUntil             time.Duration
 
 	// A failed bandwidth probe should not repeatedly disrupt a good picture.
 	probeFrom, probeLimit int
@@ -275,6 +276,12 @@ func (r *rateControl) refineStill(now time.Duration, src *videoClock, idle bool)
 		r.target.bitrate == r.limit.bitrate && r.slow == 0 && r.decoderSince == 0 && !r.flushed && !src.flush.Load()
 }
 
+// Ultra can undo a network cut from 2400 to 1024 in one restart.
+// Keep larger jumps and encoder retries on the gradual size ladder.
+func (r *rateControl) directRecovery() bool {
+	return r.tryLarger == 0 && r.limit.bitrate > r.limit.initial().bitrate && 2*r.limit.size <= 5*r.target.size
+}
+
 func (r *rateControl) recoverySize() int {
 	// A clear network need not mean that a busy encoder can immediately
 	// sustain a fourfold jump in pixel count. After an encoder overload,
@@ -290,6 +297,9 @@ func (r *rateControl) recoverySize() int {
 	// (two thirds). Do not accelerate a retry after encoder overload.
 	if r.limit.bitrate > fullSizeRate && r.tryLarger == 0 {
 		fullSizeRate = max(fullSizeRate*3/4, int(int64(fullSizeRate)*int64(size)/int64(profiles["detail"].size)))
+		if r.target.bitrate >= fullSizeRate && r.directRecovery() {
+			return size
+		}
 	}
 	budget := int64(size*size) * int64(r.target.bitrate)
 	for size > r.target.size {
@@ -310,7 +320,7 @@ func (r *rateControl) recoverySize() int {
 // sides must agree on the last frame and the current size must have worked.
 func (r *rateControl) recoverStill(now time.Duration, src *videoClock, drawn int64) bool {
 	if r.target.size >= r.limit.size || r.resized == 0 ||
-		now < r.tryLarger || now-max(r.resized, r.changed) < 5*time.Second || src.hideAt.Load() != 0 ||
+		now < r.scrollUntil || now < r.tryLarger || now-max(r.resized, r.changed) < 5*time.Second || src.hideAt.Load() != 0 ||
 		drawn <= 0 || drawn != r.previous.Mark || drawn != src.latest.Load() || r.previous.HeldMS < 750 ||
 		now.Microseconds()-r.previous.Mark < 1_500_000 || int(src.longEdge.Load()) != r.target.size ||
 		src.flush.Load() || src.windowRate.Load() != 0 || src.captureUS.Load() >= 65_000 {
@@ -617,7 +627,7 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 			resizeReason = "decoder"
 			next.size = lowerSize(active)
 		} else if !network && r.decoderSince == 0 && windowRate == 0 && received > 0 && now >= r.tryLarger &&
-			r.resized > 0 && r.stable > 0 && !r.probing(now) {
+			now >= r.scrollUntil && r.resized > 0 && r.stable > 0 && !r.probing(now) {
 			// Use a proven budget before trying another rate increase. A
 			// link with occasional losses may never reach the full preset.
 			wait := 5 * time.Second
@@ -643,8 +653,14 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 			}
 		}
 	}
-	if next == r.target && !network && r.decoderSince == 0 && windowRate == 0 && received > 0 {
-		next.bitrate = r.increase(now, d.KeyBps, src.audio, hold)
+	// Rate updates keep the encoder running. When a probe is due and
+	// native size is within one step, try it before an intermediate
+	// resize. If the path cannot grow, spend the proven rate on pixels.
+	partial := next.size > r.target.size && next.size < r.limit.size && r.directRecovery()
+	if (next == r.target || partial) && !network && r.decoderSince == 0 && windowRate == 0 && received > 0 {
+		if rate := r.increase(now, d.KeyBps, src.audio, hold); rate > r.target.bitrate {
+			next = profile{size: r.target.size, bitrate: rate}
+		}
 	}
 	if next == r.target {
 		return false, false
