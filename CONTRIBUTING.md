@@ -34,16 +34,21 @@ ROUTE=proxy IPV6_MEDIA=1 BROWSER=webkit CODEC=h265 LANG_TEST=zh node tests/brows
 ROUTE=proxy BROWSER=chromium CODEC=av1 LANG_TEST=en node tests/browser/smoke.mjs local/test/*/wt-scrcpy
 ROUTE=relay BROWSER=webkit LANG_TEST=zh node tests/browser/auto.mjs local/test/*/wt-scrcpy
 ROUTE=relay BROWSER=webkit CODEC=h264 node tests/browser/arrival.mjs local/test/*/wt-scrcpy
-BROWSER_CHANNEL=chrome CODEC=h264 node tests/browser/desktop.mjs local/test/*/wt-scrcpy
 BROWSER_CHANNEL=chrome CODEC=h264 node tests/browser/passkey.mjs local/test/*/wt-scrcpy
 ROUTE=proxy BROWSER=webkit CODEC=h264 node tests/browser/remember.mjs local/test/*/wt-scrcpy
+```
+
+On Linux, build and extract the matching Linux archive in place of the macOS archive above. The desktop approval test requires Linux because it substitutes a private `xdg-open` in the child process. With Chrome installed, run the following against the extracted Linux executable.
+
+```sh
+BROWSER_CHANNEL=chrome CODEC=h264 node tests/browser/desktop.mjs local/test/*/wt-scrcpy
 ```
 
 The smoke test streams one-second groups of pictures. A press, release, rotation or sync request starts a fresh group. The touch test pad sends just one frame per color change so a decoder buffering the final frame cannot pass on a later repeat.
 
 GitHub's macOS runner opens a foreground WebKit window for gesture and media tests. Local runs stay headless. The held movement test discards the first position update and checks the repeated packet, including its original expiry. On failure the test prints write times and event types without payloads.
 
-The browser storage test checks rejected keys, automatic connection on reload, edge taps, rotation, forgetting and key replacement in an isolated browser profile. The arrival test starts the device after the operator and checks cancellation. The desktop test uses a fake URL opener with a child process to confirm a browser instance at the terminal. The passkey test uses a Chrome virtual platform authenticator. It covers an interrupted unlock, protected local storage and expired fullscreen activation without interacting with the host credential manager.
+The browser storage test checks rejected keys, automatic connection on reload, edge taps, rotation, forgetting and key replacement in an isolated browser profile. The arrival test starts the device after the operator and checks cancellation. The passkey test uses a Chrome virtual platform authenticator. It covers an interrupted unlock, protected local storage and expired fullscreen activation without interacting with the host credential manager.
 
 The automatic selection test makes the preferred encoder fail before its codec tag, after its stream header and during the actual WebCodecs configuration check. It verifies manual selection, a fast retry, the next supported codec, the explicit FPS request and AAC playback. WebKit uses HEVC and AVC. Chromium uses AV1 and AVC.
 

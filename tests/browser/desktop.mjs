@@ -16,6 +16,7 @@ await run(colors, async ({page, origin, dir, read, launcher, errors}) => {
   await page.uncheck('#startFull')
   await page.selectOption('#codec','h264')
   assert(await page.isHidden('#token'))
+  assert(await page.isHidden('#rememberRow'))
   const request = async () => {
     await page.tap('#submit')
     const code = await page.locator('#desktopHint.compare').textContent()
@@ -75,6 +76,7 @@ await run(colors, async ({page, origin, dir, read, launcher, errors}) => {
   assert.match(read('events'), /^scroll /m)
   await page.tap('#disconnect')
   await page.locator('#submit:enabled').waitFor()
+  assert.equal(await page.evaluate(() => localStorage.getItem('wt-scrcpy.remember')), null)
   await request()
   await page.tap('#cancel')
   assert.equal(read('events').split('\n').filter(s=>s.startsWith('start ')).length,1)
