@@ -121,6 +121,21 @@ func (r *rateControl) firstRate(d delivery, lag time.Duration, audio bool) int {
 	return max(minVideoRate, rate/5, budget/50_000*50_000)
 }
 
+// Count each applied target once, even when it changes both limits.
+func (r *rateControl) recordChange(reason string, resize bool) {
+	r.lastAdjustment = reason
+	r.changes++
+	if s := r.stats; s != nil {
+		if s.reasons == nil {
+			s.reasons = make(map[string]int)
+		}
+		s.reasons[reason]++
+		if resize {
+			s.resizes++
+		}
+	}
+}
+
 // A reduced Ultra stream keeps its preset even when adaptive sizing
 // and bitrate coincide with Balanced.
 func (r *rateControl) ultra() bool {
@@ -161,8 +176,8 @@ func (r *rateControl) preset(q profile, now time.Duration) (changed, resize bool
 			r.tryLarger = 0
 		}
 	}
-	r.target, r.lastAdjustment = next, "preset"
-	r.changes++
+	r.target = next
+	r.recordChange("preset", resize)
 	return true, resize
 }
 
@@ -265,8 +280,7 @@ func (r *rateControl) early(now time.Duration, src *videoClock) bool {
 		r.flushed = r.target.bitrate*2 <= prior
 	}
 	r.changed, r.lastCut = now, now
-	r.lastAdjustment = "path"
-	r.changes++
+	r.recordChange("path", false)
 	r.stable, r.probeFrom = 0, 0
 	return true
 }
@@ -385,8 +399,7 @@ func (r *rateControl) recoverStill(now time.Duration, src *videoClock, drawn int
 	}
 	r.target.size = size
 	r.resized, r.changed, r.captureSince, r.probeFrom = now, now, 0, 0
-	r.lastAdjustment = "recovery"
-	r.changes++
+	r.recordChange("recovery", true)
 	return true
 }
 
@@ -482,6 +495,12 @@ func (r *rateControl) afterRepeats(now time.Duration, repeatBytes uint32) int {
 	if bits*250 <= int64(r.keyRate) {
 		return rate
 	}
+	// At 120 FPS even an ordinary frame can take over 4 ms to
+	// transfer. Keep its budget when the path has at least 50%
+	// headroom. At 60 FPS the same test would admit twice the burst.
+	if r.fps == 120 && r.keyRate >= rate*3/2 && bits*int64(r.fps) <= int64(rate) {
+		return rate
+	}
 	// Above 1.5 nominal frame budgets, reserve more headroom. The
 	// cap is one quarter of measured capacity, bounded to 3–6 Mbps.
 	if bits*int64(r.fps)*2 > int64(rate)*3 {
@@ -531,8 +550,22 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 	r.previous, r.captured, r.drops, r.checked = d, frames, drops, now
 	age := now - time.Duration(d.Mark)*time.Microsecond
 	lag := max(0, age-time.Duration(d.HeldMS)*time.Millisecond)
-	if r.stats != nil && prev.Mark > 0 && dt <= 300*time.Millisecond && (!idleHands || now < r.scrollUntil) {
-		r.stats.sample(dt, produced, prev, d, lag, max(queueUS, peak), edge)
+	if s := r.stats; s != nil {
+		if d.Drawn > 0 && s.firstDraw == 0 {
+			s.firstDraw = now
+		}
+		active := prev.Mark > 0 && dt <= 300*time.Millisecond && (!idleHands || now < r.scrollUntil)
+		if active {
+			s.sample(dt, produced, prev, d, lag, max(queueUS, peak), edge)
+		}
+		// Two consecutive short reports with real moves exclude held
+		// contacts, taps and the tail of a fling. Skip the first interval,
+		// which can include time before the gesture began.
+		moving := active && dt <= 125*time.Millisecond && s.moved
+		if moving && s.prevMoved {
+			s.drag.add(dt, produced, prev, d)
+		}
+		s.prevMoved, s.moved = moving, false
 	}
 	if prev.Mark == 0 || dt > 2*time.Second {
 		r.base = lag
@@ -545,8 +578,8 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 		if prev.Mark == 0 && r.changes == 0 {
 			if rate := r.firstRate(d, lag, src.audio); rate < r.target.bitrate {
 				r.target.bitrate = rate
-				r.lastAdjustment, r.changed, r.lastCut = "startup", now, now
-				r.changes++
+				r.changed, r.lastCut = now, now
+				r.recordChange("startup", false)
 				return true, false
 			}
 		}
@@ -567,9 +600,9 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 	// picture can arrive one report after it was produced. Keep the
 	// recovery window across a short gap, but credit only real progress.
 	// Bound the gap by the host's frame clock, even on repeated reports.
+	const frameGap = 150 * time.Millisecond
 	if !lost && (sparse && windowRate == 0 || dt > time.Second || paused) {
-		const gap = 150 * time.Millisecond
-		if dt > gap || age-r.base > gap || lag-r.base > 30*time.Millisecond {
+		if dt > frameGap || age-r.base > frameGap || lag-r.base > 30*time.Millisecond {
 			r.stable, r.slow, r.flushed, r.lastBps = 0, 0, false, 0
 			r.renderStart, r.renderBase, r.decoderSince = now, d, 0
 			return false, false
@@ -622,6 +655,12 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 		if r.slow == 0 {
 			r.congestionMark = prev.Mark
 			r.congestionSince = now - dt
+			// The first moving timestamp can jump by the entire pause.
+			// Exclude time the browser had already held the previous
+			// picture before this window. Never advance past its start.
+			if int64(prev.HeldMS) >= frameGap.Milliseconds() {
+				r.congestionMark = min(prev.Mark+int64(prev.HeldMS)*1000, r.congestionSince.Microseconds())
+			}
 			r.congestionBytes = prev.Bytes
 		}
 		r.slow++
@@ -642,7 +681,7 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 	// Compare media time delivered across all consecutive delayed samples
 	// to the growing queue. One 50 ms read can be dominated by an IDR.
 	span := now - r.congestionSince
-	advance := time.Duration(d.Mark-r.congestionMark) * time.Microsecond
+	advance := time.Duration(max(0, d.Mark-r.congestionMark)) * time.Microsecond
 	// A small rollback delays the next increase, but cannot suppress
 	// evidence that the previous rate also exceeds current capacity.
 	fastDrop := r.slow >= 2 && !r.flushed &&
@@ -884,11 +923,10 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 	if next.size > r.target.size || !resize && next.bitrate > r.target.bitrate {
 		reason = "recovery"
 	}
-	r.lastAdjustment = reason
 	if next.bitrate < r.target.bitrate {
 		r.lastCut = now
 	}
 	r.target, r.changed = next, now
-	r.changes++
+	r.recordChange(reason, resize)
 	return true, resize
 }

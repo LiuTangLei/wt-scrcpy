@@ -221,7 +221,7 @@ func TestVideoNegotiationAndCaptureLimits(t *testing.T) {
 		if fps == 120 {
 			rate, bits = "120", "3000000"
 		}
-		for _, arg := range []string{"video_codec=h265", "video_encoder=hw.hevc", "max_fps=" + rate, "video_bit_rate=" + bits, "video_codec_options=i-frame-interval:float=0.25,frame-rate=" + rate + ",max-bframes=0"} {
+		for _, arg := range []string{"video_codec=h265", "video_encoder=hw.hevc", "max_fps=" + rate, "video_bit_rate=" + bits, "video_codec_options=i-frame-interval:float=0.25,frame-rate=" + rate + ",max-bframes=0,max-pts-gap-to-encoder:long=16667"} {
 			if !slices.Contains(args, arg) {
 				t.Fatalf("missing %s", arg)
 			}

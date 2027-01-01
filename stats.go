@@ -3,6 +3,10 @@ package main
 import (
 	"fmt"
 	"log"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/quic-go/quic-go"
@@ -77,6 +81,11 @@ func (w *activeWindow) summary(name string) string {
 type sessionStats struct {
 	activeWindow
 	fast, balanced, detail activeWindow
+	drag                   activeWindow
+	moved, prevMoved       bool
+	reasons                map[string]int
+	resizes                int
+	firstDraw              time.Duration
 	quality                profile
 	conn                   *quic.Conn
 	rtt, hop, loop, queued timingSamples
@@ -128,12 +137,30 @@ func (s *sessionStats) edges() string {
 	return fmt.Sprintf("%d/%d", s.minEdge, s.maxEdge)
 }
 
-func (s *sessionStats) report(m *mirror, clock *videoClock, r *rateControl) {
-	if r.previous.Mark == 0 {
-		return
+func (s *sessionStats) changes() string {
+	if len(s.reasons) == 0 {
+		return "-"
 	}
-	log.Printf("session stats codec=%s limit=%d duration=%.1fs frames=%d/%d/%d drops=%d burst_drops=%d adjustments=%d active=%.2fs active_fps=%s rtt_ms=%s host_quic_ms=%s frame_loop_ms=%s capture_queue_ms=%s capture_edge_px=%s%s%s%s",
-		m.encoder.Codec, m.fps, time.Since(clock.start).Seconds(), r.captured, r.previous.Received, r.previous.Drawn, r.drops, clock.burstDrops.Load(), r.changes,
+	var parts []string
+	for _, reason := range slices.Sorted(maps.Keys(s.reasons)) {
+		parts = append(parts, reason+":"+strconv.Itoa(s.reasons[reason]))
+	}
+	return strings.Join(parts, ",")
+}
+
+func (s *sessionStats) report(m *mirror, clock *videoClock, r *rateControl, end string) {
+	elapsed := time.Since(clock.start)
+	firstDraw, lastReport := "-", "-"
+	if s.firstDraw != 0 {
+		firstDraw = strconv.FormatInt(s.firstDraw.Milliseconds(), 10)
+	}
+	if r.checked != 0 {
+		lastReport = strconv.FormatInt((elapsed - r.checked).Milliseconds(), 10)
+	}
+	log.Printf("session stats codec=%s limit=%d duration=%.1fs frames=%d/%d/%d drops=%d burst_drops=%d adjustments=%d active=%.2fs active_fps=%s rtt_ms=%s host_quic_ms=%s frame_loop_ms=%s capture_queue_ms=%s capture_edge_px=%s%s%s%s%s"+
+		" triggers=%s resizes=%d first_draw_report_ms=%s report_age_ms=%s end=%s hidden=%t",
+		m.encoder.Codec, m.fps, elapsed.Seconds(), r.captured, r.previous.Received, r.previous.Drawn, r.drops, clock.burstDrops.Load(), r.changes,
 		s.active.Seconds(), s.fps(), &s.rtt, &s.hop, &s.loop, &s.queued, s.edges(),
-		s.fast.summary("fast"), s.balanced.summary("balanced"), s.detail.summary("detail"))
+		s.fast.summary("fast"), s.balanced.summary("balanced"), s.detail.summary("detail"), s.drag.summary("drag"),
+		s.changes(), s.resizes, firstDraw, lastReport, end, clock.hideAt.Load() != 0)
 }

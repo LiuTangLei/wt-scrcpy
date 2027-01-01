@@ -93,6 +93,7 @@ func (n *actionOrder) accept(e input) bool {
 const maxContacts = 10
 
 type controller struct {
+	stats     *sessionStats
 	out       io.Writer
 	fingers   map[uint32]input
 	lastPress uint32
@@ -162,6 +163,13 @@ func (c *controller) touch(e input, action byte) error {
 		be.PutUint32(b[28:], e.leadMS)
 	}
 	_, err := c.out.Write(b[:])
+	if err == nil && c.stats != nil {
+		if action == 0 && len(c.fingers) == 1 {
+			c.stats.prevMoved, c.stats.moved = false, false
+		} else if action == 2 {
+			c.stats.moved = true
+		}
+	}
 	return err
 }
 

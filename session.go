@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"time"
 
@@ -372,19 +373,23 @@ func readDatagrams(ctx context.Context, s *wt.Session, clock *videoClock, points
 func serveMirror(parent context.Context, s *wt.Session, m *mirror, stream *wt.Stream, scanner *bufio.Scanner, q profile) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	done := make(chan error, 4)
+	type result struct {
+		source string
+		err    error
+	}
+	done := make(chan result, 4)
 	clock := &videoClock{start: time.Now(), pressure: make(chan uint32, 1), audio: m.audio != nil}
 	// MediaCodec may open the control socket and send its stream header
 	// before the first dequeue fails. Either Android socket can close first.
-	sourceEnded := func(err error) {
+	sourceEnded := func(source string, err error) {
 		if clock.frames.Load() == 0 && ctx.Err() == nil {
 			err = &encoderFailure{err, m.alternatives}
 		}
-		done <- err
+		done <- result{source, err}
 	}
 	go func() {
 		err := sendVideo(ctx, s, m.video, m.encoder.Codec, m.fps, clock)
-		sourceEnded(fmt.Errorf("video: %w", err))
+		sourceEnded("video", fmt.Errorf("video: %w", err))
 	}()
 	if m.audio != nil {
 		go sendAudio(ctx, s, m.audio)
@@ -396,20 +401,21 @@ func serveMirror(parent context.Context, s *wt.Session, m *mirror, stream *wt.St
 		if err == nil {
 			err = io.EOF
 		}
-		sourceEnded(fmt.Errorf("device control: %w", err))
+		sourceEnded("device_control", fmt.Errorf("device control: %w", err))
 	}()
 	events := make(chan input, 8)
-	go func() { done <- readProbes(ctx, stream, scanner, events) }()
-	go func() { done <- readActions(ctx, s, events) }()
+	go func() { done <- result{"heartbeat", readProbes(ctx, stream, scanner, events)} }()
+	go func() { done <- result{"input", readActions(ctx, s, events)} }()
 	points := make(chan input, 4)
 	reports := make(chan feedback, 1)
 	go readDatagrams(ctx, s, clock, points, reports)
 	rates := newRateControl(m.captureProfile(q), m.fps)
+	end := "control_write"
 	if m.sessionStats {
 		rates.stats = &sessionStats{quality: q, conn: mediaPath(ctx).conn}
-		defer rates.stats.report(m, clock, rates)
+		defer func() { rates.stats.report(m, clock, rates, end) }()
 	}
-	c := controller{out: m.control, fingers: make(map[uint32]input)}
+	c := controller{out: m.control, stats: rates.stats, fingers: make(map[uint32]input)}
 	defer func() {
 		m.control.SetWriteDeadline(time.Now().Add(300 * time.Millisecond))
 		c.cancelAll()
@@ -441,9 +447,18 @@ func serveMirror(parent context.Context, s *wt.Session, m *mirror, stream *wt.St
 		var e input
 		select {
 		case <-ctx.Done():
+			end = "session"
 			return nil
-		case err := <-done:
-			return err
+		case res := <-done:
+			// A fixed label identifies the first signal seen on this host.
+			// Peer errors may contain arbitrary text and never enter the summary.
+			end = res.source
+			if res.err == nil {
+				end = "control_fin"
+			} else if timeout, ok := errors.AsType[net.Error](res.err); ok && timeout.Timeout() {
+				end += "_timeout"
+			}
+			return res.err
 		case <-syncDue:
 			syncDue = nil
 			if syncGroup == clock.group.Load() {

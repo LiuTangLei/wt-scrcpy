@@ -1,5 +1,25 @@
 # Release notes
 
+## v0.6.7
+
+[Downloads](README.md#downloads) · [中文下载](README.zh-CN.md#下载) · [Session summary](docs/design.md#usb-session-summary)
+
+### 停顿后的第一划
+
+- 对 H.264、H.265 和 AV1，向 Android 编码器请求限制静止期间累计的单帧码率预算，减少恢复运动时的大帧积压。保留原始画面时间戳、音频时序和 60 / 120 FPS 上限。实际效果取决于设备和链路。
+- 选择超清和 120 FPS 时，如果静止重复帧没有超出一帧的预算，实测传输速率又比当前目标高出至少 50%，保留当前码率，减少再次滑动时的细节损失。
+- 修复停顿后遇到带宽突降时降码率过晚的问题。若上一帧在浏览器中已停留至少 150 毫秒，判断视频是否积压时会扣除这段时间。
+- USB 设备端的可选 `-session-stats` 摘要单独列出连续拖动时的帧率、码率调整原因和调整尺寸的次数，并记录首次绘制反馈时间、最后一次反馈距断开的时间和结束信号。默认关闭，无需额外网络上报。
+- 更新 USB 设备端程序或独立运行的 APK 后重新连接即可。采集 JAR 与 v0.6.6 相同，保留现有密钥和偏好。
+
+### The first swipe after a pause
+
+- Ask Android to limit how much extra data H.264, HEVC and AV1 can spend on a frame after a pause. This can reduce queueing as motion resumes. Original picture timestamps, audio timing and the 60 / 120 FPS ceilings stay intact. Results depend on the encoder and the network.
+- Ultra at 120 FPS retains its bitrate when a repeated still picture fits a single frame budget and measured throughput is at least 50% above the current target. This protects fine detail as the next swipe begins.
+- Respond sooner to a bandwidth drop after a pause. Exclude the browser’s previous hold time of 150 ms or more when measuring video progress through a growing queue.
+- The optional USB `-session-stats` summary separates drag rates from holds and flings. It includes adjustment triggers, size changes, first draw report time, final report age and the termination signal. It stays off by default and sends no extra traffic.
+- Update the USB host or standalone APK and reconnect. The capture JAR is unchanged from v0.6.6. Existing keys and preferences stay in place.
+
 ## v0.6.6
 
 [Downloads](README.md#downloads) · [中文下载](README.zh-CN.md#下载) · [Session summary](docs/design.md#usb-session-summary)

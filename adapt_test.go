@@ -834,6 +834,47 @@ func TestConsecutiveDeliverySamplesInformResize(t *testing.T) {
 	}
 }
 
+// A long pause advances media timestamps without delivering moving frames.
+// Only count progress after the last report of an empty queue.
+func TestSwipePressureAfterStillGap(t *testing.T) {
+	for _, caughtUp := range []bool{false, true} {
+		r := newRateControl(profiles["detail"], 120)
+		r.target.bitrate = 15_000_000
+		var src videoClock
+		d := delivery{Mark: 1_000_000, Received: 1, Drawn: 1, Bytes: 15000, RTT: 18}
+		src.latest.Store(d.Mark)
+		src.frames.Store(1)
+		r.observe(1018*time.Millisecond, &src, d, true)
+		d.HeldMS = 400
+		r.observe(1418*time.Millisecond, &src, d, true)
+		step := func(now, mark, held, arrived int64) (bool, bool) {
+			src.latest.Store(now*1000 - 1000)
+			src.frames.Add(6)
+			d.Mark, d.HeldMS = mark*1000, int(held)
+			d.Received += arrived
+			d.Drawn += arrived
+			d.Bytes += arrived * 11000
+			return r.observe(time.Duration(now)*time.Millisecond, &src, d, false)
+		}
+		if changed, _ := step(1468, 1000, 450, 0); changed {
+			t.Fatal("a still picture triggered a cut")
+		}
+		if changed, _ := step(1518, 1440, 12, 1); changed {
+			t.Fatal("a single late report triggered a cut")
+		}
+		if caughtUp {
+			if changed, _ := step(1568, 1550, 0, 16); changed || src.flush.Load() {
+				t.Fatal("a brief burst cost quality")
+			}
+		} else {
+			changed, resize := step(1568, 1465, 0, 3)
+			if !changed || resize || r.target.bitrate > 7_500_000 || !src.flush.Load() {
+				t.Fatalf("missed resumed backlog: target=%+v delayed=%d", r.target, r.slow)
+			}
+		}
+	}
+}
+
 // At 60 FPS, a 50 ms report may have drawn two frames or four as WebCodecs
 // crosses the sampling boundary. Only a sustained deficit should cost pixels.
 func TestDeliveryBurstAndAbruptCapacityDrop(t *testing.T) {
@@ -1760,20 +1801,33 @@ func TestUltraRepeatHeadroom(t *testing.T) {
 	r := newRateControl(profiles["detail"], 120)
 	r.target.bitrate = 10_000_000
 	r.keyRate = 16_000_000
-	// 8000 bytes takes exactly 4 ms. Larger repeats can hold back
-	// a boost but only oversized ones warrant going below startup.
+	// 8000 bytes takes exactly 4 ms. At 10 Mbps one 120 Hz frame
+	// fits 10416 whole bytes. Only large repeats cut below startup.
 	for _, tc := range []struct {
 		bytes uint32
 		want  int
 	}{
 		{0, 10_000_000},
 		{8000, 10_000_000},
-		{10000, initialVideoRate},
+		{10416, 10_000_000},
+		{10417, initialVideoRate},
 		{18000, 4_000_000},
 	} {
 		if got := r.afterRepeats(time.Second, tc.bytes); got != tc.want {
 			t.Fatalf("%d byte repeats: got %d, want %d", tc.bytes, got, tc.want)
 		}
+	}
+	r.keyRate = 15_000_000
+	if r.afterRepeats(time.Second, 10000) != r.target.bitrate {
+		t.Fatal("a normal repeat should retain the boost with 50% headroom")
+	}
+	r.fps = 60
+	if r.afterRepeats(time.Second, 10000) != initialVideoRate {
+		t.Fatal("low cadence allowed a double frame budget")
+	}
+	r.fps, r.keyRate = 120, 14_999_999
+	if r.afterRepeats(time.Second, 10000) != initialVideoRate {
+		t.Fatal("compressed path kept a boost without enough headroom")
 	}
 	r.keyRate = 0
 	if r.afterRepeats(time.Second, 10000) != r.target.bitrate {

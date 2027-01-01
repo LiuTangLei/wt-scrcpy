@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"testing"
 	"time"
 )
@@ -61,5 +62,64 @@ func TestQualityWindowsTrackSelection(t *testing.T) {
 	if s.fps() != "60.0/55.0/50.0" || s.detail.summary("detail") != " detail=0.10s,60.0/50.0/40.0fps,10.00Mbps" ||
 		s.balanced.summary("balanced") != " balanced=0.10s,60.0/60.0/60.0fps,6.00Mbps" || s.fast.summary("fast") != "" {
 		t.Fatal("summary did not separate presets or counted cumulative bytes twice")
+	}
+}
+
+func TestDragStatsRequireConsecutiveAcceptedMovement(t *testing.T) {
+	r := newRateControl(profiles["detail"], 120)
+	s := &sessionStats{quality: profiles["detail"]}
+	r.stats = s
+	c := controller{out: io.Discard, stats: s, fingers: make(map[uint32]input)}
+	var clock videoClock
+	report := func(ms, frames int64) {
+		mark := ms*1000 - 15_000
+		clock.latest.Store(mark)
+		clock.frames.Store(uint64(frames))
+		r.observe(time.Duration(ms)*time.Millisecond, &clock, delivery{Mark: mark, Received: frames, Drawn: frames}, len(c.fingers) == 0)
+	}
+	point := func(kind string, id, seq uint32) {
+		if err := c.handle(input{Type: kind, ID: id, Seq: seq, W: 200, H: 200, X: int(seq)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report(100, 2)
+	point("down", 1, 0)
+	point("move", 1, 1)
+	report(150, 7)
+	point("move", 1, 2)
+	report(180, 6) // regressing report must not consume a move
+	report(200, 13)
+	point("move", 1, 2) // duplicate
+	report(250, 14)
+	point("move", 1, 3)
+	report(300, 17)
+	point("up", 1, 3)
+	point("down", 2, 0)
+	point("move", 2, 1)
+	report(350, 20)
+	point("move", 2, 2)
+	report(550, 30) // delayed feedback breaks continuity
+	point("move", 2, 3)
+	report(600, 35)
+	if s.firstDraw != 100*time.Millisecond || s.drag.active != 50*time.Millisecond || s.drag.captured != 6 || s.drag.fps() != "120.0/120.0/120.0" {
+		t.Fatalf("unexpected drag stats %+v, first draw report %s", s.drag, s.firstDraw)
+	}
+}
+
+func TestSessionStatsCountTargetChanges(t *testing.T) {
+	r := newRateControl(profiles["detail"], 120)
+	r.stats = &sessionStats{}
+	if r.stats.changes() != "-" {
+		t.Fatal("unexpected trigger before any change")
+	}
+	r.preset(profiles["fast"], time.Second)
+	r.preset(profiles["fast"], 2*time.Second)
+	r.previous.Mark = 2_980_000
+	r.checked = 3 * time.Second
+	if !r.early(3*time.Second, &videoClock{}) {
+		t.Fatal("expected a rate-only path cut")
+	}
+	if r.changes != 2 || r.lastAdjustment != "path" || r.stats.resizes != 1 || r.stats.changes() != "path:1,preset:1" {
+		t.Fatalf("changes=%d triggers=%s resizes=%d", r.changes, r.stats.changes(), r.stats.resizes)
 	}
 }
