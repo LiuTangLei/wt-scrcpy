@@ -172,8 +172,9 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
           : [msg.color ?? msg.value ?? msg.reason]
         log.push([Math.round(now), msg.op, ...state, Math.round(now - drawnAt), Math.round(longestGap)])
         if (msg.op === 'stats') {
-          if (msg.value.fps >= 18 && Number.isFinite(msg.value.rtt) && msg.value.rtt <= 125 &&
-              longestGap <= 125 && now - drawnAt <= 125) self.onPlaying?.()
+          const steady = msg.value.fps >= 18 && Number.isFinite(msg.value.rtt) && msg.value.rtt <= 125 &&
+            longestGap <= 125 && now - drawnAt <= 125
+          self.onPlaying?.(steady, msg.metrics.frames)
           longestGap = 0
         }
         if (log.length > 18) log.shift()
@@ -403,20 +404,24 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
   await loc('#display').waitFor()
   await color(2)
   assert(!(await loc('#token').inputValue()), 'access key field was not cleared')
-  // Audio can be playing while WebKit is still returning video in bursts.
-  // Require a paced sample from the 24 FPS fixture within the same startup
-  // window as audio. Every drag still needs two fresh host-confirmed frames.
-  await Promise.all([
+  // The first smooth second can precede a startup stall. Observe
+  // six GOPs' worth of draws and two consecutive paced samples within
+  // the original startup budget. Keep the whole timeline, including gaps.
+  const [, startup] = await Promise.all([
     wait(() => window.analysis.matches >= 8),
     media.evaluate(timeout => new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('No steady playback sample at startup')), timeout)
-      self.onPlaying = () => {
+      const timer = setTimeout(() => reject(new Error('No steady playback at startup')), timeout)
+      let paced = 0
+      self.onPlaying = (steady, frames) => {
+        paced = steady ? paced + 1 : 0
+        if (frames < 6 * 24 || paced < 2) return
         clearTimeout(timer)
         self.onPlaying = null
-        resolve()
+        resolve(self.streamLog.filter(row => row[1] === 'stats' || row[1] === 'locked'))
       }
     }), pageTimeout),
   ])
+  console.log('Startup samples including draw age and max gap (ms)', JSON.stringify(startup))
   assert.equal(read('events').split('start ').length - 1, 1, 'device restarted during startup')
   // Exercise a standalone window with insets even on headless desktop runners.
   assert(await loc('[name=screen][value=edge]').isChecked())
@@ -632,16 +637,25 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
   const info = await loc('#stats').boundingBox()
   assert(keys.x > portrait.x + portrait.width && info.x + info.width < portrait.x)
   async function checkTargets() {
-    const controls = loc('#tools button, #lens button:visible, #mute, #fps, #grip')
-    const clipped = await controls.evaluateAll(buttons => buttons.flatMap(el => {
-      const r = el.getBoundingClientRect()
-      const hit = document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)
-      // A translated 44px button can measure 43.99998 during reveal.
-      // Check the layout size and hit-test its actual screen position.
-      if (el.offsetWidth >= 44 && el.offsetHeight >= 44 && r.left >= 47 && r.right <= innerWidth-47 &&
-          r.top >= 0 && r.bottom <= innerHeight-21 && el.contains(hit)) return []
-      return [[el.id || el.dataset.key, r.x, r.y, r.width, r.height, hit?.id || hit?.tagName]]
-    }))
+    // A picture lock intentionally intercepts the whole screen. Check
+    // readiness and hit targets together, so an intervening lock cannot
+    // be mistaken for an overlapping button. Fail any bad live layout.
+    const result = await page.waitForFunction(() => {
+      if (document.body.classList.contains('recovering')) return false
+      const buttons = document.querySelectorAll('#tools button, #lens:not([hidden]) button, #mute, #fps, #grip')
+      if (!buttons.length) throw new Error('No landscape controls')
+      return [...buttons].flatMap(el => {
+        const r = el.getBoundingClientRect()
+        const hit = document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)
+        // A translated 44px button can measure 43.99998 during reveal.
+        // Check the layout size and hit-test its actual screen position.
+        if (el.offsetWidth >= 44 && el.offsetHeight >= 44 && r.left >= 47 && r.right <= innerWidth-47 &&
+            r.top >= 0 && r.bottom <= innerHeight-21 && el.contains(hit)) return []
+        return [[el.id || el.dataset.key, r.x, r.y, r.width, r.height, hit?.id || hit?.tagName]]
+      })
+    }, null, {timeout:2800})
+    const clipped = await result.jsonValue()
+    await result.dispose()
     assert.deepEqual(clipped, [], 'landscape controls must be tappable within the safe area')
   }
   await checkTargets()
