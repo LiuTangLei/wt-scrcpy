@@ -113,16 +113,30 @@ await run(colors, async ({page, origin, engine, read, token, errors, dir, restar
   })
   if (!await page.isVisible('#moreButton')) await page.tap('#grip')
   assert(await page.locator('#tools').evaluate(el => el.getBoundingClientRect().bottom <= 733 - 34))
-  // When the cutout is inside the window, iOS can keep the old visual
-  // height after the keyboard has gone. Use the restored dynamic viewport.
+  // A nonzero cutout inset can coexist with a shorter visible viewport.
+  // Reopening the app can change that height without a window resize.
   await page.evaluate(() => {
     document.documentElement.style.setProperty('--top','59px')
-    visualViewport.dispatchEvent(new Event('resize'))
+    Object.defineProperty(visualViewport, 'height', {value:701, configurable:true})
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  await page.waitForFunction(() => {
+    const rect = document.querySelector('#display').getBoundingClientRect()
+    const tools = document.querySelector('#tools').getBoundingClientRect()
+    return Math.abs(rect.top) < 1 && Math.abs(rect.bottom - 701) < 1 &&
+      Math.abs(2 * rect.width - rect.height) < 1 && tools.height > 0 && tools.bottom <= 701 - 34
+  })
+  await page.tap('#grip')
+  await page.waitForFunction(() => !document.body.classList.contains('controls-open'))
+  // Hit the Android Home key area before letting the viewport grow again.
+  await page.touchscreen.tap(195, 689)
+  await page.evaluate(() => {
+    delete visualViewport.height
+    window.dispatchEvent(new Event('pageshow'))
   })
   await page.waitForFunction(() => Math.abs(document.querySelector('#display').getBoundingClientRect().height - 780) < 1)
   await page.evaluate(() => {
     document.documentElement.style.removeProperty('--top')
-    delete visualViewport.height
     visualViewport.dispatchEvent(new Event('resize'))
   })
   await more()
@@ -144,6 +158,7 @@ await run(colors, async ({page, origin, engine, read, token, errors, dir, restar
   await page.setViewportSize({width:844,height:390})
   await page.waitForFunction(() => document.querySelector('#display').classList.contains('turned'))
   await protectedView(0)
+  assert.match(read('events'), /touch 0 1 80 31[45] 160 320/)
   assert.match(read('events'), /touch 0 1 [23] 31[34] 160 320/)
   await more()
   await page.tap('#forgetLive')

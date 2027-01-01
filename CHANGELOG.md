@@ -1,5 +1,23 @@
 # Release notes
 
+## v0.6.2
+
+[Downloads](README.md#downloads) · [中文下载](README.zh-CN.md#下载) · [Phone layout](docs/design.md#moving-input-and-media)
+
+### iPhone 全屏显示
+
+- 修复部分 iPhone 从主屏幕启动时，安卓底部导航键和网页工具栏超出屏幕的问题。画面仍然顶部对齐，按安卓原始比例放大。
+- 从后台切回、收起键盘或重新打开网页时，应用会重新测量可见高度。可用空间变大时，画面也会相应放大。
+
+**升级方法**　从 v0.6.1 升级时，更新提供网页的网关即可。刷新 Safari，或从 App 切换器划掉主屏幕网页 App 再打开。无需删除图标或重新输入已保存的密钥。从更早版本升级时，请同步更新中继和设备端。
+
+### Full screen on iPhone
+
+- Fixed a layout that could push Android navigation keys and the web toolbar below the visible screen in Home Screen apps. The picture stays top-aligned and keeps its original proportions.
+- The app measures the visible area again on return to the foreground, keyboard dismissal and page restoration. The picture grows when the available space increases.
+
+**Upgrading from v0.6.1** only requires updating the gateway that serves the web page. Reload Safari or quit and reopen the Home Screen app. Keep the icon and saved key. For earlier versions, update the relay and device host together.
+
 ## v0.6.1
 
 [Downloads](README.md#downloads) · [中文下载](README.zh-CN.md#下载) · [Input timing](docs/design.md#moving-input-and-media)

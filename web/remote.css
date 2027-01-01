@@ -8,9 +8,10 @@ html:has(.immersive) { background: var(--screen-color, #000) }
   --mint: #88efce;
   --glass: #102126f5;
   --shadow: 0 8px 30px -5px #0005, inset 0 0 0 1px #ffffff20;
+  --window-height: min(100dvh, var(--visible-height, 100dvh));
   color-scheme: dark;
   position: fixed; inset: 0;
-  height: 100dvh; min-height: 0; overflow: hidden; color: var(--ink);
+  height: var(--window-height); min-height: 0; overflow: hidden; color: var(--ink);
   background: radial-gradient(ellipse at 50% 38%,#203236,#10191e 82%);
   grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr); overscroll-behavior: none
 }
@@ -99,14 +100,11 @@ canvas.turned { transform: rotate(90deg) }
   #tools button { min-height: 48px; width: 50px; font-size: 11px }
 }
 .live.immersive { grid-template-rows: minmax(0,1fr); background: var(--screen-color, #000) }
-/* A Home Screen icon can open below the status bar. The large viewport
-   then includes space the page cannot use. Only extend the page when iOS
-   exposes the cutout inside it. Clip neither the picture nor the toolbar. */
-.ios-home.immersive:not(.editing) { height: min(100dvh, var(--visible-height, 100dvh)) }
+/* A normal-flow background lets an installed app reach under the status
+   bar. The cutout inset says nothing about the visible bottom edge.
+   Keep the picture and the controls together inside the smaller window. */
 .ios-home.under-status.immersive:not(.editing) { position: relative; height: 100lvh }
-/* The visual viewport may retain its keyboard height after dismissal.
-   In the edge-to-edge window the dynamic viewport tracks the real bounds. */
-.ios-home.under-status.immersive:not(.editing) #workspace { align-self: start; height: 100%; max-height: 100dvh }
+.ios-home.under-status.immersive:not(.editing) #workspace { align-self: start; height: 100%; max-height: var(--window-height) }
 .immersive header, .immersive #tools, .immersive #stats { display: none }
 .immersive #workspace { padding: 0; grid-template: minmax(0,1fr)/minmax(0,1fr) }
 .immersive #viewport { padding: var(--top) var(--right) var(--bottom) var(--left) }

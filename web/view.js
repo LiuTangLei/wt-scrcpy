@@ -353,19 +353,29 @@ export function bindDialogs(onClose) {
 
   const installed = matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches || navigator.standalone
   const iPhone = /iPhone|iPod/.test(navigator.userAgent)
-  if (iPhone && installed) {
+  if (iPhone) {
     const body = document.body
-    body.classList.add('ios-home')
+    if (installed) body.classList.add('ios-home')
     const visible = window.visualViewport
     function measureWindow() {
-      if (visible?.scale !== 1) return
-      const top = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--top'))
-      body.classList.toggle('under-status', top > 0)
-      body.style.setProperty('--visible-height', Math.min(innerHeight, visible.height) + 'px')
+      if (document.hidden || visible?.scale !== 1) return
+      const height = Math.min(innerHeight, visible.height)
+      if (height <= 0) return
+      if (installed) {
+        const top = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--top'))
+        body.classList.toggle('under-status', top > 0)
+      }
+      body.style.setProperty('--visible-height', height + 'px')
     }
     measureWindow()
+    // WebKit can restore a Home Screen window or move its visual viewport
+    // after dismissal of the keyboard without a window resize.
+    $('display').addEventListener('focus', measureWindow)
+    document.addEventListener('visibilitychange', measureWindow)
+    window.addEventListener('pageshow', measureWindow)
     window.addEventListener('resize', measureWindow)
     visible?.addEventListener('resize', measureWindow)
+    visible?.addEventListener('scroll', measureWindow)
   }
   $('iosGameHelp').hidden = !iPhone
   $('install').hidden = installed || !iPhone
