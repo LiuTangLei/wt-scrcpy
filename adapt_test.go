@@ -214,10 +214,39 @@ func TestConfirmedFreezeCanRetireABlockedKey(t *testing.T) {
 	}
 }
 
+func TestLargeStartupFrameGetsARateCutBeforeLosingPixels(t *testing.T) {
+	r := newRateControl(profiles["detail"], 120)
+	var s motionSample
+	s.clock.longEdge.Store(2400)
+	for range 4 {
+		s.step(r, 20*time.Millisecond, 15, true)
+	}
+	// A large key frame blocks the lane. Frames still arrive on every
+	// report, and a rate-only update is enough to drain this burst.
+	for _, lag := range []int64{55, 65, 154} {
+		s.now += 90 * time.Millisecond
+		s.clock.latest.Store(s.now.Microseconds())
+		s.clock.frames.Add(6)
+		s.report.Mark = s.now.Microseconds() - lag*1000
+		s.report.Received += 2
+		s.report.Drawn += 2
+		s.report.Bytes += 12000
+		r.observe(s.now, &s.clock, s.report, true)
+	}
+	if r.target.bitrate > 3_000_000 || r.target.size != r.limit.size || !s.clock.flush.Load() {
+		t.Fatalf("did not give live bitrate control a chance: %+v", r.target)
+	}
+	for range 4 {
+		if _, resize := s.step(r, 20*time.Millisecond, 15, true); resize {
+			t.Fatal("resized after the path recovered")
+		}
+	}
+}
+
 func TestNativePixelsRecoverBeforePeakBitrate(t *testing.T) {
 	r := newRateControl(profiles["detail"], 120)
 	r.limit.size = 2400 // Actual display, below the preset ceiling.
-	r.target = profile{1024, 2_200_000}
+	r.target = profile{1024, 1_500_000}
 	var s motionSample
 	s.clock.longEdge.Store(1024)
 	s.step(r, 20*time.Millisecond, 15, true)
@@ -229,8 +258,8 @@ func TestNativePixelsRecoverBeforePeakBitrate(t *testing.T) {
 			t.Fatal("restarted capture for a small intermediate increase")
 		}
 	}
-	r.target.bitrate = 4_400_000
-	r.probeFrom, r.changed = 2_200_000, s.now-2*time.Second
+	r.target.bitrate = 2_915_000
+	r.probeFrom, r.changed = 1_500_000, s.now-2*time.Second
 	if _, resize := s.step(r, 20*time.Millisecond, 15, true); !resize || r.target.size != 1920 {
 		t.Fatalf("expected a single large recovery step: %+v", r.target)
 	}
@@ -238,18 +267,34 @@ func TestNativePixelsRecoverBeforePeakBitrate(t *testing.T) {
 		t.Fatal("size change restarted an already proven bitrate probe")
 	}
 	s.clock.longEdge.Store(1920)
-	r.target.bitrate = 5_200_000
+	r.target.bitrate = 4_400_000
 	for range 22 {
 		if changed, _ := s.step(r, 20*time.Millisecond, 15, true); changed {
 			t.Fatal("restarted capture to gain only 240 pixels")
 		}
 	}
-	r.target.bitrate = 6_000_000
+	r.target.bitrate = 4_500_000
 	if _, resize := s.step(r, 20*time.Millisecond, 15, false); resize {
 		t.Fatal("changed size under a finger")
 	}
-	if _, resize := s.step(r, 20*time.Millisecond, 15, true); !resize || r.target != (profile{2400, 6_000_000}) {
+	if _, resize := s.step(r, 20*time.Millisecond, 15, true); !resize || r.target != (profile{2400, 4_500_000}) {
 		t.Fatalf("full resolution should not require 30 Mbps: %+v", r.target)
+	}
+}
+
+func TestRecoveryBudgetFollowsDeliveredDisplay(t *testing.T) {
+	r := newRateControl(profiles["detail"], 120)
+	for _, sample := range []struct{ edge, current, rate, want int }{
+		{3200, 2560, 4_500_000, 2560},
+		{3200, 2560, 6_000_000, 3200},
+		{2400, 1920, 4_500_000, 2400},
+		{1600, 1280, 3_000_000, 1280},
+	} {
+		r.limit.size = sample.edge
+		r.target = profile{sample.current, sample.rate}
+		if size := r.recoverySize(); size != sample.want {
+			t.Fatalf("display %d at %d bps restored %d, want %d", sample.edge, sample.rate, size, sample.want)
+		}
 	}
 }
 

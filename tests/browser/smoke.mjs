@@ -145,7 +145,11 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
     const parse = JSON.parse
     JSON.parse = function(...args) {
       const message = parse.apply(this, args)
-      if (message?.type === 'pong') probe = message
+      if (message?.type === 'pong') {
+        const gap = message.id - probe?.id
+        if (gap >= 400 && gap < 800 && message.frames > probe.frames) self.motionProbe = true
+        probe = message
+      }
       return message
     }
     const draw = OffscreenCanvasRenderingContext2D.prototype.drawImage
@@ -698,6 +702,7 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
   if (delayTimers) {
     assert(await media.evaluate(() => self.delayedSample && self.streamLog.some(e => e[1] === 'stats')),
       'the first heartbeat waited for a delayed timer despite live video')
+    assert(await media.evaluate(() => self.motionProbe), 'moving video missed the intermediate heartbeat')
     // A 67 ms tap delivered after the hold timer must preserve zoom and pan.
     const zoomed = await loc('#display').boundingBox()
     await loc('#grip').evaluate(el => {

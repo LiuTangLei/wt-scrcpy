@@ -284,10 +284,14 @@ func (r *rateControl) recoverySize() int {
 	if r.tryLarger != 0 && r.target.bitrate < fullSizeRate {
 		return r.target.size
 	}
-	// A reduced picture can be bandwidth-limited indefinitely. Restore
-	// pixels in proportion to an established bitrate, leaving headroom
-	// relative to a reduction while frames were still arriving.
-	budget := int64(r.limit.size*r.limit.size) * int64(r.target.bitrate)
+	// Ultra covers many displays. On a stable path scale the full-size
+	// budget from 6 Mbps at 3200 to 4.5 Mbps at 2400. Keep at least
+	// 75% so the recovery threshold stays above the reduction threshold
+	// (two thirds). Do not accelerate a retry after encoder overload.
+	if r.limit.bitrate > fullSizeRate && r.tryLarger == 0 {
+		fullSizeRate = max(fullSizeRate*3/4, int(int64(fullSizeRate)*int64(size)/int64(profiles["detail"].size)))
+	}
+	budget := int64(size*size) * int64(r.target.bitrate)
 	for size > r.target.size {
 		step := r.tryLarger == 0 || size <= 640 || lowerSize(size) <= r.target.size
 		if step && size < 2*r.target.size && int64(size*size)*int64(fullSizeRate) <= budget {
@@ -580,6 +584,10 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 			ceiling = active
 		}
 		fullSizeRate := r.limit.initial().bitrate
+		// While pictures still arrive, give an actual low rate a chance
+		// before restarting the encoder. A confirmed freeze cannot wait.
+		lowRate := r.target.bitrate*2 <= fullSizeRate
+		persistent := r.slow >= 3 && span >= 250*time.Millisecond && !(r.flushed && settling)
 		resizeReason := "delivery"
 		if captureRate > 0 {
 			resizeReason = "capture"
@@ -588,7 +596,7 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 				r.tryLarger = now + 45*time.Second
 			}
 		} else if network && !oldQueue && !hold && next.bitrate*2 <= fullSizeRate &&
-			(stalled || !(r.flushed && settling) && r.slow >= 3 && span >= 250*time.Millisecond) {
+			(stalled || lowRate && persistent) {
 			// Match pixel area to the new budget in a single step. A codec's
 			// effective minimum rate can be well above the requested value.
 			budget := int64(ceiling) * int64(ceiling) * int64(next.bitrate)

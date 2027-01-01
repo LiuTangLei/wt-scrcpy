@@ -101,7 +101,7 @@ class Link {
         this.run?.arrive(stamp, now)
         // A stalled decoder can stop draws while QUIC is still delivering
         // pictures. Keep the control probe independent of decoder output.
-        if (!this.hidden && now >= this.sampleDue) this.sample()
+        if (!this.hidden && now >= this.probeDue) this.videoProbe(now)
       },
       drawn: stamp => {
         this.guard.draw(stamp)
@@ -111,7 +111,7 @@ class Link {
         // WebKit can keep decoding while worker timers are delayed. Use
         // that opportunity to check a held finger against the same clock.
         if (this.contacts.size && now - this.reportAt >= 75) this.feedback(now)
-        if (!this.hidden && now >= this.sampleDue) this.sample()
+        if (!this.hidden && now >= this.probeDue) this.videoProbe(now)
         this.run?.draw(now, stamp)
         if (this.target?.waiting) this.checkTarget(now)
         // A tiny color wash behind the phone fills the gutters. Sample the
@@ -350,7 +350,7 @@ class Link {
               captureQueueMs:msg.captureQueueMs,
               lastAdjustment:typeof msg.lastAdjustment === 'string' && Object.hasOwn(adjustmentLabels, msg.lastAdjustment)
                 ? msg.lastAdjustment : undefined}
-            this.limits.fps = sourceRate(this.source, msg)
+            this.sampleSource ??= msg
             this.source = msg
             this.history.probe(msg.id, this.lastPong, msg.clockUs, msg.deviceRTT)
             this.guard.probe(msg.frameUs, this.rtt)
@@ -456,7 +456,7 @@ class Link {
     this.history.reset()
     this.cadence.reset()
     this.limits = null
-    this.source = null
+    this.source = this.sampleSource = null
     this.rtt = this.browserRTT = this.deviceRTT = null
     this.send({type: 'ping', id: this.since})
   }
@@ -512,11 +512,16 @@ class Link {
     this.send({type: 'ping', id: Math.floor(time), hidden:this.hidden})
     this.reportAt = time
     this.report = setInterval(() => this.feedback(performance.now()), 50)
-    // Keep heartbeats flowing even if WebKit delays worker timers.
-    // An arrival or draw can take over the same sample after 100 ms of slack.
-    // Restart the timer from that sample so a resumed timer cannot double it.
+    // WebKit may suspend the worker just before its one-second tick.
+    // While video is moving, renew the control stream halfway through
+    // that interval. No extra timer or extra traffic on an idle screen.
+    this.videoProbe = now => {
+      if (now >= time + 1000) return this.sample()
+      this.probeDue = time + 1000
+      if (!this.guard.awaiting && now - time < 750) this.send({type:'ping', id:Math.floor(now)})
+    }
     const schedule = () => {
-      this.sampleDue = time + 1100
+      this.probeDue = time + 500
       this.tick = setTimeout(this.sample, 1000)
     }
     this.sample = () => {
@@ -524,6 +529,9 @@ class Link {
       const now = performance.now(), dt = (now - time) / 1000
       const p = this.player
       if (now - this.lastPong > 8500) return this.fail('控制连接超时', true)
+      // A mid-interval pong must not halve the capture FPS window.
+      if (this.limits) this.limits.fps = sourceRate(this.sampleSource, this.source)
+      this.sampleSource = this.source
       const stats = {
         rtt: this.rtt,
         browserRTT: this.browserRTT,
