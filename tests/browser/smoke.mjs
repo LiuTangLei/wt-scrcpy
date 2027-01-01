@@ -213,6 +213,18 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
     if (retract) await page.mouse.move(x, y, {steps:4})
     await page.mouse.up()
   }
+  async function expectKeys(expected) {
+    // Completing the local animation does not acknowledge the input
+    // stream. Observe the device without repeating any gesture.
+    const keys = () => read('events').match(/^key \d+$/gm) || []
+    const end = performance.now() + 900
+    let actual = keys()
+    while (actual.length < expected.length && performance.now() < end) {
+      await page.waitForTimeout(10)
+      actual = keys()
+    }
+    assert.deepEqual(actual, expected)
+  }
   const wait = fn => page.waitForFunction(fn)
   const color = i => page.waitForFunction(channel => {
     const c = document.querySelector('#display')
@@ -625,7 +637,8 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
     assert(rect.width >= 44 && rect.height >= 44)
     assert(rect.x >= 0 && rect.x + rect.width <= 390)
   }
-  assert.deepEqual(read('events').match(/key \d+/g), ['key 4', 'key 3', 'key 187'])
+  const navigationKeys = ['key 4', 'key 3', 'key 187']
+  await expectKeys(navigationKeys)
   // The viewport can change while Android keeps the same frame size.
   // Do not reinterpret a held portrait contact in landscape coordinates.
   const insets = values => page.evaluate(v => {
@@ -1041,10 +1054,10 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
   assert((await loc('#grip').boundingBox()).x < 5)
   await dragHandle(69, 0)
   await showControls()
+  await expectKeys([...navigationKeys, 'key 66','key 67','key 25','key 24','key 4'])
   assert(read('events').includes('paste ' + Buffer.from(draft).toString('hex')))
   assert.equal(read('events').match(/paste /g).length, checkLock ? 2 : 1)
   if (checkLock) assert(read('events').includes('paste ' + Buffer.from('previous draft').toString('hex')))
-  assert.deepEqual(read('events').match(/key \d+/g)?.slice(3), ['key 66','key 67','key 25','key 24','key 4'])
   assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).sort()),
     relay ? ['wt-scrcpy.remember','wt-scrcpy.view'] : ['wt-scrcpy.view'])
   if (relay) assert.equal(await page.evaluate(() => localStorage.getItem('wt-scrcpy.remember')), 'off')

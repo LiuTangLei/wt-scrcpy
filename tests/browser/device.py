@@ -142,7 +142,10 @@ def mirror(port, opts):
     data = b""
     with (root / "events").open("a", buffering=1) as log:
         print("start", codec, opts["max_fps"], opts["audio"], opts["max_size"], opts["video_bit_rate"], file=log)
-        while time.monotonic() - start < 60:
+        # The color smoke run includes a bounded 40-second recovery
+        # check in addition to the interaction and rotation sequence.
+        lifetime = 100 if clips else 60
+        while time.monotonic() - start < lifetime:
             if (root / "drop").exists():
                 (root / "drop").unlink()
                 return
