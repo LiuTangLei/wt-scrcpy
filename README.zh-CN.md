@@ -4,14 +4,14 @@
 
 用 iPhone 上的 Safari 或电脑上的浏览器操控 Android 手机。wt-scrcpy 用基于 [scrcpy 5.2](https://github.com/Genymobile/scrcpy/releases/tag/v5.2) 的[定制采集端](capture/scrcpy-5.2.patch)采集画面和可选的系统声音，经 WebTransport 传输。**家里没有公网 IP 也能用。** 可以让安卓手机自己连接中继，也可以把手机用 USB 接在一台常开的电脑上。
 
-[**按系统下载**](#下载) · [v0.5.0](https://github.com/LiuTangLei/wt-scrcpy/releases/tag/v0.5.0) · [安卓 APK](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/wt-scrcpy-v0.5.0-android.apk) · [签名证书指纹](SECURITY.md#android-release-identity) · [文件校验值](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/SHA256SUMS)
+[**按系统下载**](#下载) · [v0.5.1](https://github.com/LiuTangLei/wt-scrcpy/releases/tag/v0.5.1) · [安卓 APK](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.1/wt-scrcpy-v0.5.1-android.apk) · [签名证书指纹](SECURITY.md#android-release-identity) · [文件校验值](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.1/SHA256SUMS)
 
 每台中继同时服务一部手机、一位操作者。自动选择时优先硬件编解码，支持 H.265、AV1、H.264，最高可请求 120 FPS，支持 AAC、多点触控和手机沉浸模式。
 
 <p align="center">
-  <img src="docs/connect.zh-CN.png" width="31%" alt="选择画质、视频编码、帧率、声音和连接后全屏">
+  <img src="docs/connect.zh-CN.png" width="31%" alt="记住密钥并自动连接、选择画质、编码、帧率、声音和连接后全屏">
   <img src="docs/controls.zh-CN.png" width="31%" alt="全屏中的侧边手柄、实时状态和导航控制栏">
-  <img src="docs/sheet.zh-CN.png" width="31%" alt="设备控制、手柄位置、安全区和画面侧转">
+  <img src="docs/sheet.zh-CN.png" width="31%" alt="设备控制、贴边显示、安全区域、画面侧转和忘记密钥">
 </p>
 
 预览使用合成视频流，图中读数仅反映演示场景。[单手操作](docs/reach.zh-CN.png) · [局部放大](docs/zoom.zh-CN.png) · [桌面界面](docs/desktop.zh-CN.png) · [iPhone 全屏与手势](#让-iphone-全屏显示)
@@ -29,12 +29,12 @@ iPhone 只需浏览器。**已有 HTTPS 网站就能复用。** [部署自己的
 
 | 系统 | 下载 | 如何启动 |
 | --- | --- | --- |
-| Windows | [Intel / AMD x64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/wt-scrcpy-v0.5.0-windows-amd64.zip) · [ARM64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/wt-scrcpy-v0.5.0-windows-arm64.zip) | `Start.cmd` |
-| macOS | [Apple silicon](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/wt-scrcpy-v0.5.0-darwin-arm64.zip) · [Intel](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/wt-scrcpy-v0.5.0-darwin-amd64.zip) | `Start.command` |
-| Linux | [Intel / AMD x64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/wt-scrcpy-v0.5.0-linux-amd64.zip) · [ARM64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/wt-scrcpy-v0.5.0-linux-arm64.zip) | `./start.sh` |
-| Android 11+ | [APK · arm64-v8a / x86_64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/wt-scrcpy-v0.5.0-android.apk) | 被控手机安装 |
+| Windows | [Intel / AMD x64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.1/wt-scrcpy-v0.5.1-windows-amd64.zip) · [ARM64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.1/wt-scrcpy-v0.5.1-windows-arm64.zip) | `Start.cmd` |
+| macOS | [Apple silicon](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.1/wt-scrcpy-v0.5.1-darwin-arm64.zip) · [Intel](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.1/wt-scrcpy-v0.5.1-darwin-amd64.zip) | `Start.command` |
+| Linux | [Intel / AMD x64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.1/wt-scrcpy-v0.5.1-linux-amd64.zip) · [ARM64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.1/wt-scrcpy-v0.5.1-linux-arm64.zip) | `./start.sh` |
+| Android 11+ | [APK · arm64-v8a / x86_64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.1/wt-scrcpy-v0.5.1-android.apk) | 被控手机安装 |
 
-ZIP 按运行 wt-scrcpy 的电脑或服务器选。对照 [SHA256SUMS](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/SHA256SUMS) 核验文件。Windows 版未做代码签名，macOS 版未办理公证，也可以[从源码构建](#从源码构建)。APK 授权前请核对[签名证书指纹](SECURITY.md#android-release-identity)。USB 接入时无需安装 APK，想测触控、声音或流畅度时再装。
+ZIP 按运行 wt-scrcpy 的电脑或服务器选。对照 [SHA256SUMS](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.1/SHA256SUMS) 核验文件。Windows 版未做代码签名，macOS 版未办理公证，也可以[从源码构建](#从源码构建)。APK 授权前请核对[签名证书指纹](SECURITY.md#android-release-identity)。USB 接入时无需安装 APK，想测触控、声音或流畅度时再装。
 
 ## 在电脑上试用直连
 
@@ -87,7 +87,9 @@ Safari 打开启动窗口显示的 HTTPS 网页地址，粘贴 `access.key` 里�
 
 小屏触控设备默认选「流畅、自动帧率、连接后全屏」。在 Safari 菜单中点「共享」，选择「添加到主屏幕」。如果没看到，先点「查看更多」。开启「作为网页 App 打开」，点「添加」。从主屏幕图标启动，连接后就能用独立窗口操作。这样可以去掉 Safari 地址栏，iOS 仍可能保留系统状态栏和底部手势条。[Apple 图文说明](https://support.apple.com/zh-cn/guide/iphone/iphea86e5236/ios)
 
-在个人设备上经常使用时，可从常用的窗口连接，点**更多 → 快速连接**。支持的 HTTPS 域名可用通行密钥加密保存本机副本。清除数据或更换设备后需要原件。[如何移除本机副本](SECURITY.md#中文安全提示)。
+HTTPS 网页默认勾选**记住密钥并自动连接**。请在常用的浏览器或主屏幕 App 里连一次。看到手机画面后，密钥会加密保存在本机。下次从同一入口打开即可自动连接。Safari 与主屏幕 App 可能需要各连一次。请保留原始配置。
+
+共用设备请在连接前取消勾选。从**更多 → 忘记密钥**可删除本地副本，当前连接会保留。仅点「断开连接」会停在连接页，下次打开仍会自动连接。需要每次验证身份时，在支持的 HTTPS 域名上选择**更多 → 快速连接**并创建通行密钥。[密钥与安全](SECURITY.md#中文安全提示)
 
 轻点侧边手柄打开控制栏。手柄上的滑动只在松手时执行一次，画面内的手势直接交给 Android。
 
@@ -99,7 +101,11 @@ Safari 打开启动窗口显示的 HTTPS 网页地址，粘贴 `access.key` 里�
 | 滑回手柄 | 取消本次选择 |
 | 垂直拖动 | 移动手柄。可在「更多」中换到另一侧。 |
 
-默认按安全区等比显示，避开灵动岛和系统手势条。选择「更多 → 全屏范围 → 到边缘」会使用整个网页区域，系统界面可能遮住一部分内容。两种模式都保留完整画面比例。iPhone 锁定竖屏而 Android 播放横屏视频时，可开启「横竖不同时侧转画面」。它只改变浏览器中的显示和触点映射，关闭后立即恢复。横屏看竖屏手机时，如果左右留白够宽，按键和状态会分列两侧，避免挡住画面。
+全屏时，画面顶部对齐、左右居中，按安卓原始比例放大，直到宽度或高度占满可用区域。默认「贴边显示」会用满网页可用区域。从主屏幕启动时，应用会尝试把画面延伸到 iPhone 顶栏背后。若时间、灵动岛或底部手势条挡住了安卓内容，打开「更多 → 全屏范围 → 安全区域」。
+
+iOS 决定能否在系统图标后面显示网页。更新后请先完全退出主屏幕 App，再从图标启动。若旧图标仍然保留顶栏空白，可从 Safari 重新添加，确认新图标能连接后再移除旧图标。[网页无法强制隐藏状态栏](https://bugs.webkit.org/show_bug.cgi?id=317153#c2)。游戏时需要锁定当前 App，可开启[引导式访问](https://support.apple.com/zh-cn/111795)。
+
+iPhone 锁定竖屏而 Android 播放横屏视频时，可开启「横竖不同时侧转画面」。它只改变浏览器中的显示和触点映射，关闭后立即恢复。横屏看竖屏手机时，如果左右留白够宽，按键和状态会分列两侧，避免挡住画面。
 
 ## 操作
 

@@ -77,9 +77,10 @@ await run(prepare, async ({page,origin,token,read,errors,dir}) => {
   const old = [...path.peers.values()].at(-1)
   if (!device) {
     // The same access key in another tab must not evict this session.
+    await page.waitForFunction(() => !document.querySelector('#forgetLive').hidden)
     const rival = await page.context().newPage()
-    // Enter can arrive before the media worker is ready, especially on
-    // first load in WebKit. Delay the probe deterministically for this tab.
+    // Auto-connect can start before the worker is ready. Hold the codec
+    // probe until we cancel and explicitly retry the saved key.
     await rival.addInitScript(() => {
       const gate = new Promise(resolve => { window.proceed = resolve })
       const probe = VideoDecoder.isConfigSupported.bind(VideoDecoder)
@@ -89,13 +90,11 @@ await run(prepare, async ({page,origin,token,read,errors,dir}) => {
       }
     })
     await rival.goto(origin+'/?lang=en')
-    await rival.fill('#token', token)
-    await rival.press('#token', 'Enter')
-    assert(await rival.isVisible('#cancel'))
+    await rival.locator('#cancel').waitFor()
+    assert(await rival.isVisible('#rememberedKey'))
     assert.equal(await rival.inputValue('#token'), '')
     await rival.click('#cancel')
-    await rival.fill('#token', token)
-    await rival.click('#submit')
+    await rival.press('#submit', 'Enter')
     assert(await rival.isVisible('#cancel'))
     assert.equal(path.peers.size, 2)
     await rival.evaluate(() => window.proceed())

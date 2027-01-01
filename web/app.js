@@ -164,6 +164,35 @@ function updateWakeLock() {
 }
 document.addEventListener('visibilitychange', updateWakeLock)
 
+// iOS can paint its own solid strip above the page. Match that strip to
+// the remote top edge from the tiny backdrop, outside the decoder's loop.
+let tintTimer
+function matchStatusBar(on) {
+  clearTimeout(tintTimer)
+  const root = document.documentElement
+  root.style.removeProperty('--screen-color')
+  if (!on || !handset || !body.classList.contains('ios-home')) return
+  const ambient = $('ambient')
+  const swatch = document.createElement('canvas')
+  swatch.width = swatch.height = 1
+  const ctx = swatch.getContext('2d', {willReadFrequently:true})
+  if (!ctx) return
+  let previous
+  function sample() {
+    tintTimer = setTimeout(sample, 1000)
+    if (document.hidden || innerWidth > innerHeight) return
+    const turned = ambient.classList.contains('turned')
+    ctx.drawImage(ambient, 0, 0, turned ? 1 : ambient.width, turned ? ambient.height : 1, 0, 0, 1, 1)
+    const pixel = ctx.getImageData(0, 0, 1, 1).data
+    if (previous && pixel.every((v,i) => Math.abs(v - previous[i]) < 12)) return
+    previous = pixel
+    const color = 'rgb(' + pixel.slice(0, 3).join(',') + ')'
+    root.style.setProperty('--screen-color', color)
+    for (const [meta] of themes) meta.content = color
+  }
+  tintTimer = setTimeout(sample, 200)
+}
+
 function immersive(on) {
   reach(false)
   lens.close()
@@ -172,6 +201,7 @@ function immersive(on) {
   for (const [meta, initial] of themes) {
     meta.content = on ? '#000000' : body.classList.contains('live') ? '#10191e' : initial
   }
+  matchStatusBar(on)
   updateWakeLock()
   $('edge').hidden = !on
   handle.reset()
@@ -666,6 +696,7 @@ function connect({released, output, previous, offers, restored, began, restartin
     },
     firstFrame() {
       if (attempt !== session) return
+      if (!hasConnected) quick.connected?.()
       hasConnected = true
       rememberVideo()
       recovering(false)
@@ -709,6 +740,7 @@ function connect({released, output, previous, offers, restored, began, restartin
       release()
       heldAudio = output
       session = null
+      if (reason === '连接密钥不正确，请重新输入') quick.rejected?.()
       if (retryable && hasConnected && retries < 2) {
         scheduleRetry(wasStreaming)
       } else disconnect(reason)
@@ -780,7 +812,20 @@ form.addEventListener('submit', async event => {
   }
 })
 $('stopRetry').onclick = $('cancel').onclick = $('endFull').onclick = $('disconnect').onclick = () => disconnect()
-window.addEventListener('pagehide', () => disconnect())
+// Start once per visit. Cancelling or disconnecting leaves the form idle.
+// A hidden tab must not take the phone from an active foreground session.
+function autoConnect() {
+  if (document.hidden) {
+    document.addEventListener('visibilitychange', autoConnect, {once:true})
+  } else if (quick.automatic && !credentials && !unlocking && !$('submit').disabled) {
+    form.requestSubmit()
+  }
+}
+window.addEventListener('pagehide', event => {
+  document.removeEventListener('visibilitychange', autoConnect)
+  if (event.persisted && credentials && quick.automatic) window.addEventListener('pageshow', autoConnect, {once:true})
+  disconnect()
+})
 $('reveal').onclick = () => {
   const show = token.type === 'password'
   token.type = show ? 'text' : 'password'
@@ -932,7 +977,7 @@ $('runCheck').onclick = async () => {
   }
 }
 
-const worker = prepareMedia(canvas, (supported, codecs) => {
+const worker = prepareMedia(canvas, handset ? $('ambient') : null, (supported, codecs) => {
   for (const select of [$('codec'), $('tuneCodec')]) {
     for (const option of select.options) {
       if (option.value === 'auto' || codecs.includes(option.value)) continue
@@ -962,5 +1007,6 @@ if (worker) {
     })
     token.addEventListener('focus', prepareGateway)
     loadAccess.addEventListener('click', prepareGateway)
+    if (quick.automatic) autoConnect()
   }
 }

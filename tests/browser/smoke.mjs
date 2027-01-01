@@ -242,9 +242,11 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
   assert.equal(await loc('html').getAttribute('lang'), language === 'en' ? 'en' : 'zh-CN')
   const manifest = await page.evaluate(async () => (await fetch(document.querySelector('link[rel=manifest]').href)).json())
   assert.equal(manifest.start_url, '/?lang=' + language)
-  assert.equal(manifest.display, 'standalone')
+  assert.equal(manifest.display, 'fullscreen')
   assert.equal(await loc('#connect input[name=fps]:checked').inputValue(), '0')
   assert(await loc('#startFull').isChecked())
+  assert.equal(await loc('#remember').isVisible(), relay)
+  if (relay) await loc('#remember').uncheck()
   if (checkRestore) {
     // A cancelled request must not come back when the probe completes.
     await loc('#token').fill(token)
@@ -374,13 +376,16 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
   assert(!(await loc('#token').inputValue()), 'access key field was not cleared')
   await wait(() => window.analysis.matches >= 8)
   // Exercise a standalone window with insets even on headless desktop runners.
+  assert(await loc('[name=screen][value=edge]').isChecked())
   await page.evaluate(() => {
     document.body.style.setProperty('--top','59px')
     document.body.style.setProperty('--bottom','34px')
+    document.querySelector('[name=screen][value=safe]').click()
   })
+  assert(await loc('[name=screen][value=safe]').isChecked())
   await wait(() => {
     const r = document.querySelector('#display').getBoundingClientRect()
-    return r.top >= 58.9 && r.bottom <= innerHeight - 33.9
+    return r.top >= 58.9 && r.bottom <= innerHeight - 35.9 && Math.abs(r.width * 2 - r.height) < 1
   })
   // The fake safe-area change triggers a ResizeObserver that releases
   // contacts. Finish that layout before starting a fresh gesture.
@@ -952,10 +957,13 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
   await tap('[data-key=VolumeDown]')
   await tap('[data-key=VolumeUp]')
   await tap('[name=side][value=left]')
-  await tap('[name=fit][value=edge]')
+  await tap('[name=screen][value=edge]')
   await tap('#turn')
   await tap('#moreDialog .close')
-  await wait(() => document.querySelector('#display').getBoundingClientRect().width >= innerWidth - .1)
+  await wait(() => {
+    const rect = document.querySelector('#display').getBoundingClientRect()
+    return rect.width >= innerWidth - .1 && Math.abs(rect.top) < 1 && Math.abs(rect.width * 2 - rect.height) < 1
+  })
   assert((await loc('#grip').boundingBox()).x < 5)
   await dragHandle(69, 0)
   await showControls()
@@ -963,15 +971,17 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
   assert.equal(read('events').match(/paste /g).length, checkLock ? 2 : 1)
   if (checkLock) assert(read('events').includes('paste ' + Buffer.from('previous draft').toString('hex')))
   assert.deepEqual(read('events').match(/key \d+/g)?.slice(3), ['key 66','key 67','key 25','key 24','key 4'])
-  assert.deepEqual(await page.evaluate(() => Object.keys(localStorage)), ['wt-scrcpy.view'])
+  assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).sort()),
+    relay ? ['wt-scrcpy.remember','wt-scrcpy.view'] : ['wt-scrcpy.view'])
+  if (relay) assert.equal(await page.evaluate(() => localStorage.getItem('wt-scrcpy.remember')), 'off')
   const prefs = JSON.parse(await page.evaluate(() => localStorage.getItem('wt-scrcpy.view')))
-  assert.deepEqual(Object.keys(prefs).sort(), ['codec','fit','fps','quality','side','startFull','turn','y'])
+  assert.deepEqual(Object.keys(prefs).sort(), ['codec','fps','quality','screen','side','startFull','turn','y'])
   assert.equal(prefs.codec, codec)
   assert.equal(prefs.quality, 'fast')
   assert.equal(prefs.fps, 0)
   assert.equal(prefs.startFull, true)
   assert.equal(prefs.side, 'left')
-  assert.equal(prefs.fit, 'edge')
+  assert.equal(prefs.screen, 'edge')
   assert.equal(prefs.turn, true)
   await tap('#moreButton')
   await tap('#tuneButton')
@@ -1056,7 +1066,7 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
     await wait(() => document.querySelector('#display.turned')?.width === 320)
     assert.equal(read('events').match(/surface-reset/g)?.length, 1)
     const b = await loc('#display').boundingBox()
-    assert(Math.abs(b.width * 2 - b.height) < 1)
+    assert(Math.abs(b.width - 390) < 1 && Math.abs(b.width * 2 - b.height) < 1)
     await page.touchscreen.tap(b.x+b.width*.25, b.y+b.height*.75)
     // The idle screen is already blue. Wait for this tap to reach the
     // remote fixture before forcing a transport failure on its next read.
@@ -1135,6 +1145,8 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
   await loc('#connect').waitFor()
   await wait(() => document.getElementById('display').width === 1 && document.getElementById('display').height === 1)
   await page.reload()
+  assert(await loc('#token').isVisible())
+  assert(!await loc('#remember').isChecked())
   assert(await loc('[name=side][value=left]').isChecked())
   assert(await loc('#turn').isChecked())
   assert.equal(await loc('#connect [name=quality]:checked').inputValue(), 'balanced')

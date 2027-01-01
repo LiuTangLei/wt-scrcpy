@@ -26,7 +26,7 @@ export function readView(handset) {
     codec: Object.keys(names).includes(stored?.codec) ? stored.codec : 'auto',
     startFull: typeof stored?.startFull === 'boolean' ? stored.startFull : handset,
     side: stored?.side === 'left' ? 'left' : 'right',
-    fit: stored?.fit === 'edge' ? 'edge' : 'safe',
+    screen: stored?.screen === 'safe' ? 'safe' : 'edge',
     turn: stored?.turn === true,
     y: Number.isFinite(stored?.y) ? clamp(stored.y) : .62,
   }
@@ -50,7 +50,7 @@ export function bindHandle({view, toggle, navigate, refit, hold}) {
   }
   function apply(save = true) {
     edge.dataset.side = view.side
-    document.body.classList.toggle('edge-fit', view.fit === 'edge')
+    document.body.classList.toggle('edge-fit', view.screen === 'edge')
     position(view.y)
     if (!save) return
     saveView(view)

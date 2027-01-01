@@ -45,6 +45,7 @@ await run(colors, async ({page,origin,read,token,errors}) => {
   assert.equal(await page.textContent('#passkeyAction'),'Verify and save')
   await page.tap('#passkeyAction')
   await page.locator('#passkeyDialog').waitFor({state:'hidden'})
+  assert.equal(await page.evaluate(() => localStorage.getItem('wt-scrcpy.remember')), 'off')
   const record = await page.evaluate(key => localStorage.getItem(key),storage)
   assert(record && !record.includes(token) && !record.includes(btoa(token)))
   const {credentials} = await cdp.send('WebAuthn.getCredentials',{authenticatorId})

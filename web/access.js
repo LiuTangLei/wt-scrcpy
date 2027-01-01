@@ -2,6 +2,7 @@ import { t } from './locale.js'
 
 const $ = id => document.getElementById(id)
 const storage = 'wt-scrcpy.unlock'
+const automatic = 'wt-scrcpy.remember'
 const bytes = size => crypto.getRandomValues(new Uint8Array(size))
 const encode = data => btoa(String.fromCharCode(...new Uint8Array(data)))
 const decode = text => Uint8Array.from(atob(text), c => c.charCodeAt(0))
@@ -20,6 +21,51 @@ async function cipher(raw, usage) {
 
 function parameters(iv) {
   return {name:'AES-GCM', iv, additionalData:utf8.encode('wt-scrcpy\0' + location.origin)}
+}
+
+// Keep only the sealed text in localStorage. A non-extractable key in
+// IndexedDB allows this origin to reconnect without a verification prompt.
+// Never use this key for a copy protected by a passkey.
+function browserKey(mode, request) {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open('wt-scrcpy', 1)
+    open.onupgradeneeded = () => open.result.createObjectStore('keys')
+    open.onerror = open.onblocked = () => reject(new Error())
+    open.onsuccess = () => {
+      const db = open.result
+      try {
+        const tx = db.transaction('keys', mode)
+        const op = request(tx.objectStore('keys'))
+        tx.oncomplete = () => resolve(op.result)
+        tx.onabort = () => reject(tx.error)
+      } catch (error) {
+        reject(error)
+      } finally {
+        db.close()
+      }
+    }
+  })
+}
+
+async function seal(key, text) {
+  const iv = bytes(12), clear = utf8.encode(text)
+  try {
+    const sealed = await crypto.subtle.encrypt(parameters(iv), key, clear)
+    return {iv:encode(iv), sealed:encode(sealed)}
+  } finally {
+    clear.fill(0)
+  }
+}
+
+async function unseal(key, record, name) {
+  const {iv, sealed} = JSON.parse(record)
+  const clear = new Uint8Array(await crypto.subtle.decrypt(parameters(decode(iv)), key, decode(sealed)))
+  try {
+    if (record !== localStorage.getItem(name)) throw new Error()
+    return new TextDecoder().decode(clear)
+  } finally {
+    clear.fill(0)
+  }
 }
 
 async function evaluate(id, salt, signal) {
@@ -49,15 +95,9 @@ async function register(signal) {
 
 async function unlock(record, signal) {
   if (!record || record.length > 2500) throw new Error()
-  const {id, salt, iv, sealed} = JSON.parse(record)
+  const {id, salt} = JSON.parse(record)
   const key = await cipher(await evaluate(id, salt, signal), 'decrypt')
-  const clear = new Uint8Array(await crypto.subtle.decrypt(parameters(decode(iv)), key, decode(sealed)))
-  try {
-    if (record !== localStorage.getItem(storage)) throw new Error()
-    return new TextDecoder().decode(clear)
-  } finally {
-    clear.fill(0)
-  }
+  return unseal(key, record, storage)
 }
 
 function desktop() {
@@ -102,24 +142,95 @@ export function bindAccess({currentKey, clearInput, notify}) {
   if (document.documentElement.hasAttribute('data-desktop')) return desktop()
   const popup = $('passkeyDialog'), action = $('passkeyAction'), hint = $('passkeyHint')
   const manage = $('passkeySettings'), quick = $('quickKey'), toggle = $('switchKey')
-  let supported = false, pending, operation
-  function saved() {
-    try { return localStorage.getItem(storage) } catch { return null }
+  const remember = $('remember'), remembered = $('rememberedKey')
+  let supported = false, pending, operation, used
+  let canRemember = false
+  try {
+    canRemember = location.protocol === 'https:' && !!window.indexedDB && !!window.localStorage
+  } catch { /* Site storage may be disabled. */ }
+  function saved(name = storage) {
+    try { return localStorage.getItem(name) } catch { return null }
   }
+  function copy() {
+    const value = canRemember && !saved() && saved(automatic)
+    return value && value !== 'off' ? value : null
+  }
+  $('rememberGuide').hidden = !canRemember
   function choose(use) {
     const stored = Boolean(saved())
     const active = stored && use
+    const auto = !!copy()
+    remembered.hidden = $('forgetLive').hidden = !auto
+    $('rememberRow').hidden = stored || auto || !canRemember
+    remember.checked = canRemember && saved(automatic) !== 'off'
     toggle.hidden = !stored
     toggle.textContent = t(active ? '改用密钥' : '使用通行密钥')
-    $('token').required = !active
-    $('manualKey').hidden = active
+    $('token').required = !active && !auto
+    $('manualKey').hidden = active || auto
     quick.hidden = !active
-    $('keyLabel').htmlFor = active ? 'quickKey' : 'token'
-    $('keyLabel').textContent = t(active ? '快速连接' : '连接密钥')
-    $('privacy').textContent = t(stored ? '此浏览器已保存密钥的加密副本' : '传输已加密，密钥仅用于本次连接')
+    if (auto) $('keyLabel').removeAttribute('for')
+    else $('keyLabel').htmlFor = active ? 'quickKey' : 'token'
+    $('keyLabel').textContent = t(active ? '快速连接' : auto ? '自动连接' : '连接密钥')
+    $('privacy').textContent = t(auto ? '断开后，下次打开仍会自动连接' : stored ? '此浏览器已保存密钥的加密副本' :
+      remember.checked ? '仅在个人设备上开启自动连接' : '传输已加密，密钥仅用于本次连接')
     if (!document.body.classList.contains('busy')) $('submit').querySelector('span').textContent = t(active ? '验证并连接' : '连接设备')
     manage.hidden = !stored && !supported
     $('passkeyState').textContent = t(stored ? '管理' : '设置')
+  }
+  // Delete the ciphertext synchronously. A slow IndexedDB cleanup must
+  // never resurrect a forgotten key on a subsequent launch.
+  function forget(off) {
+    if (off) localStorage.setItem(automatic, 'off')
+    else localStorage.removeItem(automatic)
+    browserKey('readwrite', store => store.delete('auto')).catch(() => {})
+    choose(true)
+  }
+  function forgetError() {
+    const message = '无法忘记密钥，请清除此网站的数据。'
+    if (currentKey()) notify(message)
+    else {
+      $('error').textContent = t(message)
+      $('error').hidden = false
+    }
+  }
+  $('forgetKey').onclick = $('forgetLive').onclick = () => {
+    $('moreDialog').close()
+    try {
+      clearInput()
+      forget(true)
+      if (currentKey()) notify('已忘记密钥，本次连接仍有效')
+    } catch { forgetError() }
+  }
+  remember.onchange = () => {
+    try {
+      if (remember.checked) localStorage.removeItem(automatic)
+      else localStorage.setItem(automatic, 'off')
+    } catch { canRemember = false }
+    choose(true)
+  }
+  window.addEventListener('storage', event => {
+    if (event.key && ![automatic, storage].includes(event.key)) return
+    if (!$('token').value && !document.body.classList.contains('busy')) choose(true)
+  })
+  async function connected() {
+    if ($('rememberRow').hidden || !remember.checked || saved() || saved(automatic)) return
+    const secret = currentKey()
+    if (!secret) return
+    try {
+      const key = await crypto.subtle.generateKey({name:'AES-GCM', length:256}, false, ['encrypt','decrypt'])
+      const record = await seal(key, secret)
+      if (secret !== currentKey() || saved() || saved(automatic)) return
+      await browserKey('readwrite', store => store.put(key, 'auto'))
+      if (secret !== currentKey() || saved() || saved(automatic)) return
+      localStorage.setItem(automatic, JSON.stringify(record))
+      choose(true)
+    } catch {
+      if (secret === currentKey()) notify('此浏览器无法保存密钥，下次请手动连接')
+    }
+  }
+  function rejected() {
+    if (!used || used !== copy()) return
+    try { forget(false) } catch { forgetError() }
   }
   function show() {
     $('moreDialog').close()
@@ -156,11 +267,11 @@ export function bindAccess({currentKey, clearInput, notify}) {
             }
           }
           const key = await cipher(raw, 'encrypt')
-          const iv = bytes(12)
           if (!currentKey() || signal.aborted) return
-          const sealed = await crypto.subtle.encrypt(parameters(iv), key, utf8.encode(currentKey()))
+          const record = await seal(key, currentKey())
           if (!popup.open || !currentKey() || signal.aborted || saved()) return
-          localStorage.setItem(storage, JSON.stringify({...pending, iv:encode(iv), sealed:encode(sealed)}))
+          if (copy()) forget(true)
+          localStorage.setItem(storage, JSON.stringify({...pending, ...record}))
         }
         popup.close()
         choose(true)
@@ -195,11 +306,30 @@ export function bindAccess({currentKey, clearInput, notify}) {
   }
   choose(true)
   return {
-    get active() { return !quick.hidden },
+    connected, rejected,
+    get automatic() { return !remembered.hidden },
+    get active() { return !quick.hidden || !remembered.hidden },
     get submit() { return quick.hidden ? '连接设备' : '验证并连接' },
-    waiting: '请用通行密钥验证',
-    failure: error => error.name === 'NotAllowedError' ? '未完成验证。' : '未能解锁。可以重试或改用连接密钥。',
-    unlock: signal => unlock(saved(), signal),
-    reset: () => choose(true),
+    get waiting() { return remembered.hidden ? '请用通行密钥验证' : '正在自动连接' },
+    failure(error) {
+      if (!remembered.hidden) {
+        rejected()
+        return '无法读取已保存的密钥，请重新输入'
+      }
+      return error.name === 'NotAllowedError' ? '未完成验证。' : '未能解锁。可以重试或改用连接密钥。'
+    },
+    async unlock(signal) {
+      if (remembered.hidden) return unlock(saved(), signal)
+      used = copy()
+      if (!used || used.length > 1024) throw new Error()
+      const key = await browserKey('readonly', store => store.get('auto'))
+      signal.throwIfAborted()
+      if (!key || used !== copy()) throw new Error()
+      return unseal(key, used, automatic)
+    },
+    reset() {
+      used = null
+      choose(true)
+    },
   }
 }

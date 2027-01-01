@@ -9,6 +9,7 @@ await run(colors, async ({page,origin,read,token,startDevice,errors}) => {
   page.on('request', r => { if (r.url() === origin+'/config') lookups++ })
   await page.goto(origin+'/?lang=en')
   await page.locator('#loadAccess').waitFor()
+  await page.uncheck('#remember')
   await page.selectOption('#codec','h264')
   const wait = async () => {
     await page.fill('#token', token)

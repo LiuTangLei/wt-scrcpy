@@ -1,5 +1,5 @@
 html:has(.live) { overflow: hidden; background: #10191e; overscroll-behavior: none }
-html:has(.immersive) { background: #000 }
+html:has(.immersive) { background: var(--screen-color, #000) }
 .live {
   --ink: #f2f6f7;
   --muted: #bac8cc;
@@ -37,8 +37,10 @@ html:has(.immersive) { background: #000 }
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none
 }
 #viewport { position: relative; min-height: 0; min-width: 0; display: grid; place-items: center; grid-template: minmax(0,1fr)/minmax(0,1fr); overflow: clip; touch-action: none }
-canvas { display: block; background: #000; box-shadow: 0 0 0 1px #01080c,0 0 0 2px #455457; outline: 0; border-radius: 6px; touch-action: none; cursor: crosshair; -webkit-tap-highlight-color: transparent }
+#display { display: block; position: relative; background: #000; box-shadow: 0 0 0 1px #01080c,0 0 0 2px #455457; outline: 0; border-radius: 6px; touch-action: none; cursor: crosshair; -webkit-tap-highlight-color: transparent }
 canvas.turned { transform: rotate(90deg) }
+#ambient { display: none; pointer-events: none; position: absolute; left: 50%; top: 50%; translate: -50% -50%; opacity: .55 }
+.immersive:not(.editing,.reach) #ambient { display: block }
 #tools {
   justify-self: end; align-self: center; display: flex; flex-direction: column; gap: 3px; align-items: center;
   padding: 6px; border-radius: 24px; background: #233137; box-shadow: var(--shadow);
@@ -96,12 +98,21 @@ canvas.turned { transform: rotate(90deg) }
   #tools hr { display: none }
   #tools button { min-height: 48px; width: 50px; font-size: 11px }
 }
-.live.immersive { grid-template-rows: minmax(0,1fr); background: #000 }
+.live.immersive { grid-template-rows: minmax(0,1fr); background: var(--screen-color, #000) }
+/* On iPhone a fixed layer can end one status bar short even when the
+   installed app can draw into the larger viewport. Keep the video in
+   normal flow and let the text editor use its keyboard-sized viewport. */
+.ios-home.immersive:not(.editing) { position: relative; height: 100lvh }
 .immersive header, .immersive #tools, .immersive #stats { display: none }
 .immersive #workspace { padding: 0; grid-template: minmax(0,1fr)/minmax(0,1fr) }
 .immersive #viewport { padding: var(--top) var(--right) var(--bottom) var(--left) }
-.immersive.edge-fit #viewport { padding: 0 }
-.immersive canvas { border-radius: 0; box-shadow: none }
+/* Keep the Android swipe origin above the system gesture even when the
+   browser reports a zero or collapsed bottom inset. */
+@media (pointer: coarse) {
+  .immersive:not(.editing,.reach) #viewport { padding-bottom: max(var(--bottom), 36px) }
+}
+.immersive.edge-fit:not(.editing,.reach) #viewport { padding: 0 }
+.immersive #display { border-radius: 0; box-shadow: none }
 .immersive.controls-open #tools, .immersive.controls-open #stats {
   display: flex; position: absolute; background: var(--glass); box-shadow: var(--shadow); z-index: 3; animation: reveal .16s ease-out
 }
@@ -183,6 +194,10 @@ canvas.turned { transform: rotate(90deg) }
   opacity: .62; transition: width .16s, color .16s, opacity .18s
 }
 #grip svg { width: 12px; height: 17px }
+.immersive:not(.controls-open) #edge:not(.dragging):has(#hint[hidden]) #grip:not(:focus-visible) span {
+  width: 5px; height: 39px; background: #fffc; border-color: #0004; overflow: hidden
+}
+.immersive:not(.controls-open) #edge:not(.dragging):has(#hint[hidden]) #grip:not(:focus-visible) svg { visibility: hidden }
 #edge[data-side=left] #grip span { transform: rotate(180deg) }
 #edge[data-side=left] #grip { justify-content: start; padding-left: 4px }
 .dragging #grip span, .controls-open #grip span, #grip:focus-visible span, #edge:has(#hint:not([hidden])) #grip span {
@@ -396,8 +411,9 @@ body:not(.recovering) .stream-pause, .recovering :is(#moreSummary, #tuneLive) { 
   #tune p { margin: 0; font-size: 12px; grid-column: 1/-1 }
 }
 
-#passkeySettings { width: 100%; justify-content: space-between; min-height: 46px; font-size: 14px; margin-top: 8px; border-top: 1px solid #ffffff17 }
+#passkeySettings, #forgetLive { width: 100%; justify-content: space-between; min-height: 46px; font-size: 14px; margin-top: 8px; border-top: 1px solid #ffffff17 }
 #passkeyState { color: var(--mint); font-size: 13px }
+#forgetLive span { color: var(--muted); font-size: 13px }
 .live #passkeyError { color: #ffb6a8 }
 .live #passkeyAction:not(.remove) { background: var(--mint); color: #0a3430 }
 #reachButton, #lensButton, #lens { display: none }

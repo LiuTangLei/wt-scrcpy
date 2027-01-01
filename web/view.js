@@ -110,20 +110,32 @@ export function layoutDisplay(canvas, picture) {
   pan.hidden = zoom.hidden || zoom.getAttribute('aria-pressed') !== 'true'
   const reach = document.body.classList.contains('reach')
   const scale = reach ? Math.min(width * .76 / w, height * .65 / h) : pan.hidden ? fit * lens.scale : width / w
-  const offset = (height - h * scale) * (Number(pan.value) / 1000 - .5)
+  // Keep one scale on both axes, including local rotation. The background
+  // occupies the unused space but never changes the touch rectangle.
+  const shownWidth = w * scale
+  const shownHeight = h * scale
+  const ambient = $('ambient')
+  ambient.classList.toggle('turned', turn)
+  ambient.style.width = (turn ? area.clientHeight : area.clientWidth) + 'px'
+  ambient.style.height = (turn ? area.clientWidth : area.clientHeight) + 'px'
+  const offset = (height - shownHeight) * (Number(pan.value) / 1000 - .5)
   if (lens.scale > 1) {
-    layoutLens(canvas, width, height, w * scale, h * scale)
+    layoutLens(canvas, width, height, shownWidth, shownHeight)
   } else if (reach) {
     const side = $('edge').dataset.side === 'left' ? -1 : 1
     // Leave the handle entirely in the gutter for one-handed use.
-    const x = Math.max(0, (width - w * scale) / 2 - 44)
-    const y = Math.max(0, (height - h * scale) / 2 - 8)
+    const x = Math.max(0, (width - shownWidth) / 2 - 44)
+    const y = Math.max(0, (height - shownHeight) / 2 - 8)
     canvas.style.translate = side * x + 'px ' + y + 'px'
+  } else if (document.body.matches('.immersive:not(.editing)')) {
+    // The grid centers the rotated and unrotated canvas alike. Move its
+    // visible top edge to the start of the usable viewport.
+    canvas.style.translate = '0 ' + (shownHeight - height) / 2 + 'px'
   } else canvas.style.translate = pan.hidden ? '' : '0 ' + offset + 'px'
   canvas.classList.toggle('turned', turn)
-  canvas.style.width = Math.max(1, picture.width * scale) + 'px'
-  canvas.style.height = Math.max(1, picture.height * scale) + 'px'
-  const gutter = (width - w * scale) / 2
+  canvas.style.width = Math.max(1, turn ? shownHeight : shownWidth) + 'px'
+  canvas.style.height = Math.max(1, turn ? shownWidth : shownHeight) + 'px'
+  const gutter = (width - shownWidth) / 2
   $('tools').style.setProperty('--offset', Math.min(0, 12 - gutter) + 'px')
   // In edge-to-edge mode a cutout can still occupy part of a gutter.
   const inset = side => parseFloat(css.getPropertyValue('--' + side)) || 0
@@ -339,8 +351,11 @@ export function bindDialogs(onClose) {
     more.style.removeProperty('translate')
   }
 
-  const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone
-  $('install').hidden = installed || !/iPhone|iPod/.test(navigator.userAgent)
+  const installed = matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches || navigator.standalone
+  const iPhone = /iPhone|iPod/.test(navigator.userAgent)
+  document.body.classList.toggle('ios-home', !!(iPhone && installed))
+  $('iosGameHelp').hidden = !iPhone
+  $('install').hidden = installed || !iPhone
   $('installGuide').hidden = Boolean(installed)
   if (!$('install').hidden && navigator.standalone === false) {
     // Keep PNG encoding out of the first paint and out of the remote session.

@@ -125,6 +125,7 @@ tests/browser/motion.mjs
 tests/browser/package-lock.json
 tests/browser/package.json
 tests/browser/passkey.mjs
+tests/browser/remember.mjs
 tests/browser/sequence.mjs
 tests/browser/smoke.mjs
 tests/gateway.test.mjs

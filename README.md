@@ -4,14 +4,14 @@
 
 Control your Android phone from Safari or Chrome. A [modified capture server](capture/scrcpy-5.2.patch) based on [scrcpy 5.2](https://github.com/Genymobile/scrcpy/releases/tag/v5.2) captures the screen and optional device audio. WebTransport carries media and input. **No public IP at home is required.** Have the phone connect to your relay on its own, or connect over USB to an always-on computer.
 
-[**Choose a download**](#downloads) · [v0.5.0](https://github.com/LiuTangLei/wt-scrcpy/releases/tag/v0.5.0) · [Android APK](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/wt-scrcpy-v0.5.0-android.apk) · [APK signer](SECURITY.md#android-release-identity) · [Checksums](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/SHA256SUMS)
+[**Choose a download**](#downloads) · [v0.5.1](https://github.com/LiuTangLei/wt-scrcpy/releases/tag/v0.5.1) · [Android APK](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.1/wt-scrcpy-v0.5.1-android.apk) · [APK signer](SECURITY.md#android-release-identity) · [Checksums](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.1/SHA256SUMS)
 
 Each relay handles one Android phone and one operator at a time. Automatic mode prefers hardware codecs. H.265, AV1 and H.264, capture limits up to 120 FPS, AAC playback, multi-touch and an immersive phone interface are supported.
 
 <p align="center">
-  <img src="docs/connect.png" width="31%" alt="Select quality, codec, FPS, audio and full screen">
+  <img src="docs/connect.png" width="31%" alt="Choose automatic connection, quality, codec, FPS, audio and full screen">
   <img src="docs/controls.png" width="31%" alt="Full-screen view with the handle, live counters and navigation controls">
-  <img src="docs/sheet.png" width="31%" alt="Device controls, handle position, safe area and local rotation">
+  <img src="docs/sheet.png" width="31%" alt="Choose edge-to-edge or safe area, rotate the picture or forget a saved key">
 </p>
 
 The mobile preview uses a synthetic video stream. Its counters reflect the demo. [One hand](docs/reach.png) · [Local zoom](docs/zoom.png) · [Desktop view](docs/desktop.png) · [iPhone setup and gestures](#full-screen-on-iphone)
@@ -29,12 +29,12 @@ The iPhone needs only a browser. **Keep your existing HTTPS site.** [Set up a re
 
 | System | Download | Start |
 | --- | --- | --- |
-| Windows | [Intel / AMD x64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/wt-scrcpy-v0.5.0-windows-amd64.zip) · [ARM64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/wt-scrcpy-v0.5.0-windows-arm64.zip) | `Start.cmd` |
-| macOS | [Apple silicon](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/wt-scrcpy-v0.5.0-darwin-arm64.zip) · [Intel](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/wt-scrcpy-v0.5.0-darwin-amd64.zip) | `Start.command` |
-| Linux | [Intel / AMD x64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/wt-scrcpy-v0.5.0-linux-amd64.zip) · [ARM64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/wt-scrcpy-v0.5.0-linux-arm64.zip) | `./start.sh` |
-| Android 11+ | [APK · arm64-v8a / x86_64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/wt-scrcpy-v0.5.0-android.apk) | Install on the phone being controlled |
+| Windows | [Intel / AMD x64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.1/wt-scrcpy-v0.5.1-windows-amd64.zip) · [ARM64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.1/wt-scrcpy-v0.5.1-windows-arm64.zip) | `Start.cmd` |
+| macOS | [Apple silicon](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.1/wt-scrcpy-v0.5.1-darwin-arm64.zip) · [Intel](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.1/wt-scrcpy-v0.5.1-darwin-amd64.zip) | `Start.command` |
+| Linux | [Intel / AMD x64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.1/wt-scrcpy-v0.5.1-linux-amd64.zip) · [ARM64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.1/wt-scrcpy-v0.5.1-linux-arm64.zip) | `./start.sh` |
+| Android 11+ | [APK · arm64-v8a / x86_64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.1/wt-scrcpy-v0.5.1-android.apk) | Install on the phone being controlled |
 
-Download the ZIP matching the computer or server running wt-scrcpy. Compare the SHA-256 with [SHA256SUMS](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/SHA256SUMS). Windows builds are unsigned and macOS builds are unnotarized. You can [build from source](#build-from-source). Verify the [APK signer](SECURITY.md#android-release-identity) before granting access. The APK is optional for USB, where it provides touch, sound and motion tests.
+Download the ZIP matching the computer or server running wt-scrcpy. Compare the SHA-256 with [SHA256SUMS](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.1/SHA256SUMS). Windows builds are unsigned and macOS builds are unnotarized. You can [build from source](#build-from-source). Verify the [APK signer](SECURITY.md#android-release-identity) before granting access. The APK is optional for USB, where it provides touch, sound and motion tests.
 
 ## Try a direct connection on a computer
 
@@ -87,7 +87,9 @@ Open the displayed HTTPS site in Safari and paste the key from `access.key`. Res
 
 Small touchscreens default to Fast, automatic FPS and full screen. In Safari, tap **Share**. Expand the list if needed and choose **Add to Home Screen**. Enable **Open as Web App**, tap **Add**, then launch from the Home Screen and connect. This removes Safari’s address bar. iOS may keep its status bar and home indicator visible. [Apple's illustrated instructions](https://support.apple.com/guide/iphone/iphea86e5236/ios)
 
-For repeat visits on a personal device, connect from your preferred window and open **More → Quick connect**. On supported HTTPS domains this uses a passkey to encrypt a local copy of the browser key. Keep the original file for use after a storage reset or a device change. [How to remove a saved key](SECURITY.md#saving-a-key-on-a-personal-device).
+On HTTPS, **Remember key and auto-connect** starts checked. Connect once in the browser or Home Screen app you plan to use. After the first picture, the browser saves an encrypted copy and connects automatically on the next visit. Safari and the Home Screen app may need separate first connections. Keep the original setup file.
+
+On shared devices, uncheck this option before connecting. **More → Forget key** removes the local copy and leaves the current session running. Disconnect alone leaves you on the connection page and keeps the copy for next time. To require verification on every visit, set up a passkey in **More → Quick connect** on a supported HTTPS domain. [Key storage and removal](SECURITY.md#saving-a-key-on-a-personal-device).
 
 Tap the handle for controls. Start a swipe on the handle and release to navigate. Gestures that start on the picture go directly to Android.
 
@@ -100,7 +102,11 @@ Tap the handle for controls. Start a swipe on the handle and release to navigate
 | Hold | One-handed mode in portrait, local zoom in landscape |
 | Drag vertically | Move the handle. Use **More** to switch sides. |
 
-The default safe area leaves room for the camera cutout and home indicator. **More → Full screen → To edges** uses all available space, including areas that system overlays can obscure. Both modes preserve the original aspect ratio. If portrait lock makes a landscape video too small, enable **Turn video to match screen**. This turns the local image and maps touches back to Android without rotating the phone. When a portrait video leaves enough room in landscape, the controls and status move into the empty margins.
+Full screen places the picture at the top center and scales it uniformly until it reaches the available width or height. **To edges** is the default. It uses the full web viewport, including the space behind the status bar where iOS allows it. If system icons, a camera cutout or the Home indicator obscure part of Android, choose **More → Full screen → Safe area**.
+
+After an upgrade, quit the Home Screen app and reopen it. If an older icon still reserves space at the top, try adding a new icon from Safari. Confirm the new one connects before removing the old one. A Home Screen web app [cannot force the status bar to hide](https://bugs.webkit.org/show_bug.cgi?id=317153#c2). To keep a game in the foreground, consider [Guided Access](https://support.apple.com/111795).
+
+If portrait lock makes a landscape video too small, enable **Turn video to match screen**. This turns the local image and maps touches back to Android without rotating the phone. When a portrait video leaves enough room in landscape, the controls and status move into the empty margins.
 
 ## Controls
 
@@ -122,7 +128,7 @@ The default safe area leaves room for the camera cutout and home indicator. **Mo
 | Inspect playback | Tap the device name, FPS or immersive status bar for first-frame time, codecs, frame counters, both relay legs, audio buffering and interruptions. |
 | Switch language | Choose English or 中文 before connecting. `?lang=en` and `?lang=zh` also work. |
 
-After a successful connection, this browser remembers video choices and whether to start in full screen. The side handle, rotation and safe-area settings also stay on this browser. Keys remain in memory unless you explicitly enable Quick connect. Drafts stay in memory. When the browser reports that the page is hidden, the host keeps sending video for 1.5 seconds to cover brief app switches, then pauses video uploads. Android capture and any enabled audio continue while the session is active. Touch resumes once the device confirms the picture is current.
+After a successful connection, this browser remembers video choices and whether to start in full screen. The side handle, rotation and safe-area settings also stay on this browser. The browser keeps the key separate from display preferences. Drafts stay in memory. When the browser reports that the page is hidden, the host keeps sending video for 1.5 seconds to cover brief app switches, then pauses video uploads. Android capture and any enabled audio continue while the session is active. Touch resumes once the device confirms the picture is current.
 
 **If video stalls briefly**, you can keep typing or adjust local settings. More and Video settings stay open with your selections intact. Wait for the fresh picture before controlling Android, sending text or applying video changes. An expired paste leaves the draft in place so you can decide whether to try again. The browser clears unchanged text after the host writes the command to scrcpy. Check the picture to see if the Android app accepted it.
 

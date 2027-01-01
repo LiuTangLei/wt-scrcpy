@@ -59,7 +59,7 @@ export async function probeGateway(signal, onConfig) {
 
 // An HTML canvas is transferred once. Each session gets its own MessagePort
 // so late replies from one connection cannot affect the next operator.
-export function prepareMedia(canvas, ready, failed) {
+export function prepareMedia(canvas, backing, ready, failed) {
   if (!isSecureContext || !window.WebTransport || !window.VideoDecoder ||
       !window.Worker || !canvas.transferControlToOffscreen) {
     failed('需要支持 WebTransport 和 WebCodecs 的浏览器，请使用 HTTPS 或本机回环地址打开。')
@@ -80,7 +80,8 @@ export function prepareMedia(canvas, ready, failed) {
     }
     worker.onerror = () => failed(workerError)
     const surface = canvas.transferControlToOffscreen()
-    worker.postMessage({surface}, [surface])
+    const ambient = backing?.transferControlToOffscreen()
+    worker.postMessage({surface, ambient}, ambient ? [surface, ambient] : [surface])
     return worker
   } catch {
     failed(workerError)

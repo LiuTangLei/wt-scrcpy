@@ -119,7 +119,7 @@ The first command checks the file, ADB authorization and JAR integrity offline. 
 
 ### Android 11 or later without a computer
 
-1. Install the [APK](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/wt-scrcpy-v0.5.0-android.apk) on a 64-bit ARM or x86 device and verify its [signer](../SECURITY.md#android-release-identity). Follow [Shizuku's guide](https://shizuku.rikka.app/guide/setup/) to pair and start it with wireless debugging. The app requires Android shell privileges and refuses root mode.
+1. Install the [APK](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.1/wt-scrcpy-v0.5.1-android.apk) on a 64-bit ARM or x86 device and verify its [signer](../SECURITY.md#android-release-identity). Follow [Shizuku's guide](https://shizuku.rikka.app/guide/setup/) to pair and start it with wireless debugging. The app requires Android shell privileges and refuses root mode.
 2. Open [wt-scrcpy](android.png) and authorize it. Choose **Import setup** and select `device.wt-device`, or copy the entire file and tap **Paste setup**. Clear the clipboard copy and verify the website and media addresses. Proxy setups require the full file to authenticate the relay.
 3. Allow notifications and tap **Start connection**. On a personal phone you can enable local encryption. Android Keystore protects the device key and relay identity or private CA. The address remains visible. Saving and unlocking require a strong biometric or device credential. Use **Remove** to delete the copy.
 4. Capture starts only after an operator authenticates. Stop from the app or notification to take the phone offline. Removing the app from Recents also stops sharing. After a reboot, start Shizuku and sharing again. Check sleep, lock, network changes and battery restrictions before leaving the phone.
@@ -130,7 +130,7 @@ Once online, the Android app and desktop launcher show the web address to open. 
 
 For a standalone window, [add it to the Home Screen](../README.md#full-screen-on-iphone) and launch it there. Choose **Import setup** and select `browser.wt-browser` or paste the whole file into the key field. If **Recents** is empty on iPhone, tap **Browse** and open the folder where you saved the file. You can drop the file on desktop or enter just the browser key. Start with **Fast** and **Auto**. Enable audio if wanted.
 
-Tap the handle, then the FPS readout to see both round trips, codecs and sound. On personal devices that offer **More → Quick connect**, a passkey can protect a local copy. The Home Screen app and browser may have separate storage. Keep the original file for use after clearing site data. See [security](../SECURITY.md#saving-a-key-on-a-personal-device).
+Tap the handle, then the FPS readout to see both round trips, codecs and sound. On HTTPS, the browser remembers the key and connects on the next visit by default. Uncheck this option on a shared device. **More → Forget key** deletes the local copy. Where available, **More → Quick connect** replaces auto-connect with passkey verification. The Home Screen app and browser may have separate storage. Keep the original file for use after clearing site data. See [security](../SECURITY.md#saving-a-key-on-a-personal-device).
 
 Disconnecting the browser leaves the device available. If the page says **Waiting for the phone**, you have about 12 seconds to start the device host. If it stays offline, check the status on Android or the computer. On Android you can tap **Retry now** after fixing connectivity.
 

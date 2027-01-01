@@ -119,7 +119,7 @@ location / {
 
 ### 不留电脑，直接用 Android 11 及以上手机
 
-1. 在 64 位 ARM 或 x86 安卓设备安装 [APK](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.0/wt-scrcpy-v0.5.0-android.apk)，核对[签名指纹](../SECURITY.md#android-release-identity)。按 [Shizuku 指南](https://shizuku.rikka.app/zh-hans/guide/setup/)通过无线调试配对、启动。这里使用普通 shell 权限，不接受 root 模式。
+1. 在 64 位 ARM 或 x86 安卓设备安装 [APK](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.1/wt-scrcpy-v0.5.1-android.apk)，核对[签名指纹](../SECURITY.md#android-release-identity)。按 [Shizuku 指南](https://shizuku.rikka.app/zh-hans/guide/setup/)通过无线调试配对、启动。这里使用普通 shell 权限，不接受 root 模式。
 2. 打开 [wt-scrcpy](android.zh-CN.png) 并授权，点 **导入配置** 选择 `device.wt-device`，也可复制完整文件内容，点 **粘贴配置**。清除剪贴板里的副本，核对网页和设备端地址。反代部署必须使用完整配置，仅填地址和密钥不足以验证中继。
 3. 允许通知，点 **开始连接**。个人手机可选择在本机加密保存。设备密钥和配对信息或私有 CA 用 Android Keystore 保护，地址仍可见。保存或下次解锁时需验证锁屏凭据或强生物识别。也可随时移除保存的副本。
 4. 上线待命时，浏览器通过验证后才开始投屏。在 App 或通知中点 **停止远控** 可让手机离线。从最近任务移除也会停止。重启手机后需要再次启动 Shizuku 和共享。外出前先实测锁屏、切换网络、后台省电策略对连接的影响。
@@ -130,7 +130,7 @@ location / {
 
 需要独立全屏窗口时，先[添加到主屏幕](../README.zh-CN.md#让-iphone-全屏显示)，从新图标打开。点 **导入配置** 选 `browser.wt-browser`，或把文件全文粘贴到密钥框。若 iPhone 的“最近项目”为空，点“浏览”，打开保存配置的文件夹。电脑可拖入文件。也可只输入浏览器密钥。建议先选“流畅”和“自动”，有需要再打开音频。
 
-连上后点侧边手柄，再点帧率可看两段往返时间、编码器和声音。个人设备如有 **更多 → 快速连接**，可通过通行密钥加密保存本地副本。浏览器和主屏幕 App 可能分别保存，清除数据后需要原件。详情见[安全说明](../SECURITY.md#中文安全提示)。
+连上后点侧边手柄，再点帧率可看两段往返时间、编码器和声音。HTTPS 网页默认记住密钥，下次打开自动连接。共用设备请在连接前取消勾选。点**更多 → 忘记密钥**可删除本地副本。支持通行密钥时，可在**更多 → 快速连接**改成每次验证身份。浏览器和主屏幕 App 可能分别保存，清除数据后需要原件。详情见[安全说明](../SECURITY.md#中文安全提示)。
 
 浏览器断开后，被控端可以继续待命。若看到“等待手机上线”，可在约 12 秒内启动设备端。持续离线时查看安卓 App 或电脑上的提示。修复网络后，安卓可点 **立即重试**。
 

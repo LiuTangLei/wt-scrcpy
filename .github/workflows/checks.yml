@@ -131,4 +131,5 @@ jobs:
           else
             export IPV6_MEDIA=1
           fi
+          CODEC=h264 ROUTE=proxy node tests/browser/remember.mjs "$RUNNER_TEMP"/package/*/wt-scrcpy
           ROUTE=proxy node tests/browser/smoke.mjs "$RUNNER_TEMP"/package/*/wt-scrcpy

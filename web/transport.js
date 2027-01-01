@@ -37,10 +37,11 @@ function pointPacket({id, seq, x, y, w, h, untilUs, type, order}) {
 
 // The network, decoder and canvas stay on the same thread. Neither raw
 // frames nor compressed payloads cross the UI's message queue.
-let surface, link
+let surface, ambient, link
 self.onmessage = async ({data}) => {
   if (data.surface) {
     surface = data.surface
+    ambient = data.ambient?.getContext('2d', {alpha:false})
     const ctx = surface.getContext('2d', {alpha:false, desynchronized:true})
     const video = Boolean(self.WebTransport && self.VideoDecoder && ctx)
     if (video) {
@@ -53,6 +54,7 @@ self.onmessage = async ({data}) => {
   }
   link?.close()
   if (data.op === 'clear') {
+    if (ambient) ambient.clearRect(0, 0, ambient.canvas.width, ambient.canvas.height)
     surface.width = surface.height = 1
     return
   }
@@ -67,6 +69,7 @@ class Link {
     this.focus = 0
     this.relay = relay
     this.startup = {preparedMs}
+    this.ambientAt = 0
     this.began = this.lastActivity = performance.now()
     this.pendingPackets = new Map()
     this.sequence = this.order = 0
@@ -106,6 +109,13 @@ class Link {
         if (!this.hidden && now >= this.sampleDue) this.sample()
         this.run?.draw(now, stamp)
         if (this.target?.waiting) this.checkTarget(now)
+        // A tiny color wash behind the phone fills the gutters. Sample the
+        // already drawn surface at most four times a second, with no pixel
+        // readback, additional video decode or full-resolution blur.
+        if (ambient && !this.hidden && now >= this.ambientAt) {
+          this.ambientAt = now + 250
+          ambient.drawImage(surface, 0, 0, ambient.canvas.width, ambient.canvas.height)
+        }
       },
       firstFrame: () => {
         clearTimeout(this.timer)

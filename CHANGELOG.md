@@ -1,5 +1,17 @@
 # Release notes
 
+## v0.5.1
+
+[Downloads](README.md#downloads) · [中文下载](README.zh-CN.md#下载) · [Key storage](SECURITY.md#saving-a-key-on-a-personal-device)
+
+- **Full screen** keeps the original aspect ratio, aligns the picture to the top and colors unused space on phones. **To edges** uses the largest available viewport by default. Installed iPhone web apps request the space behind the status bar and match its color to the picture. iOS controls the system icons and can obscure the top edge. Choose **More → Full screen → Safe area** to keep the picture clear of system controls.
+- **Remember key and auto-connect** is checked by default on HTTPS. After the first picture the browser saves an encrypted local copy. Returning to the same browser or Home Screen app starts one connection automatically. **Uncheck this on shared devices.** A person who can use this browser profile can also use the saved key.
+- **Forget key** removes the automatic copy, leaving the active connection running. Disconnect alone keeps the copy. A rejected key returns to manual entry. Optional passkey verification replaces automatic sign-in. Local USB approvals remain temporary.
+
+**Upgrade** the relay or direct gateway that serves the page, then reopen it. Keep the same address and key. Connect once in each window that uses separate website storage. No change to the capture protocol or reverse proxy is needed.
+
+**中文**　全屏时画面顶部对齐，保持安卓原始比例，按可用宽度或高度放大。默认贴边显示，主屏幕网页会尽量用到 iPhone 顶栏背后的区域。若系统图标遮挡画面，可在「更多 → 全屏范围」选择「安全区域」。HTTPS 网页首次显示画面后会加密保存密钥，下次从同一浏览器或主屏幕图标打开会自动连接。共用设备请取消勾选。可在「更多」里忘记密钥，或设置通行密钥改为每次验证。更新提供网页的中继或直连网关即可，原地址和密钥继续有效。
+
 ## v0.5.0
 
 [Downloads](README.md#downloads) · [中文下载](README.zh-CN.md#下载) · [Relay setup](docs/relay.md) · [中继部署](docs/relay.zh-CN.md)

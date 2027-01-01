@@ -18,6 +18,7 @@ function pictures({generate}) {
 
 await run(pictures, async ({page, origin, read, token, dir, errors, engine, relay}) => {
   await page.goto(origin)
+  if (relay) await page.uncheck('#remember')
   const worker = await observeStream(page)
   // Family detection on the page succeeds. Only reject the real configuration
   // of the preferred codec in the decoder worker.
