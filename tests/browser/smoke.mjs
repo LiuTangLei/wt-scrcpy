@@ -141,7 +141,16 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
   await media.evaluate(() => {
     const post = MessagePort.prototype.postMessage
     const log = self.streamLog = []
-    let drawnAt, longestGap = 0
+    let drawnAt, longestGap = 0, probeAt, confirmed
+    const parse = JSON.parse
+    JSON.parse = function(...args) {
+      const message = parse.apply(this, args)
+      if (message?.type === 'pong') {
+        probeAt = performance.now()
+        confirmed = message.frameUs
+      }
+      return message
+    }
     const draw = OffscreenCanvasRenderingContext2D.prototype.drawImage
     OffscreenCanvasRenderingContext2D.prototype.drawImage = function(frame, ...args) {
       const result = draw.call(this, frame, ...args)
@@ -149,7 +158,7 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
         const now = performance.now()
         if (drawnAt != null) longestGap = Math.max(longestGap, now - drawnAt)
         drawnAt = now
-        self.nextDraw?.()
+        self.nextDraw?.(frame.timestamp, confirmed, now - probeAt)
       }
       return result
     }
@@ -201,19 +210,15 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
     const rgba = ctx.getImageData(0,0,1,1).data
     return rgba[channel] > 185 && rgba[3-channel] < 80
   },i)
-  // The fixture sends continuous video. A lone draw after a scheduler
-  // stall can precede a blocked input probe. Wait for consecutive frames
-  // before starting a gesture. Never replay a tap or extend its deadline.
+  // After a scheduler stall the video can resume while the control
+  // stream still awaits a probe. Start a gesture on a frame confirmed by
+  // the host within one heartbeat. Never replay a tap or alter its expiry.
   async function freshPicture() {
     await loc('body.live:not(.recovering) #display').waitFor()
     await media.evaluate(() => new Promise((resolve,reject) => {
-      const timer = setTimeout(() => reject(new Error('No fresh test pictures')), 2800)
-      let previous
-      self.nextDraw = () => {
-        const now = performance.now()
-        const gap = now - previous
-        previous = now
-        if (!(gap < 150)) return
+      const timer = setTimeout(() => reject(new Error('No host-confirmed test picture')), 2800)
+      self.nextDraw = (stamp, confirmed, age) => {
+        if (!confirmed || stamp < confirmed || age > 1000) return
         self.nextDraw = null
         clearTimeout(timer)
         resolve()
@@ -921,8 +926,11 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
     })
     assert.equal(await loc('#text').inputValue(), draft, 'draft disappeared before the host accepted it')
     await wait(() => /not sent|文字未发送/i.test(document.querySelector('#toast:not([hidden])')?.textContent))
+    // A second picture lock can overlap the receipt. The pending paste
+    // ends immediately, but sending must stay disabled until input resumes.
+    assert.equal(await loc('#paste').getAttribute('aria-busy'), null)
+    await loc('body.live:not(.recovering) #paste:enabled').waitFor()
     assert.equal(await loc('#text').inputValue(), draft)
-    assert(await loc('#paste').isEnabled())
     assert(!read('events').includes('paste'))
   }
   await tap('#paste')
