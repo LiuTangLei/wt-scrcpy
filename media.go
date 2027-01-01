@@ -190,7 +190,7 @@ type videoClock struct {
 	keyAt         atomic.Int64
 	keyFrame      atomic.Uint64
 	capturePeak   atomic.Int64
-	burstAt       atomic.Int64
+	queueStart    atomic.Int64 // earliest host marker that can still be queued
 	burstDrops    atomic.Uint64
 	longEdge      atomic.Uint32
 	frames, drops atomic.Uint64
@@ -266,9 +266,15 @@ func (v *videoClock) needsKey() bool {
 	return group != 0 && group == v.group.Load()
 }
 
-func (v *videoClock) mark(record []byte, at time.Time) int64 {
+func (v *videoClock) mark(record []byte, at time.Time, opening bool) int64 {
 	us := max(at.Sub(v.start).Microseconds(), v.latest.Load()+1)
 	be.PutUint64(record, uint64(us))
+	// Publish the new queue boundary before a report can see the
+	// new frame. Android may have spent hundreds of milliseconds
+	// recreating the surface without anything to send.
+	if opening {
+		v.queueStart.Store(us)
+	}
 	v.frames.Add(1)
 	v.latest.Store(us)
 	return us
@@ -298,6 +304,7 @@ func readVideo(ctx context.Context, r io.Reader, codec string, q chan videoFrame
 	v := videoSource{codec: codec}
 	var group uint32
 	var repeated int
+	var opening bool
 	skip := true
 	for {
 		data, key, err := v.next(r)
@@ -315,7 +322,7 @@ func readVideo(ctx context.Context, r io.Reader, codec string, q chan videoFrame
 			clock.latest.Add(1)
 			clock.repeatBytes.Store(0)
 			repeated = 0
-			skip = true
+			opening, skip = true, true
 			continue
 		}
 		captured := time.Now()
@@ -353,8 +360,9 @@ func readVideo(ctx context.Context, r io.Reader, codec string, q chan videoFrame
 		if queued > clock.capturePeak.Load() {
 			clock.capturePeak.Store(queued)
 		}
-		mark := clock.mark(frame, captured)
+		mark := clock.mark(frame, captured, opening)
 		if key {
+			opening = false
 			clock.keyAt.Store(mark)
 			clock.keyFrame.Store(clock.frames.Load())
 		} else {
@@ -377,7 +385,7 @@ func readVideo(ctx context.Context, r io.Reader, codec string, q chan videoFrame
 			if draining {
 				// The socket just released a batch of already-old images.
 				// Repair prediction without blaming the network for this gap.
-				clock.burstAt.Store(mark)
+				clock.queueStart.Store(mark)
 				clock.burstDrops.Add(1)
 				clock.flush.Store(true)
 				clock.breakGroup(group)

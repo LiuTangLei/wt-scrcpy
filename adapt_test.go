@@ -1130,7 +1130,7 @@ func TestLocalOverrunExcludesCaptureGapOnly(t *testing.T) {
 	s.now += 215 * time.Millisecond
 	s.clock.frames.Add(26)
 	s.clock.latest.Store(s.now.Microseconds())
-	s.clock.burstAt.Store(s.now.Microseconds())
+	s.clock.queueStart.Store(s.now.Microseconds())
 	s.clock.capturePeak.Store(210000)
 	s.report.HeldMS = 215
 	if changed, _ := r.observe(s.now, &s.clock, s.report, false); changed || !r.captureStall {

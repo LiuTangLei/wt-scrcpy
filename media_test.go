@@ -207,6 +207,37 @@ func TestWaitingForFirstPicture(t *testing.T) {
 	})
 }
 
+// A report for the previous surface can arrive while the first key of
+// the next one is in flight. Only time after that key can be queued.
+func TestCaptureRestartExcludesEncoderTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		clock := &videoClock{start: time.Now().Add(-1376 * time.Millisecond)}
+		clock.latest.Store(1_000_001) // The previous picture plus the reset marker.
+		clock.frames.Store(1)
+		r := newRateControl(profiles["detail"], 120)
+		d := delivery{Mark: 1_000_000, RTT: 34, HeldMS: 306, Received: 1, Drawn: 1, Bytes: 6000}
+		r.observe(1340*time.Millisecond, clock, d, true)
+		var wire videoWire
+		wire.record(0x80000001, 972, 2160, "")
+		wire.record(0x40000000, 0, 7, "\x00\x00\x01\x67\x42\xe0\x28")
+		wire.record(0x20000000, 1, 3, "idr")
+		if err := readVideo(t.Context(), &wire, "h264", make(chan videoFrame, 1), clock); err != io.EOF {
+			t.Fatal(err)
+		}
+		d.HeldMS = 356
+		if changed, _ := r.observe(1390*time.Millisecond, clock, d, true); changed || r.slow != 0 || clock.flush.Load() {
+			t.Fatalf("retired the first key after just 14 ms: %+v", r.target)
+		}
+		// The same report with genuinely backed up frames must still cut.
+		clock.frames.Add(30)
+		clock.latest.Store(1_636_000)
+		d.HeldMS += 260
+		if changed, _ := r.observe(1650*time.Millisecond, clock, d, true); !changed || !clock.flush.Load() {
+			t.Fatal("ignored backlog after the replacement key")
+		}
+	})
+}
+
 func TestBackgroundVideo(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		src := &videoClock{start: time.Now()}

@@ -642,10 +642,10 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 		r.renderStart, r.renderBase = now, d
 	}
 	// Stalled video may not provide a fresh sample to time.
-	// A report still showing the picture from before a local overrun
-	// cannot establish a network backlog during the capture gap. Count
+	// A report from before a surface reset or local overrun cannot
+	// establish a network backlog during that capture gap. Count
 	// all subsequent progress, and keep acting immediately on real loss.
-	behind := time.Duration(latest-max(d.Mark, r.clearThrough, src.burstAt.Load()))*time.Microsecond - base
+	behind := time.Duration(latest-max(d.Mark, r.clearThrough, src.queueStart.Load()))*time.Microsecond - base
 	network := lost || extra > 30*time.Millisecond || behind > 110*time.Millisecond
 	severe := lost || extra > 120*time.Millisecond || behind > 200*time.Millisecond
 	if network {

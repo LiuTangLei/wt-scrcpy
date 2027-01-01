@@ -1,5 +1,21 @@
 # Release notes
 
+## v0.6.8
+
+[Downloads](README.md#downloads) · [中文下载](README.zh-CN.md#下载) · [Session summary](docs/design.md#usb-session-summary)
+
+### 分辨率切换后的画面恢复
+
+- 旋转屏幕或调整分辨率时，Android 需要重建采集画面。设备端从新画面的首个关键帧开始计算积压，避免把重建耗时算进网络延迟，导致误降码率和连续跳帧。
+- 同一分辨率下的常规关键帧不会重置积压计时。真实丢帧和持续积压仍会触发恢复。
+- 更新 USB 设备端程序或独立运行的 APK 后重新连接即可。采集 JAR 与 v0.6.7 相同，保留现有密钥和偏好。
+
+### Video after a resolution change
+
+- After rotation or a resolution change, the host starts measuring the new queue from the first keyframe on the new capture surface. This prevents a slow Android restart from triggering an unnecessary bitrate cut and discarding the next sequence of frames.
+- Routine keyframes on the same surface leave the queue estimate intact. Real loss and sustained backlog still trigger recovery.
+- Update the USB host or standalone APK and reconnect. The capture JAR is unchanged from v0.6.7. Existing keys and preferences stay in place.
+
 ## v0.6.7
 
 [Downloads](README.md#downloads) · [中文下载](README.zh-CN.md#下载) · [Session summary](docs/design.md#usb-session-summary)
