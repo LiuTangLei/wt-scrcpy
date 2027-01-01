@@ -101,7 +101,8 @@ public final class MainActivity extends Activity {
                         .setPositiveButton(R.string.close, null)
                         .setNeutralButton(R.string.setup_link, (dialog, which) -> openGuide()).show());
         grant.setOnClickListener(v -> authorize(false));
-        findViewById(R.id.home).setOnClickListener(v -> moveTaskToBack(true));
+        findViewById(R.id.home).setOnClickListener(v -> startActivity(
+                new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
         findViewById(R.id.retry).setOnClickListener(v ->
                 startService(new Intent(this, RelayService.class).setAction(RelayService.RETRY)));
         findViewById(R.id.response).setOnClickListener(v -> startActivity(new Intent(this, ResponseActivity.class)));
