@@ -141,14 +141,11 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
   await media.evaluate(() => {
     const post = MessagePort.prototype.postMessage
     const log = self.streamLog = []
-    let drawnAt, longestGap = 0, probeAt, confirmed
+    let drawnAt, longestGap = 0, probe
     const parse = JSON.parse
     JSON.parse = function(...args) {
       const message = parse.apply(this, args)
-      if (message?.type === 'pong') {
-        probeAt = performance.now()
-        confirmed = message.frameUs
-      }
+      if (message?.type === 'pong') probe = message
       return message
     }
     const draw = OffscreenCanvasRenderingContext2D.prototype.drawImage
@@ -158,7 +155,7 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
         const now = performance.now()
         if (drawnAt != null) longestGap = Math.max(longestGap, now - drawnAt)
         drawnAt = now
-        self.nextDraw?.(frame.timestamp, confirmed, now - probeAt)
+        self.nextDraw?.(frame.timestamp, probe, now)
       }
       return result
     }
@@ -210,15 +207,24 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
     const rgba = ctx.getImageData(0,0,1,1).data
     return rgba[channel] > 185 && rgba[3-channel] < 80
   },i)
-  // After a scheduler stall the video can resume while the control
-  // stream still awaits a probe. Start a gesture on a frame confirmed by
-  // the host within one heartbeat. Never replay a tap or alter its expiry.
+  // After a scheduler stall a burst of queued frames can be newer than
+  // the last pong but still far behind the live picture. Wait for two
+  // current draws on separate ticks of the 24 Hz fixture. The time since
+  // the probe was sent bounds frame age without synchronizing clocks.
   async function freshPicture() {
     await loc('body.live:not(.recovering) #display').waitFor()
     await media.evaluate(() => new Promise((resolve,reject) => {
       const timer = setTimeout(() => reject(new Error('No host-confirmed test picture')), 2800)
-      self.nextDraw = (stamp, confirmed, age) => {
-        if (!confirmed || stamp < confirmed || age > 1000) return
+      let first
+      self.nextDraw = (stamp, probe, now) => {
+        const elapsed = now - probe?.id
+        if (!probe?.frameUs || stamp < probe.frameUs || elapsed > 1000 ||
+            elapsed + (probe.clockUs - stamp) / 1000 > 125) {
+          first = undefined
+          return
+        }
+        if (first == null || now - first > 125) first = now
+        if (now - first < 20) return
         self.nextDraw = null
         clearTimeout(timer)
         resolve()
