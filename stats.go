@@ -42,18 +42,55 @@ func (s *timingSamples) String() string {
 // Only validated delivery counters enter the summary. A short interval
 // includes a held finger or the 750 ms after lift/scroll. A stationary
 // picture can legitimately produce few frames, even inside this window.
+type activeWindow struct {
+	active                 time.Duration
+	captured               uint64
+	received, drawn, bytes int64
+}
+
+func (w *activeWindow) add(dt time.Duration, produced uint64, prev, d delivery) {
+	w.active += dt
+	w.captured += produced
+	w.received += d.Received - prev.Received
+	w.drawn += d.Drawn - prev.Drawn
+	w.bytes += d.Bytes - prev.Bytes
+}
+
+func (w *activeWindow) fps() string {
+	seconds := w.active.Seconds()
+	if seconds == 0 {
+		return "-"
+	}
+	return fmt.Sprintf("%.1f/%.1f/%.1f", float64(w.captured)/seconds, float64(w.received)/seconds, float64(w.drawn)/seconds)
+}
+
+func (w *activeWindow) summary(name string) string {
+	if w.active == 0 {
+		return ""
+	}
+	seconds := w.active.Seconds()
+	return fmt.Sprintf(" %s=%.2fs,%sfps,%.2fMbps", name, seconds, w.fps(), float64(w.bytes)*8/(1e6*seconds))
+}
+
 type sessionStats struct {
-	active            time.Duration
-	captured          uint64
-	received, drawn   int64
-	rtt, loop, queued timingSamples
+	activeWindow
+	fast, balanced, detail activeWindow
+	quality                profile
+	rtt, loop, queued      timingSamples
 }
 
 func (s *sessionStats) sample(dt time.Duration, produced uint64, prev, d delivery, lag time.Duration, queueUS int64) {
-	s.active += dt
-	s.captured += produced
-	s.received += d.Received - prev.Received
-	s.drawn += d.Drawn - prev.Drawn
+	s.activeWindow.add(dt, produced, prev, d)
+	// Use the selected preset even if adaptive sizing temporarily
+	// coincides with another preset's resolution.
+	switch s.quality {
+	case profiles["fast"]:
+		s.fast.add(dt, produced, prev, d)
+	case profiles["balanced"]:
+		s.balanced.add(dt, produced, prev, d)
+	case profiles["detail"]:
+		s.detail.add(dt, produced, prev, d)
+	}
 	if d.RTT > 0 {
 		s.rtt.add(time.Duration(d.RTT) * time.Millisecond)
 	}
@@ -71,12 +108,8 @@ func (s *sessionStats) report(m *mirror, clock *videoClock, r *rateControl) {
 	if r.previous.Mark == 0 {
 		return
 	}
-	seconds := s.active.Seconds()
-	fps := "-"
-	if seconds > 0 {
-		fps = fmt.Sprintf("%.1f/%.1f/%.1f", float64(s.captured)/seconds, float64(s.received)/seconds, float64(s.drawn)/seconds)
-	}
-	log.Printf("session stats codec=%s limit=%d duration=%.1fs frames=%d/%d/%d drops=%d burst_drops=%d adjustments=%d active=%.2fs active_fps=%s rtt_ms=%s frame_loop_ms=%s capture_queue_ms=%s",
+	log.Printf("session stats codec=%s limit=%d duration=%.1fs frames=%d/%d/%d drops=%d burst_drops=%d adjustments=%d active=%.2fs active_fps=%s rtt_ms=%s frame_loop_ms=%s capture_queue_ms=%s%s%s%s",
 		m.encoder.Codec, m.fps, time.Since(clock.start).Seconds(), r.captured, r.previous.Received, r.previous.Drawn, r.drops, clock.burstDrops.Load(), r.changes,
-		seconds, fps, &s.rtt, &s.loop, &s.queued)
+		s.active.Seconds(), s.fps(), &s.rtt, &s.loop, &s.queued,
+		s.fast.summary("fast"), s.balanced.summary("balanced"), s.detail.summary("detail"))
 }

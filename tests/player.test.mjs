@@ -176,3 +176,38 @@ test('AAC recovers one missing unit, ignores reordered originals and drops muted
     delete globalThis.AudioDecoder
   }
 })
+
+test('an occupied decoder still paints while a burst drains', async t => {
+  let time = 0, emit, closed = 0
+  const painted = []
+  t.mock.method(performance, 'now', () => time)
+  t.after(() => { delete globalThis.VideoDecoder })
+  globalThis.VideoDecoder = class {
+    static async isConfigSupported() { return {supported:true} }
+    constructor({output}) { emit = output }
+    configure() {}
+    decodeQueueSize = 3
+  }
+  const surface = {width:1080, height:2400, getContext:() => ({
+    drawImage(frame) { painted.push(frame.timestamp) },
+  })}
+  const player = new Player(surface, null, {resize() {}, firstFrame() {}})
+  player.refreshTick = 1
+  await player.configure('av01.0.08M.08', 1080, 2400, 0)
+  const output = timestamp => emit({timestamp, close() { closed++ }})
+  output(1)
+  time = 1
+  output(2)
+  time = 9
+  output(3)
+  time = 18
+  output(4)
+  output(5)
+  player.decoder.decodeQueueSize = 0
+  output(6)
+  time = 30
+  output(5)
+  assert.equal(closed, 7)
+  assert.deepEqual(painted, [1, 3, 4, 6])
+  assert.equal(player.drawnAt, 6)
+})

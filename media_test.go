@@ -297,6 +297,9 @@ func TestSyncWhenMotionEnds(t *testing.T) {
 	if err := readVideo(t.Context(), &wire, "h264", make(chan videoFrame, 32), src); err != io.EOF {
 		t.Fatal(err)
 	}
+	if src.repeatBytes.Load() != 13 || src.deltaBytes.Load() != 17*13 || src.keyFrame.Load() != 1 {
+		t.Fatal("did not separate the initial key from motion and repeats")
+	}
 	r := newRateControl(profiles["fast"], 120)
 	mark := src.latest.Load()
 	now := time.Duration(mark)*time.Microsecond + 30*time.Millisecond
@@ -411,5 +414,27 @@ func TestCaptureQueueCountsOnlyAddedTime(t *testing.T) {
 	}
 	if sample(2010, 43) != 0 {
 		t.Fatal("kept a discontinuity as encoder pressure")
+	}
+}
+
+func TestUpcomingKeyWindow(t *testing.T) {
+	var v videoClock
+	if v.keySoon(120) {
+		t.Fatal("no previous key")
+	}
+	for _, fps := range []int{60, 120} {
+		v.keyFrame.Store(1)
+		next := uint64(1 + fps/4)
+		for i := uint64(1); i <= next; i++ {
+			v.frames.Store(i)
+			want := i < next && next-i <= uint64(fps/30)
+			if v.keySoon(fps) != want {
+				t.Fatalf("at %d fps frame %d: want %v", fps, i, want)
+			}
+		}
+		v.keyFrame.Store(next)
+		if v.keySoon(fps) {
+			t.Fatal("repair survived a new group")
+		}
 	}
 }

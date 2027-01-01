@@ -64,6 +64,7 @@ export class Player {
     this.callbacks = callbacks
     this.group = 0
     this.keys = new KeyTransfers()
+    this.lastPaint = -Infinity
     this.frames = 0
     this.received = 0
     this.decoded = 0
@@ -176,14 +177,20 @@ export class Player {
         try {
           if (this.closed || this.decoder !== decoder) return
           this.decoded++
-          if (frame.timestamp <= this.drawnAt || (decoder.decodeQueueSize > 1 && this.frames > 0)) return
+          if (frame.timestamp <= this.drawnAt) return
           const resize = this.canvas.width !== width || this.canvas.height !== height
+          // A decoder can keep several inputs queued for a whole swipe.
+          // Skip stale outputs in the same 120 Hz interval, but keep
+          // painting as it drains. The newest image never waits.
+          const now = performance.now()
+          if (!resize && decoder.decodeQueueSize > 1 && now - this.lastPaint < 8) return
           if (resize) {
             this.canvas.width = width
             this.canvas.height = height
           }
           if (resize || !this.frames) this.callbacks.resize(width, height)
           this.ctx.drawImage(frame, 0, 0, width, height)
+          this.lastPaint = now
           this.drawnAt = frame.timestamp
           this.frames++
           this.callbacks.drawn?.(frame.timestamp)

@@ -4,7 +4,7 @@
 
 用 iPhone 上的 Safari 或电脑上的浏览器操控 Android 手机。wt-scrcpy 用基于 [scrcpy 5.2](https://github.com/Genymobile/scrcpy/releases/tag/v5.2) 的[定制采集端](capture/scrcpy-5.2.patch)采集画面和可选的系统声音，经 WebTransport 传输。**家里没有公网 IP 也能用。** 可以让安卓手机自己连接中继，也可以把手机用 USB 接在一台常开的电脑上。
 
-[**按系统下载**](#下载) · [v0.6.3](https://github.com/LiuTangLei/wt-scrcpy/releases/tag/v0.6.3) · [安卓 APK](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.3/wt-scrcpy-v0.6.3-android.apk) · [签名证书指纹](SECURITY.md#android-release-identity) · [文件校验值](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.3/SHA256SUMS)
+[**按系统下载**](#下载) · [v0.6.4](https://github.com/LiuTangLei/wt-scrcpy/releases/tag/v0.6.4) · [安卓 APK](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.4/wt-scrcpy-v0.6.4-android.apk) · [签名证书指纹](SECURITY.md#android-release-identity) · [文件校验值](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.4/SHA256SUMS)
 
 每台中继同时服务一部手机、一位操作者。自动选择时优先硬件编解码，支持 H.265、AV1、H.264，最高可请求 120 FPS，支持 AAC、多点触控和手机沉浸模式。
 
@@ -29,14 +29,14 @@ iPhone 只需浏览器。**已有 HTTPS 网站就能复用。** [部署自己的
 
 | 系统 | 下载 | 如何启动 |
 | --- | --- | --- |
-| Windows | [Intel / AMD x64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.3/wt-scrcpy-v0.6.3-windows-amd64.zip) · [ARM64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.3/wt-scrcpy-v0.6.3-windows-arm64.zip) | `Start.cmd` |
-| macOS | [Apple silicon](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.3/wt-scrcpy-v0.6.3-darwin-arm64.zip) · [Intel](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.3/wt-scrcpy-v0.6.3-darwin-amd64.zip) | `Start.command` |
-| Linux | [Intel / AMD x64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.3/wt-scrcpy-v0.6.3-linux-amd64.zip) · [ARM64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.3/wt-scrcpy-v0.6.3-linux-arm64.zip) | `./start.sh` |
-| Android 11+ | [APK · arm64-v8a / x86_64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.3/wt-scrcpy-v0.6.3-android.apk) | 被控手机安装 |
+| Windows | [Intel / AMD x64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.4/wt-scrcpy-v0.6.4-windows-amd64.zip) · [ARM64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.4/wt-scrcpy-v0.6.4-windows-arm64.zip) | `Start.cmd` |
+| macOS | [Apple silicon](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.4/wt-scrcpy-v0.6.4-darwin-arm64.zip) · [Intel](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.4/wt-scrcpy-v0.6.4-darwin-amd64.zip) | `Start.command` |
+| Linux | [Intel / AMD x64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.4/wt-scrcpy-v0.6.4-linux-amd64.zip) · [ARM64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.4/wt-scrcpy-v0.6.4-linux-arm64.zip) | `./start.sh` |
+| Android 11+ | [APK · arm64-v8a / x86_64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.4/wt-scrcpy-v0.6.4-android.apk) | 被控手机安装 |
 
-ZIP 按运行 wt-scrcpy 的电脑或服务器选。对照 [SHA256SUMS](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.3/SHA256SUMS) 核验文件。Windows 版未做代码签名，macOS 版未办理公证，也可以[从源码构建](#从源码构建)。APK 授权前请核对[签名证书指纹](SECURITY.md#android-release-identity)。USB 接入时无需安装 APK，想测触控、声音或流畅度时再装。
+ZIP 按运行 wt-scrcpy 的电脑或服务器选。对照 [SHA256SUMS](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.4/SHA256SUMS) 核验文件。Windows 版未做代码签名，macOS 版未办理公证，也可以[从源码构建](#从源码构建)。APK 授权前请核对[签名证书指纹](SECURITY.md#android-release-identity)。USB 接入时无需安装 APK，想测触控、声音或流畅度时再装。
 
-**升级到 v0.6.3**　本版减少高刷新率下的误丢帧，改善带宽突然下降时的卡顿。使用电脑连接时，请一起更新设备端程序和包内的采集 JAR。手机独立运行时更新 APK。使用中继的用户请同步更新中继，重新打开网页即可，原有密钥和显示设置都会保留。
+**升级到 v0.6.4**　本版改善「超清」下连续滑动的卡顿。更新 USB 设备端程序或独立运行的 APK。使用中继时也请更新中继。采集 JAR 与 v0.6.3 相同。刷新网页或退出后重开主屏幕 App 即可，原有密钥和显示设置会保留。
 
 ## 在电脑上试用直连
 
@@ -147,7 +147,7 @@ iPhone 锁定竖屏而 Android 播放横屏视频时，可开启「横竖不同�
 
 **超清**优先使用手机原始分辨率，长边最高 3200 像素。比如 1080 × 2400 的手机可以原尺寸传输，较小的屏幕不会放大。点 **FPS → 视频** 查看实际分辨率。想节省流量可以选「均衡」或「流畅」。
 
-从 v0.6.0 起，默认画质为「超清」。手动切换后会记住你的选择。更新到 v0.6.3 不会重置画质、密钥、编码、帧率或全屏设置。
+从 v0.6.0 起，默认画质为「超清」。手动切换后会记住你的选择。更新到 v0.6.4 不会重置画质、密钥、编码、帧率或全屏设置。
 
 建议编码选「自动」。网关会结合 Android 编码器和浏览器解码能力选择格式。Android 10 及以上还会参考厂商提供的[性能点](https://developer.android.com/media/optimize/performance/codec)，优先选能覆盖当前画面尺寸和目标帧率的硬件编码器。硬件条件相当时优先 H.265，其次 AV1、H.264。只有软件编码可用时，通常 H.264 更省处理器资源。也可以手动指定格式。连接前会标出本浏览器无法解码的格式。具体分辨率和手机端编码能力在连接时确认。
 
@@ -161,13 +161,15 @@ iPhone 锁定竖屏而 Android 播放横屏视频时，可开启「横竖不同�
 
 如果请求的帧率已经覆盖手机屏幕支持的所有刷新率，采集端会跳过编码器的重复限帧。软件不会修改手机的刷新率和省电设置。要体验 120 FPS，请在安卓开启高刷新率，同时确认正在使用的应用也支持高帧率。
 
-需要在断开后查看表现时，给 **USB 设备端**的启动命令加上 `-session-stats`。每次断开后会在本机输出一条[统计摘要](docs/design.md#usb-session-summary)，可以对比操作期间的采集、接收和绘制帧率。摘要不包含画面、坐标、输入内容或密钥。
+需要在断开后查看表现时，给 **USB 设备端**的启动命令加上 `-session-stats`。每次断开后会在本机输出一条[统计摘要](docs/design.md#usb-session-summary)，可以分画质对比操作期间的采集、接收、绘制帧率和实际接收的视频码率。摘要不包含画面、坐标、输入内容或密钥。
 
 ### 帧率优先与实测
 
 按下、抬起和文字走独立的可靠流。网络丢了心跳时，下一次触摸无需等待心跳重传。按下和抬起在约 18 毫秒后各补发一次，只有刚好缺少的下一条指令才能提前生效，同一次触摸只处理一遍。移动轨迹和画面反馈走数据报。长按期间，每隔 50 毫秒确认一次触点，连续 400 毫秒没有有效确认就取消整个手势。可以在本机[模拟触摸前或触摸时短暂断网](CONTRIBUTING.md#measure-input-during-packet-loss)，检查反应时间和拖动落点。
 
 上表列的是目标码率上限。使用或切换到「超清」时，初始预算最高为 6 Mbps。链路通畅时，60 FPS 可升到 20 Mbps，120 FPS 可升到 30 Mbps。浏览器把接收、解码和绘制放在独立线程，减少页面交互的影响。画面变化时，每秒最多反馈 20 次收到的帧、字节数和时间戳。任意一段中继链路上，QUIC 往返时间快速上升，或丢包后发送窗口收缩，都能提前触发调节。网络跟不上时先请求 Android 降码率，持续吃紧时等手指抬起再降分辨率，保留原来的帧率上限。两种帧率都可把视频目标降到 550 kbps，此时文字会变糊。链路好转后，浏览器用连续三个关键帧的传输耗时估算带宽。松手或滚轮操作后的 750 毫秒内，码率可以提高，分辨率暂不上调。带宽够用时，「超清」可以跳过中间档位，直接恢复原屏。编码器可能超出目标码率，也可能只支持较低分辨率。
+
+连续滑动时，「超清」会检查编码器实际输出的数据量。大帧开始排队时，先降低码率，维持当前分辨率和帧率上限。解码器处理积压帧时仍会更新画面。上一帧已经送达后，两次滑动之间的静止时间不再计入传输积压。
 
 快速滑动停止后，「超清」保留最后一帧，避免强制补发大关键帧导致小字变糊或下次操作延迟。「均衡」和「流畅」仍可在 Android 重复最后一帧、链路充足时请求一次关键帧。如果之前因编码积压降低了分辨率，等 45 秒保护期结束且传输稳定后，停在当前页阅读也能逐级恢复清晰度。操作工具栏和键盘也会推迟这次恢复，停止操作至少 2.5 秒后才会尝试。
 

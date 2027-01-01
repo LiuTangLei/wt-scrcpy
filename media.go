@@ -185,6 +185,10 @@ type videoClock struct {
 	hideAt        atomic.Int64 // 0 visible, >0 cutoff in µs, -1 skipped video
 	refine        atomic.Int64
 	captureUS     atomic.Int64
+	deltaBytes    atomic.Uint64
+	repeatBytes   atomic.Uint32 // smaller of two consecutive 100 ms repeats
+	keyAt         atomic.Int64
+	keyFrame      atomic.Uint64
 	capturePeak   atomic.Int64
 	burstAt       atomic.Int64
 	burstDrops    atomic.Uint64
@@ -248,6 +252,15 @@ func (v *videoClock) breakGroup(group uint32) {
 	}
 }
 
+// Android is configured for one key every quarter second. When a
+// repair falls within the last 1/30 s of that group, a scheduled key
+// may already be in the encoder. The control loop bounds the wait.
+func (v *videoClock) keySoon(fps int) bool {
+	key := v.keyFrame.Load()
+	left := int64(key) + int64(fps/4) - int64(v.frames.Load())
+	return key > 0 && left > 0 && left <= int64(fps/30)
+}
+
 func (v *videoClock) needsKey() bool {
 	group := v.broken.Swap(0)
 	return group != 0 && group == v.group.Load()
@@ -284,6 +297,7 @@ func (v *videoClock) visibility(hidden bool, now time.Duration) string {
 func readVideo(ctx context.Context, r io.Reader, codec string, q chan videoFrame, clock *videoClock) error {
 	v := videoSource{codec: codec}
 	var group uint32
+	var repeated int
 	skip := true
 	for {
 		data, key, err := v.next(r)
@@ -299,6 +313,8 @@ func readVideo(ctx context.Context, r io.Reader, codec string, q chan videoFrame
 			// The browser can now detect a missing first picture on a live
 			// control connection, and the next key starts its own group.
 			clock.latest.Add(1)
+			clock.repeatBytes.Store(0)
+			repeated = 0
 			skip = true
 			continue
 		}
@@ -322,7 +338,15 @@ func readVideo(ctx context.Context, r io.Reader, codec string, q chan videoFrame
 			}
 		}
 		pts := int64(be.Uint64(frame))
-		refine := v.queue.pts > 0 && v.tail.ended(pts-v.queue.pts, key)
+		deltaUS := pts - v.queue.pts
+		refine := v.queue.pts > 0 && v.tail.ended(deltaUS, key)
+		if !key && deltaUS == 100_000 {
+			clock.repeatBytes.Store(uint32(min(len(frame), repeated)))
+			repeated = len(frame)
+		} else if repeated > 0 {
+			clock.repeatBytes.Store(0)
+			repeated = 0
+		}
 		draining := v.queue.draining(captured, pts)
 		queued := v.queue.sample(captured, pts)
 		clock.captureUS.Store(queued)
@@ -330,6 +354,12 @@ func readVideo(ctx context.Context, r io.Reader, codec string, q chan videoFrame
 			clock.capturePeak.Store(queued)
 		}
 		mark := clock.mark(frame, captured)
+		if key {
+			clock.keyAt.Store(mark)
+			clock.keyFrame.Store(clock.frames.Load())
+		} else {
+			clock.deltaBytes.Add(uint64(len(frame)))
+		}
 		// Mark even suppressed frames so a foreground heartbeat cannot
 		// unlock input on the last image from before the app switch.
 		if cutoff := clock.hideAt.Load(); cutoff < 0 || cutoff > 0 && mark >= cutoff && clock.hideAt.CompareAndSwap(cutoff, -1) {

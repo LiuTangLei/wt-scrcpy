@@ -204,7 +204,7 @@ func TestConfirmedFreezeCanRetireABlockedKey(t *testing.T) {
 			}
 			s.clock.longEdge.Store(2400)
 			r.target.bitrate = 10_120_000
-			if !r.early(s.now, true) {
+			if !r.early(s.now, &videoClock{audio: true}) {
 				t.Fatal("missing initial rate cut")
 			}
 			reduced := r.target.bitrate
@@ -406,11 +406,11 @@ func TestKeyBurstAfterResizeNeedsDeliveryEvidence(t *testing.T) {
 	}
 	r.resized, r.changed = s.now-time.Second, s.now-time.Second
 	r.target, r.lastAdjustment = profile{2160, 4_900_000}, "recovery"
-	if r.early(s.now+25*time.Millisecond, true) {
+	if r.early(s.now+25*time.Millisecond, &videoClock{audio: true}) {
 		t.Fatal("an isolated path hint collapsed a healthy new surface")
 	}
 	s.step(r, 70*time.Millisecond, 15, true)
-	if !r.early(s.now+30*time.Millisecond, true) || r.target.bitrate >= 4_900_000 {
+	if !r.early(s.now+30*time.Millisecond, &videoClock{audio: true}) || r.target.bitrate >= 4_900_000 {
 		t.Fatal("a growing queue after resize must still cut the rate")
 	}
 }
@@ -686,7 +686,7 @@ func TestFirstRateProbeAfterSharpCut(t *testing.T) {
 	for range 8 {
 		s.step(r, 15*time.Millisecond, 15, false)
 	}
-	if !r.early(s.now, true) || r.target.bitrate != 600_000 {
+	if !r.early(s.now, &videoClock{audio: true}) || r.target.bitrate != 600_000 {
 		t.Fatal("missing initial cut")
 	}
 	// Three short key transfers suggest a 1.3 Mbps video budget on a
@@ -707,7 +707,7 @@ func TestKeyTransferRecoveryWithAudio(t *testing.T) {
 	for range 8 {
 		s.step(r, 15*time.Millisecond, 15, false)
 	}
-	if !r.early(s.now, true) || r.target.bitrate != 600_000 {
+	if !r.early(s.now, &videoClock{audio: true}) || r.target.bitrate != 600_000 {
 		t.Fatalf("missing room for audio: %+v", r.target)
 	}
 	s.report.KeyBps = 12_000_000
@@ -945,16 +945,16 @@ func TestGradualLatencyChangeIsNotABurst(t *testing.T) {
 func TestPathPressureCutsOnlyRateAndCoalescesAcrossHops(t *testing.T) {
 	r := newRateControl(profiles["balanced"], 120)
 	var s motionSample
-	if r.early(time.Second, false) {
+	if r.early(time.Second, &videoClock{}) {
 		t.Fatal("no delivery history")
 	}
 	for i := 0; i < 6; i++ {
 		s.step(r, 18*time.Millisecond, 15, false)
 	}
-	if !r.early(s.now, false) || r.target.bitrate != 1_000_000 || r.target.size != r.limit.size || s.clock.flush.Load() || r.lastAdjustment != "path" {
+	if !r.early(s.now, &videoClock{}) || r.target.bitrate != 1_000_000 || r.target.size != r.limit.size || s.clock.flush.Load() || r.lastAdjustment != "path" {
 		t.Fatalf("expected a live rate cut: %+v", r.target)
 	}
-	if r.early(s.now+time.Millisecond, false) || r.changes != 1 {
+	if r.early(s.now+time.Millisecond, &videoClock{}) || r.changes != 1 {
 		t.Fatal("same congestion reported from both hops")
 	}
 	for i := 0; i < 12; i++ {
@@ -963,10 +963,10 @@ func TestPathPressureCutsOnlyRateAndCoalescesAcrossHops(t *testing.T) {
 	if r.target.bitrate <= 1_000_000 {
 		t.Fatal("clear link did not probe")
 	}
-	if !r.early(s.now+20*time.Millisecond, false) || r.target.bitrate != 950_000 || s.clock.flush.Load() {
+	if !r.early(s.now+20*time.Millisecond, &videoClock{}) || r.target.bitrate != 950_000 || s.clock.flush.Load() {
 		t.Fatalf("failed probe should return near the previous bitrate: %+v", r.target)
 	}
-	if r.early(s.now+time.Second, false) {
+	if r.early(s.now+time.Second, &videoClock{}) {
 		t.Fatal("stale reading triggered a new cut")
 	}
 }
@@ -977,7 +977,7 @@ func TestSharpCutGetsTimeToReachTheBrowser(t *testing.T) {
 	for range 8 {
 		s.step(r, 20*time.Millisecond, 15, true)
 	}
-	if !r.early(s.now, true) {
+	if !r.early(s.now, &videoClock{audio: true}) {
 		t.Fatal("expected sharp cut")
 	}
 	// Reports for the old group keep arriving in a backed-up connection.
@@ -1060,16 +1060,16 @@ func TestHealthyDeliveryDuringCaptureBacklog(t *testing.T) {
 	r.observe(s.now, &s.clock, s.report, false)
 	// A QUIC hint followed the last healthy report by 54 ms while
 	// frames had already been delayed before their first media write.
-	if r.early(s.now+54*time.Millisecond, true) || r.target != r.limit || r.flushed {
+	if r.early(s.now+54*time.Millisecond, &videoClock{audio: true}) || r.target != r.limit || r.flushed {
 		t.Fatal("cut a healthy 3 Mbit/s path on a capture burst")
 	}
 	stale := *r
-	if !stale.early(r.checked+150*time.Millisecond, true) {
+	if !stale.early(r.checked+150*time.Millisecond, &videoClock{audio: true}) {
 		t.Fatal("stale delivery history suppressed a fresh signal")
 	}
 	s.step(r, 18*time.Millisecond, 15, false)
 	steady := *r
-	if !steady.early(s.now+20*time.Millisecond, true) {
+	if !steady.early(s.now+20*time.Millisecond, &videoClock{audio: true}) {
 		t.Fatal("a standing capture queue delayed an uplink response")
 	}
 	// While capture is still behind, a real bottleneck delivers just
@@ -1228,7 +1228,7 @@ func TestAbruptDropDuringFullSpeedProbe(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		s.step(r, 15*time.Millisecond, 15, false)
 	}
-	if r.target.bitrate != 3_000_000 || !r.early(s.now+40*time.Millisecond, false) || r.target.bitrate != minVideoRate {
+	if r.target.bitrate != 3_000_000 || !r.early(s.now+40*time.Millisecond, &videoClock{}) || r.target.bitrate != minVideoRate {
 		t.Fatalf("sharp drop during a full probe was ignored: %+v", r.target)
 	}
 }
@@ -1242,7 +1242,7 @@ func TestSecondDropAfterCeilingRecovery(t *testing.T) {
 	}
 	// The last increase held for a complete probe interval. Returning
 	// just below the old target now would still saturate the new link.
-	if r.target.bitrate != 4_000_000 || !r.early(s.now, false) || r.target.bitrate != 1_000_000 {
+	if r.target.bitrate != 4_000_000 || !r.early(s.now, &videoClock{}) || r.target.bitrate != 1_000_000 {
 		t.Fatalf("mistook a second bandwidth drop for a failed probe: %+v", r.target)
 	}
 	if s.clock.flush.Load() || r.target.size != r.limit.size {
@@ -1259,7 +1259,7 @@ func TestStallDuringProbeRollback(t *testing.T) {
 	for i := 1; i < 10; i++ {
 		s.step(r, 15*time.Millisecond, 15, false)
 	}
-	if !r.early(s.now, false) || r.target.bitrate != 3_420_000 {
+	if !r.early(s.now, &videoClock{}) || r.target.bitrate != 3_420_000 {
 		t.Fatal("expected one small rollback")
 	}
 	// Only one frame per report gets through even after the rollback.
@@ -1361,5 +1361,210 @@ func TestPresetRespectsPressure(t *testing.T) {
 	r = newRateControl(profiles["fast"], 120)
 	if changed, resize := r.preset(profiles["detail"], time.Second); !changed || !resize || r.target != (profile{3200, 6_000_000}) || r.limit.bitrate != 30_000_000 || r.lastAdjustment != "preset" || r.changes != 1 {
 		t.Fatalf("live upgrade bypassed the bounded start: %+v", r)
+	}
+}
+
+func TestFirstFramesAfterStillPicture(t *testing.T) {
+	// The device repeated the last picture, then produced no more frames
+	// for 700 ms. The browser sends a report just before the swipe arrives.
+	for _, blocked := range []bool{false, true} {
+		r := newRateControl(profiles["detail"], 120)
+		var clock videoClock
+		clock.latest.Store(900_000)
+		clock.frames.Store(11)
+		d := delivery{Mark: 900_000, Received: 11, Drawn: 11, RTT: 18}
+		for ms := 0; ms <= 650; ms += 50 {
+			d.HeldMS = ms
+			r.observe(time.Duration(918+ms)*time.Millisecond, &clock, d, true)
+		}
+		for ms := 700; ms <= 1000; ms += 50 {
+			clock.frames.Add(6)
+			clock.latest.Store(int64(900+ms) * 1000)
+			d.HeldMS = ms
+			if !blocked && ms > 700 {
+				d.Mark = clock.latest.Load()
+				d.HeldMS = 0
+				d.Received = int64(clock.frames.Load())
+				d.Drawn = d.Received
+			}
+			changed, resize := r.observe(time.Duration(918+ms)*time.Millisecond, &clock, d, false)
+			if resize || (changed || clock.flush.Load()) && (ms <= 800 || !blocked) {
+				t.Fatalf("charged time on the still screen to new frames at %d ms: %+v", ms, r.target)
+			}
+		}
+		if blocked && r.target.bitrate >= 6_000_000 {
+			t.Fatal("did not detect a real stall after resuming")
+		}
+	}
+}
+
+func TestLossReportsFromOneFlight(t *testing.T) {
+	for _, progress := range []bool{true, false} {
+		r := newRateControl(profiles["detail"], 120)
+		var s motionSample
+		s.step(r, 20*time.Millisecond, 15, true)
+		s.clock.recordWindow(5_000_000)
+		s.step(r, 20*time.Millisecond, 15, false)
+		if r.target.bitrate != 4_500_000 {
+			t.Fatalf("first loss was ignored: %+v", r.target)
+		}
+		for i := 1; i <= 3; i++ {
+			s.now += 50 * time.Millisecond
+			if progress {
+				s.clock.latest.Store(s.now.Microseconds())
+				s.clock.frames.Add(6)
+				s.report.Mark += 50_000
+				s.report.Received += 6
+				s.report.Drawn += 6
+			} else {
+				s.report.HeldMS += 50
+			}
+			s.clock.recordWindow(2_000_000)
+			changed, resize := r.observe(s.now, &s.clock, s.report, false)
+			if resize || s.clock.flush.Load() {
+				t.Fatal("a window update broke prediction")
+			}
+			if i == 1 || i == 2 && !progress {
+				if changed || r.target.bitrate != 4_500_000 {
+					t.Fatal("charged the same loss twice")
+				}
+				continue
+			}
+			if !changed || r.target.bitrate != 1_400_000 {
+				t.Fatal("missed continued loss after a new frame or the bounded wait")
+			}
+			break
+		}
+	}
+}
+
+func TestMotionDemandNeedsDeliveryPressure(t *testing.T) {
+	for _, tc := range []struct {
+		preset string
+		delta  uint64
+		lag    int64
+		keyBps int
+		want   int
+	}{
+		{"detail", 90000, 15, 14_000_000, 4_200_000},
+		{"detail", 90000, 0, 14_000_000, 6_000_000},
+		{"detail", 90000, 15, 24_000_000, 6_000_000},
+		{"detail", 0, 15, 14_000_000, 6_000_000},
+		{"balanced", 90000, 15, 14_000_000, 6_000_000},
+	} {
+		r := newRateControl(profiles[tc.preset], 120)
+		var src videoClock
+		for i := int64(0); i <= 2; i++ {
+			now := time.Duration(600+50*i) * time.Millisecond
+			src.latest.Store(now.Microseconds())
+			src.frames.Add(6)
+			d := delivery{Mark: now.Microseconds() - 20_000, Received: 6 * (1 + i), Drawn: 6 * (1 + i), RTT: 20}
+			if i == 0 {
+				d.KeyBps = tc.keyBps
+			} else {
+				d.Mark -= tc.lag * 1000
+				src.deltaBytes.Add(tc.delta)
+			}
+			changed, resize := r.observe(now, &src, d, false)
+			if resize || i < 2 && changed || src.flush.Load() {
+				t.Fatalf("unexpected reset or early cut for %+v", tc)
+			}
+		}
+		if r.target.bitrate != tc.want || tc.want < initialVideoRate && r.lastAdjustment != "burst" {
+			t.Fatalf("%+v got %d", tc, r.target.bitrate)
+		}
+	}
+}
+
+func TestPressureAtNativeKeyKeepsPrediction(t *testing.T) {
+	r := newRateControl(profiles["detail"], 120)
+	var s motionSample
+	for range 6 {
+		s.step(r, 18*time.Millisecond, 15, false)
+	}
+	s.clock.keyAt.Store(s.now.Microseconds())
+	if !r.early(s.now+25*time.Millisecond, &s.clock) || r.target.bitrate != 4_200_000 || r.flushed {
+		t.Fatalf("isolated key caused a deep cut: %+v", r.target)
+	}
+	if r.early(s.now+50*time.Millisecond, &s.clock) {
+		t.Fatal("duplicate pressure after a key")
+	}
+}
+
+func TestLargeRepeatBeforeSwipe(t *testing.T) {
+	for _, tc := range []struct {
+		bytes  uint32
+		keyBps int
+		held   bool
+		want   int
+	}{
+		{14000, 0, false, 3_000_000},
+		{14000, 16_000_000, false, 4_000_000},
+		{14000, 38_000_000, false, initialVideoRate},
+		{5000, 16_000_000, false, initialVideoRate},
+		{14000, 16_000_000, true, initialVideoRate},
+	} {
+		r := newRateControl(profiles["detail"], 120)
+		var s motionSample
+		s.now = 600 * time.Millisecond
+		s.step(r, 20*time.Millisecond, 15, true)
+		s.clock.repeatBytes.Store(tc.bytes)
+		s.clock.latest.Store(900_000)
+		s.clock.frames.Add(1)
+		d := delivery{Mark: 900_000, Received: 16, Drawn: 16, Bytes: 110000, RTT: 20, KeyBps: tc.keyBps}
+		_, resize := r.observe(920*time.Millisecond, &s.clock, d, !tc.held)
+		if resize || r.target.bitrate != tc.want || s.clock.flush.Load() || tc.want < initialVideoRate && r.lastAdjustment != "still" {
+			t.Fatalf("%+v got %+v", tc, r.target)
+		}
+	}
+}
+
+func TestUltraCanRecoverDuringLowFrameRateMotion(t *testing.T) {
+	r := newRateControl(profiles["detail"], 120)
+	var src videoClock
+	src.repeatBytes.Store(1500)
+	step := func(ms int) {
+		now := time.Duration(ms) * time.Millisecond
+		src.latest.Store(now.Microseconds() - 18_000)
+		frames := src.frames.Add(1)
+		r.observe(now, &src, delivery{Mark: src.latest.Load(), RTT: 18, Received: int64(frames), Drawn: int64(frames), KeyBps: 18_000_000}, true)
+	}
+	for ms := 100; ms <= 3000; ms += 100 {
+		step(ms)
+	}
+	if r.target.bitrate != initialVideoRate {
+		t.Fatal("stationary repeats raised the bitrate")
+	}
+	src.repeatBytes.Store(0)
+	for ms := 3050; ms <= 4550; ms += 50 {
+		step(ms)
+	}
+	if r.target.bitrate <= initialVideoRate {
+		t.Fatal("real 20 FPS motion mistaken for stationary repeats")
+	}
+}
+
+func TestUltraRepeatHeadroom(t *testing.T) {
+	r := newRateControl(profiles["detail"], 120)
+	r.target.bitrate = 10_000_000
+	r.keyRate = 16_000_000
+	// 8000 bytes takes exactly 4 ms. Larger repeats can hold back
+	// a boost but only oversized ones warrant going below startup.
+	for _, tc := range []struct {
+		bytes uint32
+		want  int
+	}{
+		{0, 10_000_000},
+		{8000, 10_000_000},
+		{10000, initialVideoRate},
+		{18000, 4_000_000},
+	} {
+		if got := r.afterRepeats(time.Second, tc.bytes); got != tc.want {
+			t.Fatalf("%d byte repeats: got %d, want %d", tc.bytes, got, tc.want)
+		}
+	}
+	r.keyRate = 0
+	if r.afterRepeats(time.Second, 10000) != r.target.bitrate {
+		t.Fatal("ordinary repeats without a path estimate should leave a boost intact")
 	}
 }

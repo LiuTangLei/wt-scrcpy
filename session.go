@@ -402,7 +402,7 @@ func serveMirror(parent context.Context, s *wt.Session, m *mirror, stream *wt.St
 	go readDatagrams(ctx, s, clock, points, reports)
 	rates := newRateControl(m.captureProfile(q), m.fps)
 	if m.sessionStats {
-		rates.stats = new(sessionStats)
+		rates.stats = &sessionStats{quality: q}
 		defer rates.stats.report(m, clock, rates)
 	}
 	c := controller{out: m.control, fingers: make(map[uint32]input)}
@@ -413,6 +413,20 @@ func serveMirror(parent context.Context, s *wt.Session, m *mirror, stream *wt.St
 	// A lost path must not leave a long press on Android. While a contact
 	// is down the browser confirms it every 50 ms, even on a still screen.
 	const holdLimit = 400 * time.Millisecond
+	// Never block input waiting for a scheduled key. If the encoder
+	// misses its cadence, request one after a single bounded wait.
+	var syncDue <-chan time.Time
+	var syncGroup uint32
+	requestKey := func(repair bool) error {
+		group := clock.group.Load()
+		if repair && clock.keySoon(m.fps) {
+			if syncDue == nil || syncGroup != group {
+				syncGroup, syncDue = group, time.After(time.Second/30)
+			}
+			return nil
+		}
+		return c.handle(input{Type: "sync"})
+	}
 	var lastReport uint32
 	var order actionOrder
 	contact := time.NewTimer(0)
@@ -426,12 +440,21 @@ func serveMirror(parent context.Context, s *wt.Session, m *mirror, stream *wt.St
 			return nil
 		case err := <-done:
 			return err
+		case <-syncDue:
+			syncDue = nil
+			if syncGroup == clock.group.Load() {
+				m.control.SetWriteDeadline(time.Now().Add(time.Second))
+				if err := c.handle(input{Type: "sync"}); err != nil {
+					return fmt.Errorf("request video sync: %w", err)
+				}
+			}
+			continue
 		case group := <-clock.pressure:
-			prior := rates.target.bitrate
-			if !rates.early(time.Since(clock.start), clock.audio) {
+			if !rates.early(time.Since(clock.start), clock) {
 				continue
 			}
-			if rates.target.bitrate*2 <= prior && group == clock.group.Load() {
+			repair := rates.flushed && group == clock.group.Load()
+			if repair {
 				// Stop adding full-rate deltas while the requested key is
 				// in flight. A small probe rollback keeps both lanes live.
 				clock.recoveryRate.Store(uint32(rates.target.bitrate))
@@ -441,8 +464,12 @@ func serveMirror(parent context.Context, s *wt.Session, m *mirror, stream *wt.St
 			if err := c.setVideoLimits(rates.target, false); err != nil {
 				return fmt.Errorf("video limits: %w", err)
 			}
-			if err := c.handle(input{Type: "sync"}); err != nil {
-				return fmt.Errorf("request video sync: %w", err)
+			// A small rollback keeps the current prediction chain. An extra
+			// key at the same bottleneck can be larger than the entire cut.
+			if repair {
+				if err := requestKey(true); err != nil {
+					return fmt.Errorf("request video sync: %w", err)
+				}
 			}
 			continue
 		case <-contact.C:
@@ -481,7 +508,7 @@ func serveMirror(parent context.Context, s *wt.Session, m *mirror, stream *wt.St
 			missing := clock.needsKey() && !resize
 			if rates.refineStill(now, clock, idle && !changed) || cut || missing {
 				m.control.SetWriteDeadline(time.Now().Add(time.Second))
-				if err := c.handle(input{Type: "sync"}); err != nil {
+				if err := requestKey(cut || missing); err != nil {
 					return fmt.Errorf("request video sync: %w", err)
 				}
 			}
@@ -500,6 +527,9 @@ func serveMirror(parent context.Context, s *wt.Session, m *mirror, stream *wt.St
 				return err
 			}
 			q = requested
+			if rates.stats != nil {
+				rates.stats.quality = q
+			}
 			if changed, resize := rates.preset(m.captureProfile(q), time.Since(clock.start)); changed {
 				if err := c.setVideoLimits(rates.target, resize); err != nil {
 					return fmt.Errorf("video profile: %w", err)
