@@ -7,14 +7,14 @@
 ### 超清模式下的连续滑动
 
 - 如果连续滑动时画面越积越多，且编码器在降码率后仍持续超出预算，超清可在松手后暂时降低分辨率。无需等到画面静止，帧率上限保持不变。
-- 连接时选择「超清」和「自动」编码，如果硬件条件相当，且浏览器接受硬件解码偏好并报告 AV1 播放流畅、省电，优先选择 AV1。手动指定编码的行为不变。
+- 修正 WebKit 在高帧率下对 AV1 解码能力的判断。连接时选择「超清」和「自动」编码，如果硬件条件相当，且浏览器接受硬件解码偏好并报告 AV1 播放流畅、省电，优先选择 AV1。手动指定编码的行为不变。
 - 保留首帧解码的启动等待时间，避免测速探测过早触发断线。进入正常播放后的心跳超时仍为 2.8 秒。
 - 请更新 USB 设备端程序或独立运行的 APK 以及使用中的中继。采集 JAR 与 v0.6.5 相同。重新连接即可，原有密钥和偏好会保留。
 
 ### Repeated swipes on Ultra
 
 - If the encoder keeps exceeding a reduced bitrate while the video queue grows, Ultra can temporarily reduce resolution between gestures even when scrolling continues. The frame rate limit stays in place.
-- When otherwise equal hardware encoders are available, Auto on Ultra prefers AV1 if the browser accepts a hardware preference and reports smooth, power-efficient decoding. Manual selections are unchanged.
+- Query WebKit with an AV1 level suited to the requested frame rate. When otherwise equal hardware encoders are available, Auto on Ultra prefers AV1 if the browser accepts a hardware preference and reports smooth, power-efficient decoding. Manual selections are unchanged.
 - Keep the startup allowance through the initial timing probe so a slow first decode can complete. The foreground heartbeat timeout remains 2.8 seconds during playback.
 - Update the USB host or standalone APK and any relay. The capture JAR is unchanged from v0.6.5. Reconnect with the existing key and preferences.
 

@@ -41,11 +41,15 @@ export async function decoderOffers(mode, quality, fps) {
   const width = Math.round(height * 9 / 20 / 2) * 2
   const candidates = mode === 'auto' ? Object.keys(profiles) : [mode]
   const offers = await Promise.all(candidates.map(async codec => {
-    const id = profiles[codec]
-    const cfg = await decoderConfig(id, width, height)
+    const cfg = await decoderConfig(profiles[codec], width, height)
     if (!cfg) return null
     let efficient = false
     if (navigator.mediaCapabilities?.decodingInfo) {
+      // WebKit checks the AV1 level against the requested frame rate.
+      // Use 5.2 for 120 FPS, 5.1 for Ultra at 60 FPS and 4.1 otherwise.
+      // The decoder itself uses the actual stream configuration.
+      const level = target === 120 ? '14' : quality === 'detail' ? '13' : '09'
+      const id = codec === 'av1' ? `av01.0.${level}M.08` : profiles[codec]
       const result = await navigator.mediaCapabilities.decodingInfo({
         type: 'file',
         video: {contentType: 'video/mp4; codecs="' + id + '"', width, height,

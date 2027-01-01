@@ -23,6 +23,32 @@ test('the decoder probe requests hardware first and excludes unsupported formats
   assert.deepEqual(await availableDecoders(), ['h265','h264'])
 })
 
+test('AV1 efficiency probes use a level that covers the preset and FPS', async t => {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+  t.after(() => {
+    if (saved) Object.defineProperty(globalThis, 'navigator', saved)
+    else delete globalThis.navigator
+    delete globalThis.VideoDecoder
+  })
+  globalThis.VideoDecoder = {isConfigSupported: async () => ({supported:true})}
+  const probes = []
+  const mediaCapabilities = {
+    async decodingInfo({video}) {
+      probes.push([video.contentType, video.height, video.framerate])
+      return {supported:true, smooth:true, powerEfficient:true}
+    },
+  }
+  Object.defineProperty(globalThis, 'navigator', {value:{mediaCapabilities}, configurable:true})
+  for (const [quality, fps, level, height] of [
+    ['detail', 0, '14', 3200], ['detail', 60, '13', 3200],
+    ['balanced', 120, '14', 1600], ['fast', 60, '09', 1024],
+  ]) {
+    const [offer] = await decoderOffers('av1', quality, fps)
+    assert.equal(offer.efficient, true)
+    assert.deepEqual(probes.pop(), [`video/mp4; codecs="av01.0.${level}M.08"`, height, fps || 120])
+  }
+})
+
 function video(...groups) {
   const chunks = [Uint8Array.of(1)]
   for (const [group, ...frames] of groups) {
