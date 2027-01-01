@@ -10,6 +10,7 @@
 - 超清以最高 6 Mbps 起播。根据链路余量，60 FPS 目标最高 20 Mbps，120 FPS 最高 30 Mbps。流量有限时可以选「均衡」或「流畅」。
 - 网络吃紧时先降码率，持续积压再降分辨率。带宽恢复时无需跑满峰值码率即可恢复原屏。自动调节保留所选帧率上限，实际帧率取决于设备和网络。
 - 超清在滑动停止时保留最后一帧，避免额外的大关键帧模糊小字。丢帧修复仍然生效。
+- 快速起滑时，提前到达的移动点会在按下指令确认后生效。请求 120 FPS 但采集和绘制持续在 60 FPS 左右时，「流畅度」会提示检查安卓的刷新率设置。
 - 前台播放时，视频接收或绘制可在两次常规心跳之间补发一次心跳，减少 WebKit 短暂停顿导致的重连。
 - 旧版本会自动保存默认画质。升级后首次打开统一选「超清」，之后记住手动选择。已保存的密钥、编码、帧率和全屏设置保持不变。
 
@@ -21,6 +22,7 @@
 - Start or switch to Ultra at up to 6 Mbps. With enough capacity, the target can reach 20 Mbps at 60 FPS or 30 Mbps at 120 FPS. Choose Balanced or Fast to save data.
 - Reduce bitrate first and resize after sustained pressure. Recover native pixels without waiting for peak bandwidth. The selected FPS cap stays in place. Actual frame rate depends on the devices and network.
 - Ultra keeps the final picture after scrolling. Forcing a large key frame can soften small text. Recovery after missing video remains active.
+- Apply an early movement as soon as its press arrives. Motion now suggests checking Android refresh settings when capture and drawing stay near 60 FPS on a 120 FPS request.
 - During motion a video arrival or draw can send a heartbeat between regular samples. This reduces reconnects during short WebKit stalls.
 - Older releases saved the default quality automatically. The first launch after this upgrade selects Ultra. Subsequent choices are remembered. Saved keys, codec, FPS and full screen settings stay in place.
 

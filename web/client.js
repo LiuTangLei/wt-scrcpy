@@ -158,7 +158,8 @@ export class Session {
         break
       case 'device':
         this.encoderKind = ['hw','sw','hybrid'].includes(msg.value.kind) ? msg.value.kind : undefined
-        this.fastSoftware = this.encoderKind === 'sw' && msg.value.fps === 120 && msg.value.codec !== 'h264'
+        this.fpsLimit = msg.value.fps
+        this.fastSoftware = this.encoderKind === 'sw' && this.fpsLimit === 120 && msg.value.codec !== 'h264'
         ui.device(msg.value.name, msg.value, this.relay)
         break
       case 'decoder': ui.decoder(msg.value); break

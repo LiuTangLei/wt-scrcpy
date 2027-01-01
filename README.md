@@ -156,7 +156,7 @@ At 120 FPS, **Fast** caps software H.265 at 512 pixels and software AV1 at 640 p
 
 Automatic FPS requests 120 only when Android reports a hardware encoder and the browser accepts a hardware preference or reports smooth, power-efficient playback. Otherwise it requests 60. [WebCodecs hardware preferences](https://www.w3.org/TR/webcodecs/#hardware-acceleration) are hints. A 120 FPS setting caps the requested rate. Actual output depends on motion, capture, encoding, network capacity, decoding, refresh rate and power settings.
 
-If interaction feels slow, try Fast at 60 FPS. Check **In / Decode / Draw** and **Refresh estimate** while moving content. A static phone produces fewer frames. Control RTT measures a round trip to the device host. Relayed sessions also show each leg. Physical touch-to-display latency includes capture, encoding, decoding and display time. See [design and limitations](docs/design.md).
+If scrolling feels uneven, scroll for a few seconds and open **FPS → Motion**. When you request 120 FPS and both capture and drawing stay near 60 FPS, check Android’s refresh rate, Battery Saver and any app frame limit. If capture is faster than drawing, compare **In / Decode / Draw** and **Refresh estimate** and try Balanced or Fast. A static phone produces fewer frames. Control RTT measures a round trip to the device host. Relayed sessions also show each leg. Physical touch-to-display latency includes capture, encoding, decoding and display time. See [design and limitations](docs/design.md).
 
 ### Keep motion smooth
 

@@ -64,7 +64,7 @@ func TestGestureOrderingAndRelease(t *testing.T) {
 	event("move", 1, 1, 10) // overtook down
 	event("down", 1, 0, 50)
 	event("down", 2, 0, 332)
-	event("settle", 1, 1, 10) // the first move arrived before its press
+	event("settle", 1, 1, 10) // already applied with the press
 	event("move", 1, 1, 10)
 	event("move", 1, 4, 90)
 	event("settle", 1, 4, 90)
@@ -84,7 +84,7 @@ func TestGestureOrderingAndRelease(t *testing.T) {
 		action byte
 		id     uint64
 		x      uint32
-	}{{0, 1, 50}, {0, 2, 332}, {2, 1, 10}, {2, 1, 90}, {2, 1, 110}, {1, 1, 110}, {3, 2, 332}}
+	}{{0, 1, 50}, {2, 1, 10}, {0, 2, 332}, {2, 1, 90}, {2, 1, 110}, {1, 1, 110}, {3, 2, 332}}
 	if b.Len() != len(want)*32 || len(c.fingers) != 0 {
 		t.Fatalf("%d bytes, held %v", b.Len(), c.fingers)
 	}
@@ -93,6 +93,43 @@ func TestGestureOrderingAndRelease(t *testing.T) {
 		if p[0] != 2 || p[1] != w.action || be.Uint64(p[2:]) != w.id || be.Uint32(p[10:]) != w.x || be.Uint32(p[14:]) != 101 || be.Uint16(p[18:]) != 720 || be.Uint16(p[20:]) != 1600 || (be.Uint16(p[22:]) == 0) != (w.action == 1 || w.action == 3) {
 			t.Fatalf("unexpected touch packet %d: %x", i, p)
 		}
+	}
+}
+
+func TestMovesOvertakingPress(t *testing.T) {
+	var wire bytes.Buffer
+	c := controller{out: &wire, fingers: make(map[uint32]input)}
+	emit := func(kind string, id, seq uint32, x, width int, expiry int64) {
+		t.Helper()
+		if err := c.handle(input{Type: kind, ID: id, Seq: seq, W: width, H: 100, X: x, UntilUS: expiry}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	emit("move", 42, 1, 25, 100, 120)
+	emit("move", 41, 2, 20, 100, 120)
+	emit("move", 41, 1, 10, 100, 110)
+	if wire.Len() != 0 || len(c.fingers) != 0 {
+		t.Fatal("motion alone pressed a finger")
+	}
+	emit("down", 41, 0, 1, 100, 100)
+	emit("down", 42, 0, 2, 100, 100)
+	emit("up", 41, 3, 20, 100, 130)
+	emit("move", 41, 4, 30, 100, 140)
+	emit("move", 43, 1, 35, 100, 140)
+	emit("release", 0, 0, 0, 0, 0)
+	emit("down", 43, 0, 3, 100, 130)
+	emit("move", 44, 1, 40, 100, 145)
+	emit("down", 44, 0, 4, 100, 150) // movement could have expired
+	emit("move", 45, 1, 50, 200, 170)
+	emit("down", 45, 0, 5, 100, 160) // different surface
+	for i, want := range [][2]byte{{0, 1}, {2, 20}, {0, 2}, {2, 25}, {1, 20}, {3, 25}, {0, 3}, {0, 4}, {0, 5}} {
+		b := wire.Next(32)
+		if len(b) != 32 || b[1] != want[0] || be.Uint32(b[10:]) != uint32(want[1]) {
+			t.Fatalf("input %d: expected action %d at x=%d, got %x", i, want[0], want[1], b)
+		}
+	}
+	if wire.Len() != 0 {
+		t.Fatalf("extra input %x", wire.Bytes())
 	}
 }
 

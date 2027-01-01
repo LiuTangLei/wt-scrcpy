@@ -132,7 +132,7 @@
 #motionPanel .trace-caption { align-items: center; margin: 0 0 6px; min-height: 32px }
 #gapPick { min-height: 44px; font-weight: 600; font-size: 13px; padding-inline: 6px; color: var(--mint) }
 #motionPanel .details { --row: 7px; margin: 9px 0 4px }
-#infoDialog #refreshNote { color: var(--mint); font-size: 13px; margin: 8px 0 0; line-height: 1.45 }
+#infoDialog #sourceNote, #infoDialog #refreshNote { color: var(--mint); font-size: 13px; margin: 8px 0 0; line-height: 1.45 }
 #infoDialog #motionHelp { padding-top: 9px; margin: 0; line-height: 1.5; text-wrap: pretty }
 #framePair {
   display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); text-align: center;

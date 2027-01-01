@@ -18,6 +18,7 @@ const english = {
   '退出放大': 'Exit zoom',
   '在“更多”点“局部放大”，横屏时也可长按手柄。拖动取景框移动视野，点倍数切换大小。直接触摸画面仍然操作手机。轻点手柄再次显示取景框。': 'Choose Zoom in under More, or hold the handle in landscape. Drag the map to pan and tap the scale to change zoom. Touching the picture still controls Android. Tap the handle to show the map again.',
   '文字过长，请分段粘贴': 'Too much text. Paste in smaller sections.',
+  '已请求 120 FPS，采集和绘制都在 60 FPS 左右。可检查安卓的高刷新率设置、省电模式和应用帧率上限。': '120 FPS requested. Capture and drawing both ran near 60 FPS. Check Android’s refresh rate, Battery Saver and any app frame limit.',
   '绘制快于浏览器刷新回调。保留 120 FPS 可缩短等帧时间，选 60 FPS 可减轻设备负担。': 'The browser draws more frames than its refresh callbacks can count. Keep 120 FPS for a fresher frame or choose 60 to reduce device load.',
   '点一下画面再按 ⌘V 或 Ctrl+V，检查文字后点发送。也可按 ⌘Enter 或 Ctrl+Enter 发送。': 'Click the display, then press ⌘V or Ctrl+V. Review the text and choose Send, or press ⌘Enter or Ctrl+Enter.',
   '本机 USB 连接': 'Local USB connection',

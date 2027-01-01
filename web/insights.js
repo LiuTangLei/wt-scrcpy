@@ -74,6 +74,20 @@ function drawMotion(points, report) {
   }
 }
 
+// A sustained source plateau with matching draws is worth investigating.
+// Idle seconds and a slow decoder alone say nothing about Android refresh.
+export function sourceNear60(points, fpsLimit) {
+  if (fpsLimit !== 120 || points.some(p => p.source > 65)) return false
+  let steady = 0
+  for (const p of points) {
+    if (p.source >= 56 && Math.abs(p.drawn - p.source) <= 4 && !p.over100Ms && !p.adjustments) {
+      steady += p.durationMs
+      if (steady >= 2800) return true
+    } else steady = 0
+  }
+  return false
+}
+
 function showMotion(session, report, index) {
   const points = report?.cadence ?? session.metrics.cadence
   const sample = report?.cadence[index]
@@ -87,6 +101,7 @@ function showMotion(session, report, index) {
   $('limitLabel').textContent = t(sample ? '控制往返' : '调整次数')
   $('queueLabel').textContent = t(report && !sample ? '采集排队 · 中位' : '采集排队估计')
   $('runUpdates').textContent = latest?.updated == null ? '–' : latest.updated + ' FPS'
+  $('sourceNote').hidden = Boolean(sample) || !sourceNear60(report ? points : points.slice(-8), session.fpsLimit)
   // A worker animation callback can see one of several completed draws.
   // Explain a sustained difference only on a completed motion run.
   $('refreshNote').hidden = !report || Boolean(sample) || !(report.drawn >= 90 && report.updated > 0 && report.updated < report.drawn * .75)
@@ -293,7 +308,7 @@ export function bindInsights({canvas, getSession, release, prepare, openInfo}) {
     // An allowlist, never credentials, device metadata, a URL or frame data.
     const stats = {
       timeUTC: new Date().toISOString(), relay: session.relay, codec: $('videoFormat').textContent,
-      encoderKind: session.encoderKind, width: canvas.width, height: canvas.height, fpsLimit: parseInt($('fpsCap').textContent,10),
+      encoderKind: session.encoderKind, width: canvas.width, height: canvas.height, fpsLimit: session.fpsLimit,
       received: metrics.received, decoded: metrics.decoded, drawn: metrics.frames, repairs: metrics.repairs,
       audioQueuedMs: metrics.audio?.queuedMs, audioDropped: metrics.audio?.dropped,
       audioDropReasons: metrics.audio?.dropReasons,

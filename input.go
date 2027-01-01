@@ -70,9 +70,13 @@ func (n *actionOrder) accept(e input) bool {
 	return true
 }
 
+const maxContacts = 10
+
 type controller struct {
 	out       io.Writer
 	fingers   map[uint32]input
+	lastPress uint32
+	early     [maxContacts]input
 	lastReset time.Time
 	lastSync  time.Time
 }
@@ -128,6 +132,7 @@ func (c *controller) touch(e input, action byte) error {
 // ACTION_CANCEL ends the entire Android gesture. The capture server
 // supplies all active pointers and their last mapped positions.
 func (c *controller) cancelAll() error {
+	clear(c.early[:])
 	for _, e := range c.fingers {
 		clear(c.fingers)
 		return c.touch(e, 3)
@@ -144,19 +149,46 @@ func (c *controller) handle(e input) error {
 	var packet []byte
 	switch e.Type {
 	case "down":
-		if !e.validPoint() || e.ID == 0 || len(c.fingers) >= 10 {
+		if !e.validPoint() || e.ID == 0 || len(c.fingers) >= maxContacts {
 			return nil
 		}
 		if _, held := c.fingers[e.ID]; held {
 			return nil
 		}
+		c.lastPress = max(c.lastPress, e.ID)
 		c.fingers[e.ID] = e
-		return c.touch(e, 0)
+		if err := c.touch(e, 0); err != nil {
+			return err
+		}
+		// The press just passed its deadline check. An earlier expiry
+		// cannot prove the stored move is still current. Reuse the normal
+		// sequence and geometry checks before forwarding it.
+		slot := &c.early[e.ID%maxContacts]
+		if slot.ID == e.ID {
+			move := *slot
+			*slot = input{}
+			if move.UntilUS >= e.UntilUS {
+				return c.handle(move)
+			}
+		}
+		return nil
 	case "move", "settle":
 		// A reliable final position shares the movement sequence. Neither
 		// path can recreate a released finger or roll a drag back.
 		old, held := c.fingers[e.ID]
-		if !held || e.Seq <= old.Seq || e.W != old.W || e.H != old.H || !e.validPoint() {
+		if !held {
+			// Datagrams can beat the ordered press. Contact IDs increase
+			// across gestures. Keep only the newest point per upcoming
+			// contact, never a late point from a lifted finger.
+			if e.Type == "move" && e.ID > c.lastPress && e.Seq != 0 && e.validPoint() {
+				slot := &c.early[e.ID%maxContacts]
+				if slot.ID != e.ID || e.Seq > slot.Seq {
+					*slot = e
+				}
+			}
+			return nil
+		}
+		if e.Seq <= old.Seq || e.W != old.W || e.H != old.H || !e.validPoint() {
 			return nil
 		}
 		c.fingers[e.ID] = e

@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { PictureGuard, KeyTransfers, LinkHistory, Cadence, MotionRun, signature } from '../web/health.js'
-import { resultOf, touchSample } from '../web/insights.js'
+import { resultOf, touchSample, sourceNear60 } from '../web/insights.js'
+
+test('the Android refresh hint requires sustained matching capture and draws below a 120 FPS request', () => {
+  const tick = {durationMs: 995, source: 60, drawn: 59, over100Ms: 0}
+  const steady = [tick, tick, tick]
+  assert(sourceNear60(steady, 120))
+  assert(!sourceNear60(steady, 60))
+  assert(!sourceNear60([...steady, {...tick, source: 112, drawn: 111}], 120))
+  for (const change of [{source: null}, {source: 0}, {drawn: 35}, {adjustments: 1}, {over100Ms: 1}]) {
+    assert(!sourceNear60([tick, {...tick, ...change}, tick], 120))
+  }
+})
 
 test('key-frame transfers need three recent multi-packet samples and reset after an idle screen', () => {
   const k = new KeyTransfers()
