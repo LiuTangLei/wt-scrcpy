@@ -18,12 +18,13 @@ import (
 )
 
 type hello struct {
-	Token    string `json:"token,omitempty"`
-	Session  string `json:"session,omitempty"`
-	Quality  string
-	Audio    bool
-	FPS      int // 0 selects the limit after encoder negotiation
-	Decoders []decoderOffer
+	Token      string `json:"token,omitempty"`
+	Session    string `json:"session,omitempty"`
+	Quality    string
+	Audio      bool
+	FPS        int // 0 selects the limit after encoder negotiation
+	Decoders   []decoderOffer
+	TouchBytes int `json:"touchBytes"`
 }
 
 func (h hello) validVideo() bool {
@@ -169,6 +170,12 @@ func (g *gateway) session(s *wt.Session) {
 		reject(s, stream, 400, "video")
 		return
 	}
+	// A suspended page can outlive a gateway upgrade. Do not open a
+	// session where taps work but the relay discards movement packets.
+	if h.TouchBytes != moveSize {
+		reject(s, stream, 426, "touch protocol")
+		return
+	}
 	owner := &operator{id: sha256.Sum256([]byte(h.Session)), conn: s, done: make(chan struct{})}
 	h.Session = ""
 	if !g.acquire(ctx, owner) {
@@ -222,7 +229,7 @@ func runMirror(ctx context.Context, start mirrorStarter, s *wt.Session, stream *
 	}
 	defer m.close()
 	stream.SetWriteDeadline(time.Now().Add(3 * time.Second))
-	if err = json.NewEncoder(stream).Encode(map[string]any{"type": "ready", "name": m.name, "codec": m.encoder.Codec, "encoder": m.encoder.Name, "kind": m.encoder.Kind, "fps": m.fps, "alternatives": m.alternatives}); err != nil {
+	if err = json.NewEncoder(stream).Encode(map[string]any{"type": "ready", "name": m.name, "codec": m.encoder.Codec, "encoder": m.encoder.Name, "kind": m.encoder.Kind, "fps": m.fps, "alternatives": m.alternatives, "touchBytes": moveSize}); err != nil {
 		s.CloseWithError(500, "stream")
 		return false
 	}

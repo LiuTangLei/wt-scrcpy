@@ -134,7 +134,7 @@ func checkMirrorLifecycle(t *testing.T, end string, reverse bool) {
 			t.Fatal(err)
 		}
 	}
-	send(hello{Token: g.temporaryKey, Session: newToken(), Quality: "fast", Audio: true, Decoders: []decoderOffer{{Codec: "h265", PreferHardware: true}}})
+	send(hello{Token: g.temporaryKey, Session: newToken(), Quality: "fast", Audio: true, TouchBytes: moveSize, Decoders: []decoderOffer{{Codec: "h265", PreferHardware: true}}})
 	var msg struct {
 		Type, Codec, Kind, Encoder string
 		FPS, ID, Code              int
@@ -275,17 +275,18 @@ func checkMirrorLifecycle(t *testing.T, end string, reverse bool) {
 	if packet := read(control, 32); packet[0] != 2 || packet[1] != 0 || be.Uint64(packet[2:]) != 30 {
 		t.Fatal("missing down")
 	}
-	// One 24-byte sample, the same layout as the browser's DataView.
-	datagram := []byte{
+	// One timed sample, the same layout as the browser's DataView.
+	datagram := make([]byte, moveSize)
+	copy(datagram, []byte{
 		0, 0, 0, 30, 0, 0, 0, 1, // finger, sequence
 		0, 27, 0, 80, 4, 0, 1, 224, // x, y, 1024 x 480
-		0, 0, 0, 0, 0, 0, 0, 0, // expiration, in host microseconds
-	}
+	})
 	be.PutUint64(datagram[16:], uint64(touch.UntilUS))
+	be.PutUint32(datagram[24:], 1234)
 	if err := s.SendDatagram(datagram); err != nil {
 		t.Fatal(err)
 	}
-	if packet := read(control, 32); packet[1] != 2 || be.Uint32(packet[10:]) != 27 {
+	if packet := read(control, 32); packet[1] != 2 || be.Uint32(packet[10:]) != 27 || be.Uint32(packet[24:]) != 1234 {
 		t.Fatal("missing move")
 	}
 	// A delayed copy, a truncated packet and an expired new position
@@ -294,7 +295,7 @@ func checkMirrorLifecycle(t *testing.T, end string, reverse bool) {
 		t.Fatal(err)
 	}
 	datagram[7], datagram[9] = 2, 50
-	if err := s.SendDatagram(datagram[:23]); err != nil {
+	if err := s.SendDatagram(datagram[:moveSize-1]); err != nil {
 		t.Fatal(err)
 	}
 	be.PutUint64(datagram[16:], 1)

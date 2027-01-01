@@ -290,7 +290,8 @@ func TestHTTPSAndWebTransport(t *testing.T) {
 	for _, tc := range []struct {
 		key, session string
 		want         wt.SessionErrorCode
-	}{{"wrong", current, 401}, {token, "", 400}, {token, newToken(), 409}} {
+		touchBytes   int
+	}{{"wrong", current, 401, moveSize}, {token, "", 400, moveSize}, {token, current, 426, 0}, {token, newToken(), 409, moveSize}} {
 		_, s, err := d.Dial(ctx, c.origin+"/control", http.Header{"Origin": {c.origin}})
 		if err != nil {
 			t.Fatal(err)
@@ -299,7 +300,7 @@ func TestHTTPSAndWebTransport(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err = json.NewEncoder(stream).Encode(hello{Token: tc.key, Session: tc.session, Quality: "balanced", FPS: 120, Decoders: []decoderOffer{{Codec: "h265", PreferHardware: true}}}); err != nil {
+		if err = json.NewEncoder(stream).Encode(hello{Token: tc.key, Session: tc.session, Quality: "balanced", FPS: 120, TouchBytes: tc.touchBytes, Decoders: []decoderOffer{{Codec: "h265", PreferHardware: true}}}); err != nil {
 			t.Fatal(err)
 		}
 		var rejection struct {

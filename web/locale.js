@@ -333,6 +333,7 @@ const english = {
   '连接密钥不正确，请重新输入': 'Incorrect access key. Please try again.',
   '设备已在其他窗口中使用，请先断开原连接': 'Another window is connected. Disconnect it first.',
   '设备端已停止远控': 'Remote control was stopped on the device host.',
+  '触控版本不一致，请同步更新设备端和中继，再重新打开网页': 'Touch protocol mismatch. Update the device host and relay together, then reopen the page.',
   '无法启动屏幕采集，请检查手机连接和控制授权': 'Cannot start screen capture. Check the phone connection and permission to control it.',
   '中继已连接，设备端离线。请检查手机或电脑上的连接状态': 'Relay reached. The device is offline. Check the connection on the Android phone or computer.',
   '无法连接远控通道，请检查网络和 UDP 端口': 'Cannot connect to WebTransport. Check your network and UDP port.',

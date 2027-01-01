@@ -1,3 +1,5 @@
+// Up to one 48 ms window at 120 Hz. The wire format reserves six slots.
+export const maxTrail = 6
 const keys = {
   Escape: 'Back', Home: 'Home', End: 'Recent', ' ': 'Space',
   Enter: 'Enter', Backspace: 'Backspace', Delete: 'Delete',
@@ -48,19 +50,43 @@ export function bindInput(canvas, send, active) {
       // additional contact, even a thumb landing on its visible edge.
       viewport.classList.add('touching')
     }
-    const finger = {id: ++gesture, seq: 0}
+    const finger = {id: ++gesture, seq: 0, recent: []}
     fingers.set(e.pointerId, finger)
-    send({type: 'down', ...finger, ...mapTouch(e)}, e.timeStamp)
+    send({type: 'down', id:finger.id, seq:0, ...mapTouch(e), atMs:Math.round(e.timeStamp) >>> 0}, e.timeStamp)
   })
+
+  // Keep a short trail of actual samples. A faster packet or a lift can
+  // cover a gap without waiting for the missing datagram. A coalesced
+  // batch still results in just one message to the media worker.
+  function point(finger, e, type) {
+    const at = Math.round(e.timeStamp)
+    const pos = mapTouch(e)
+    const seq = ++finger.seq
+    if (type) {
+      const trail = []
+      for (const {x, y, time} of finger.recent) {
+        const age = at - time
+        if (age < 0 || age > 48) break
+        trail.push({x, y, age})
+      }
+      send({type, id:finger.id, seq, ...pos, atMs:at >>> 0, trail}, e.timeStamp)
+    }
+    if (type !== 'up') {
+      finger.recent.unshift({x:pos.x, y:pos.y, time:at})
+      if (finger.recent.length > maxTrail) finger.recent.pop()
+    }
+  }
 
   const motionEvent = 'onpointerrawupdate' in canvas ? 'pointerrawupdate' : 'pointermove'
   canvas.addEventListener(motionEvent, e => {
     const finger = fingers.get(e.pointerId)
     if (!finger) return
     if (!e.buttons && e.pointerType === 'mouse') return release()
-    finger.seq++
-    const sample = e.getCoalescedEvents?.().at(-1) || e
-    send({type: 'move', ...finger, ...mapTouch(sample)}, sample.timeStamp)
+    const samples = e.getCoalescedEvents?.()
+    if (samples?.length) {
+      for (let i = Math.max(0, samples.length - 1 - maxTrail); i < samples.length - 1; i++) point(finger, samples[i])
+    }
+    point(finger, samples?.at(-1) || e, 'move')
   })
 
   function lift(e) {
@@ -68,8 +94,7 @@ export function bindInput(canvas, send, active) {
     if (!finger) return
     fingers.delete(e.pointerId)
     if (!fingers.size) viewport.classList.remove('touching')
-    finger.seq++
-    send({type: 'up', ...finger, ...mapTouch(e)}, e.timeStamp)
+    point(finger, e, 'up')
   }
   canvas.addEventListener('pointerup', lift)
   // Android cancels all pointers in one gesture. An ordinary lift also

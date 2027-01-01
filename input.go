@@ -16,16 +16,28 @@ type input struct {
 	Hidden     bool
 	StillUS    int64
 	UntilUS    int64
+	AtMS       uint32
+	Trail      []touchSample
+	leadMS     uint32
+	pressedUS  int64
 	X, Y, W, H int
 	DX, DY     float64
 	Key, Text  string
 	Quality    string
 }
 
+// Newest first, with contiguous sequence numbers immediately before
+// the enclosing point. Age is relative to that point in browser time.
+type touchSample struct {
+	Age  uint8
+	X, Y uint16
+}
+
 // All touch datagrams have the same position, sequence and expiry
 // layout. Only a press or lift repeats an ordered stream action.
 const (
-	moveSize = 24
+	maxTrail = 6
+	moveSize = 29 + maxTrail*5
 	edgeSize = moveSize + 5
 )
 
@@ -34,7 +46,7 @@ func readPoint(data []byte) (input, bool) {
 	switch len(data) {
 	case moveSize:
 	case edgeSize:
-		switch data[24] {
+		switch data[moveSize] {
 		case 0:
 			kind = "down"
 		case 1:
@@ -42,16 +54,24 @@ func readPoint(data []byte) (input, bool) {
 		default:
 			return input{}, false
 		}
-		order = be.Uint32(data[25:])
+		order = be.Uint32(data[moveSize+1:])
 	default:
 		return input{}, false
+	}
+	if data[28] > maxTrail {
+		return input{}, false
+	}
+	trail := make([]touchSample, data[28])
+	for i := range trail {
+		p := data[29+5*i:]
+		trail[i] = touchSample{Age: p[0], X: be.Uint16(p[1:]), Y: be.Uint16(p[3:])}
 	}
 	return input{
 		Type: kind, Order: order,
 		ID: be.Uint32(data), Seq: be.Uint32(data[4:]),
 		X: int(be.Uint16(data[8:])), Y: int(be.Uint16(data[10:])),
 		W: int(be.Uint16(data[12:])), H: int(be.Uint16(data[14:])),
-		UntilUS: int64(be.Uint64(data[16:])),
+		UntilUS: int64(be.Uint64(data[16:])), AtMS: be.Uint32(data[24:]), Trail: trail,
 	}, true
 }
 
@@ -90,6 +110,16 @@ var keycodes = map[string]uint32{
 // Discrete operations expire in the capture host's monotonic time. A late
 // lift cancels the gesture so it cannot commit a tap on the old target.
 func (e *input) current(nowUS int64) bool {
+	if e.Type == "down" {
+		e.pressedUS = nowUS
+	}
+	// A newer point cannot extend an older sample's lifetime.
+	for i, p := range e.Trail {
+		if i >= maxTrail || p.Age > 48 || (i > 0 && p.Age < e.Trail[i-1].Age) || e.UntilUS <= nowUS+int64(p.Age)*1000 {
+			e.Trail = e.Trail[:i]
+			break
+		}
+	}
 	switch e.Type {
 	case "release", "sync", "refresh":
 		return true
@@ -125,8 +155,36 @@ func (c *controller) touch(e input, action byte) error {
 	if action == 0 || action == 2 {
 		be.PutUint16(b[22:], 65535)
 	}
+	// The patched server uses the otherwise unused touchscreen
+	// actionButton field for the original monotonic sample time.
+	be.PutUint32(b[24:], e.AtMS)
+	if action == 0 {
+		be.PutUint32(b[28:], e.leadMS)
+	}
 	_, err := c.out.Write(b[:])
 	return err
+}
+
+// Fill only a gap after an accepted press, with real points from this
+// finger. Late originals will fail the same sequence check as duplicates.
+func (c *controller) fillGap(old, e input) (input, error) {
+	for i := len(e.Trail); i > 0; i-- {
+		if e.Seq <= uint32(i) || e.Seq-uint32(i) <= old.Seq {
+			continue
+		}
+		sample := e.Trail[i-1]
+		p := old
+		p.Seq, p.AtMS = e.Seq-uint32(i), e.AtMS-uint32(sample.Age)
+		p.X, p.Y = int(sample.X), int(sample.Y)
+		if !p.validPoint() || int32(p.AtMS-old.AtMS) < 0 {
+			continue
+		}
+		if err := c.touch(p, 2); err != nil {
+			return old, err
+		}
+		old = p
+	}
+	return old, nil
 }
 
 // ACTION_CANCEL ends the entire Android gesture. The capture server
@@ -156,20 +214,23 @@ func (c *controller) handle(e input) error {
 			return nil
 		}
 		c.lastPress = max(c.lastPress, e.ID)
+		// When a datagram beats the press, that much finger time has
+		// already elapsed. Tell Android before injecting the first down.
+		var early input
+		slot := &c.early[e.ID%maxContacts]
+		if slot.ID == e.ID {
+			if slot.UntilUS >= e.UntilUS && slot.W == e.W && slot.H == e.H && slot.Seq > e.Seq && slot.current(e.pressedUS) {
+				early = *slot
+				e.leadMS = uint32(max(0, min(120, int32(early.AtMS-e.AtMS))))
+			}
+			*slot = input{}
+		}
 		c.fingers[e.ID] = e
 		if err := c.touch(e, 0); err != nil {
 			return err
 		}
-		// The press just passed its deadline check. An earlier expiry
-		// cannot prove the stored move is still current. Reuse the normal
-		// sequence and geometry checks before forwarding it.
-		slot := &c.early[e.ID%maxContacts]
-		if slot.ID == e.ID {
-			move := *slot
-			*slot = input{}
-			if move.UntilUS >= e.UntilUS {
-				return c.handle(move)
-			}
+		if early.ID != 0 {
+			return c.handle(early)
 		}
 		return nil
 	case "move", "settle":
@@ -191,6 +252,10 @@ func (c *controller) handle(e input) error {
 		if e.Seq <= old.Seq || e.W != old.W || e.H != old.H || !e.validPoint() {
 			return nil
 		}
+		if _, err := c.fillGap(old, e); err != nil {
+			return err
+		}
+		e.Trail = nil
 		c.fingers[e.ID] = e
 		return c.touch(e, 2)
 	case "up":
@@ -200,6 +265,10 @@ func (c *controller) handle(e input) error {
 		}
 		if e.W != old.W || e.H != old.H || !e.validPoint() {
 			return c.cancelAll()
+		}
+		old, err := c.fillGap(old, e)
+		if err != nil {
+			return err
 		}
 		delete(c.fingers, e.ID)
 		if e.Seq > old.Seq && (e.X != old.X || e.Y != old.Y) {

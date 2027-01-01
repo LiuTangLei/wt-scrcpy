@@ -119,7 +119,7 @@ location / {
 
 ### 不留电脑，直接用 Android 11 及以上手机
 
-1. 在 64 位 ARM 或 x86 安卓设备安装 [APK](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.0/wt-scrcpy-v0.6.0-android.apk)，核对[签名指纹](../SECURITY.md#android-release-identity)。按 [Shizuku 指南](https://shizuku.rikka.app/zh-hans/guide/setup/)通过无线调试配对、启动。这里使用普通 shell 权限，不接受 root 模式。
+1. 在 64 位 ARM 或 x86 安卓设备安装 [APK](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.1/wt-scrcpy-v0.6.1-android.apk)，核对[签名指纹](../SECURITY.md#android-release-identity)。按 [Shizuku 指南](https://shizuku.rikka.app/zh-hans/guide/setup/)通过无线调试配对、启动。这里使用普通 shell 权限，不接受 root 模式。
 2. 打开 [wt-scrcpy](android.zh-CN.png) 并授权，点 **导入配置** 选择 `device.wt-device`，也可复制完整文件内容，点 **粘贴配置**。清除剪贴板里的副本，核对网页和设备端地址。反代部署必须使用完整配置，仅填地址和密钥不足以验证中继。
 3. 允许通知，点 **开始连接**。个人手机可选择在本机加密保存。设备密钥和配对信息或私有 CA 用 Android Keystore 保护，地址仍可见。保存或下次解锁时需验证锁屏凭据或强生物识别。也可随时移除保存的副本。
 4. 上线待命时，浏览器通过验证后才开始投屏。在 App 或通知中点 **停止远控** 可让手机离线。从最近任务移除也会停止。重启手机后需要再次启动 Shizuku 和共享。外出前先实测锁屏、切换网络、后台省电策略对连接的影响。
@@ -191,6 +191,7 @@ sudo docker compose -f deploy/compose.yaml up -d --build
 
 ## 升级、更换密钥和停用
 
+- **从 0.6.0 升级**　触控报文有变化。结束当前投屏后，一起升级中继与手机 APK 或 USB 版程序及其 JAR。保留现有配置和密钥，重新打开网页或主屏幕 App。
 - **从 0.4 升到反代模式**　先备份旧配置和服务定义。在新私有目录中用 `-init-relay … -proxy` 配好公网地址，运行 `-relay … -check`。原来由中继占用 443 或自动签发证书时，安排维护窗口，把网站和续签交给自己的 HTTPS 服务。停止旧单元，保留原有证书和备份。安装新版程序、[服务定义](../deploy/wt-scrcpy.service)和整套三份文件。执行 `sudo systemctl daemon-reload` 以及 `sudo systemctl enable --now wt-scrcpy.service`。反代上游改为 HTTP。更新安卓 App 或电脑程序和配套 JAR，两端分别重新导入配置。已有安装请勿重复执行首装脚本。
 - **继续自行提供证书直连**　使用上面的直连启动命令，显式指定 `-cert` 和 `-key`。地址和密钥未变的直连配置可继续使用。升级各端后重新打开网页或主屏幕 App。
 - **从 0.3 升级**　用 `-init-relay` 同时生成设备和浏览器配置。使用反代时加上 `-proxy`，将 `transport.key` 留在服务器。一起更新中继、手机端或 USB 网关和配套采集端。电脑端使用 `-connect device.wt-device`。重新打开网页或主屏幕 App，导入浏览器配置。

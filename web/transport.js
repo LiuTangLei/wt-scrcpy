@@ -1,5 +1,6 @@
 import { supportsAAC } from './audio.js'
 import { readConfig, connection } from './gateway.js'
+import { maxTrail } from './input.js'
 import { Player } from './media.js'
 import { PictureGuard, LinkHistory, Cadence, targetReader, MotionRun, counters, frameRates, sourceRate, adjustmentLabels } from './health.js'
 
@@ -11,16 +12,18 @@ const failures = {
   409: '设备已在其他窗口中使用，请先断开原连接',
   410: '设备端已停止远控',
   422: '未能启动视频编码，请换一种编码或选择流畅画质',
+  426: '触控版本不一致，请同步更新设备端和中继，再重新打开网页',
   502: '会话已中断',
   503: '无法启动屏幕采集，请检查手机连接和控制授权',
   504: '中继已连接，设备端离线。请检查手机或电脑上的连接状态',
 }
 const networkError = '无法连接远控通道，请检查网络和 UDP 端口'
+const moveSize = 29 + maxTrail * 5
 
 // Presses and lifts extend the movement layout with their action and
 // position in the reliable stream. A delayed copy keeps its deadline.
-function pointPacket({id, seq, x, y, w, h, untilUs, type, order}) {
-  const packet = new Uint8Array(type === 'move' ? 24 : 29)
+function pointPacket({id, seq, x, y, w, h, untilUs, atMs, trail, type, order}) {
+  const packet = new Uint8Array(type === 'move' ? moveSize : moveSize + 5)
   const view = new DataView(packet.buffer)
   view.setUint32(0, id)
   view.setUint32(4, seq)
@@ -29,9 +32,19 @@ function pointPacket({id, seq, x, y, w, h, untilUs, type, order}) {
   view.setUint16(12, w)
   view.setUint16(14, h)
   view.setBigInt64(16, BigInt(untilUs))
+  view.setUint32(24, atMs)
+  if (trail?.length) {
+    view.setUint8(28, trail.length)
+    for (let i = 0; i < trail.length; i++) {
+      const p = 29 + 5 * i
+      view.setUint8(p, trail[i].age)
+      view.setUint16(p + 1, trail[i].x)
+      view.setUint16(p + 3, trail[i].y)
+    }
+  }
   if (type === 'move') return packet
-  view.setUint8(24, type === 'up' ? 1 : 0)
-  view.setUint32(25, order)
+  view.setUint8(moveSize, type === 'up' ? 1 : 0)
+  view.setUint32(moveSize + 1, order)
   return packet
 }
 
@@ -266,7 +279,7 @@ class Link {
       }
       if (this.closed) return
       wt.closed.then(
-        ({closeCode}) => this.fail(failures[closeCode] || '会话已中断', ![400, 401, 409, 410, 415, 422].includes(closeCode), closeCode === 415 || closeCode === 422),
+        ({closeCode}) => this.fail(failures[closeCode] || '会话已中断', ![400, 401, 409, 410, 415, 422, 426].includes(closeCode), closeCode === 415 || closeCode === 422),
         () => this.fail(networkError, true),
       )
       this.startup.transportMs = Math.round(performance.now() - this.began)
@@ -281,7 +294,7 @@ class Link {
       if ('outgoingMaxAge' in wt.datagrams) wt.datagrams.outgoingMaxAge = 40
       this.datagrams = wt.datagrams.createWritable().getWriter()
       this.readControl(stream.readable).catch(() => this.streamEnded())
-      this.send({token, session, quality, fps, decoders, audio: Boolean(this.player.audio)})
+      this.send({token, session, quality, fps, decoders, audio: Boolean(this.player.audio), touchBytes:moveSize})
     } catch {
       this.fail(networkError, true)
     }
@@ -319,6 +332,7 @@ class Link {
           this.timer = setTimeout(() => this.fail('未收到手机画面，请检查设备状态', false, true), 18000)
         }
         if (msg.type === 'ready' && this.startup.deviceReadyMs == null) {
+          if (msg.touchBytes !== moveSize) return this.fail(failures[426])
           this.alternatives = msg.alternatives
           this.startup.deviceReadyMs = this.startup.preparedMs + Math.round(performance.now() - this.began)
           this.post({op:'device', value:msg})

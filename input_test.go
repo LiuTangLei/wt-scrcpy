@@ -9,21 +9,23 @@ func TestTouchCopiesKeepStreamOrder(t *testing.T) {
 	var wire bytes.Buffer
 	c := controller{out: &wire, fingers: make(map[uint32]input)}
 	var order actionOrder
-	point := []byte{
+	point := make([]byte, edgeSize)
+	copy(point, []byte{
 		0, 0, 0, 7, 0, 0, 0, 0, 0, 10, 0, 11, 0, 40, 0, 80,
-		0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1,
-	}
+		0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 7,
+	})
+	point[edgeSize-1] = 1
 	down, ok := readPoint(point)
-	if !ok || down.Type != "down" || down.ID != 7 || down.Order != 1 || down.UntilUS != 65536 {
+	if !ok || down.Type != "down" || down.ID != 7 || down.Order != 1 || down.UntilUS != 65536 || down.AtMS != 7 {
 		t.Fatalf("bad down %+v", down)
 	}
-	point[24], point[28] = 1, 3
+	point[moveSize], point[edgeSize-1] = 1, 3
 	up, ok := readPoint(point)
 	if !ok || up.Type != "up" {
 		t.Fatal("missing lift")
 	}
-	point[24] = 2
-	for _, p := range [][]byte{point, point[:28], point[:23], append(point, 0)} {
+	point[moveSize] = 2
+	for _, p := range [][]byte{point, point[:edgeSize-1], point[:moveSize-1], append(point, 0)} {
 		if _, ok := readPoint(p); ok {
 			t.Fatalf("accepted %x", p)
 		}
@@ -52,12 +54,94 @@ func TestTouchCopiesKeepStreamOrder(t *testing.T) {
 	}
 }
 
+func TestSwipeTimingAndGapRecovery(t *testing.T) {
+	var wire bytes.Buffer
+	c := controller{out: &wire, fingers: make(map[uint32]input)}
+	inject := func(e input) {
+		t.Helper()
+		if !e.current(100000) {
+			t.Fatalf("expired %v", e)
+		}
+		if err := c.handle(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	inject(input{Type: "down", ID: 1, X: 10, W: 90, H: 120, AtMS: 100, UntilUS: 110000})
+	point := make([]byte, moveSize)
+	point[3], point[7], point[9], point[13], point[15] = 1, 4, 50, 90, 120
+	be.PutUint64(point[16:], 150000)
+	be.PutUint32(point[24:], 140)
+	point[28] = maxTrail + 1
+	if _, ok := readPoint(point); ok {
+		t.Fatal("oversized trail")
+	}
+	point[28] = 3
+	copy(point[29:], []byte{10, 0, 40, 0, 0, 20, 0, 30, 0, 0, 30, 0, 20, 0, 0})
+	move, ok := readPoint(point)
+	if !ok {
+		t.Fatal("lost move")
+	}
+	inject(move)
+	// The lift wins the race against the last two movement packets.
+	inject(input{Type: "up", ID: 1, Seq: 7, X: 70, W: 90, H: 120, AtMS: 170, UntilUS: 180000,
+		Trail: []touchSample{{Age: 10, X: 70}, {Age: 20, X: 60}, {Age: 30, X: 50}}})
+	inject(move)
+	for i, act := range []byte{0, 2, 2, 2, 2, 2, 2, 1} {
+		p := wire.Next(32)
+		if len(p) != 32 || p[1] != act || be.Uint32(p[10:]) != uint32(min(70, 10+10*i)) || be.Uint32(p[24:]) != uint32(100+10*i) {
+			t.Fatalf("event %d: %x", i, p)
+		}
+	}
+	if wire.Len() != 0 || len(c.fingers) != 0 {
+		t.Fatal("late movement survived the lift")
+	}
+}
+
+func TestSwipeHistoryExpiresIndependently(t *testing.T) {
+	for _, tc := range []struct {
+		until int64
+		ages  []uint8
+		want  int
+	}{
+		{120000, []uint8{9, 20, 30}, 1},
+		{200000, []uint8{0, 48, 49}, 2},
+		{200000, []uint8{12, 11}, 1},
+	} {
+		e := input{Type: "up", UntilUS: tc.until}
+		for _, age := range tc.ages {
+			e.Trail = append(e.Trail, touchSample{Age: age})
+		}
+		if !e.current(100000) || len(e.Trail) != tc.want {
+			t.Fatalf("ages %v: kept %v", tc.ages, e.Trail)
+		}
+	}
+}
+
+func TestDelayedPressPreservesElapsedMovement(t *testing.T) {
+	var wire bytes.Buffer
+	c := controller{out: &wire, fingers: make(map[uint32]input)}
+	// The millisecond stamp wraps during the swipe. Its second point
+	// reaches the device first. The oldest sample expires before down.
+	move := input{Type: "move", ID: 8, Seq: 2, W: 300, H: 400, X: 60, AtMS: 12, UntilUS: 115000,
+		Trail: []touchSample{{Age: 18, X: 35}}}
+	down := input{Type: "down", ID: 8, W: 300, H: 400, X: 10, AtMS: ^uint32(23), UntilUS: 110000}
+	if !move.current(80000) || c.handle(move) != nil || !down.current(100000) || c.handle(down) != nil {
+		t.Fatal("failed early move")
+	}
+	if p := wire.Next(32); len(p) != 32 || p[1] != 0 || be.Uint32(p[28:]) != 36 {
+		t.Fatalf("missing time before press: %x", p)
+	}
+	if p := wire.Next(32); len(p) != 32 || p[1] != 2 || be.Uint32(p[10:]) != 60 || wire.Len() != 0 {
+		t.Fatalf("expired trail: %x", p)
+	}
+}
+
 func TestGestureOrderingAndRelease(t *testing.T) {
 	var b bytes.Buffer
 	c := controller{out: &b, fingers: map[uint32]input{}}
 	event := func(typ string, id, seq uint32, x int) {
 		t.Helper()
-		if err := c.handle(input{Type: typ, ID: id, Seq: seq, W: 720, H: 1600, X: x, Y: 101}); err != nil {
+		if err := c.handle(input{Type: typ, ID: id, Seq: seq, W: 720, H: 1600, X: x, Y: 101, UntilUS: 1000000}); err != nil {
 			t.Fatal(err)
 		}
 	}

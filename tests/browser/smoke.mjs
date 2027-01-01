@@ -467,18 +467,18 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
         const event = JSON.parse(decoder.decode(chunk))
         record(event.type)
         if (event.type === 'settle') {
-          const {id,seq,x,y,w,h,untilUs} = event
-          self.confirmations.push({id,seq,x,y,w,h,untilUs})
+          const {id,seq,x,y,w,h,untilUs,atMs} = event
+          self.confirmations.push({id,seq,x,y,w,h,untilUs,atMs})
         }
       } else if (chunk.byteLength === 56 && new DataView(chunk.buffer,chunk.byteOffset).getUint32(40)) {
         record('hold')
       }
-      if (chunk.byteLength === 24 && chunk[0] === 0) {
+      if (chunk.byteLength === 59 && chunk[0] === 0) {
         record('drop')
         const view = new DataView(chunk.buffer,chunk.byteOffset)
         self.moveSamples.push({
           id:view.getUint32(0), seq:view.getUint32(4), x:view.getUint16(8), y:view.getUint16(10),
-          w:view.getUint16(12), h:view.getUint16(14), untilUs:Number(view.getBigInt64(16)),
+          w:view.getUint16(12), h:view.getUint16(14), untilUs:Number(view.getBigInt64(16)), atMs:view.getUint32(24),
         })
         if (delay) self.delayUntil = performance.now() + 520
         return Promise.resolve()

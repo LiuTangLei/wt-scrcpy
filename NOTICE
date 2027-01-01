@@ -1,12 +1,12 @@
 wt-scrcpy
-Copyright 2026 wt-scrcpy contributors
+Copyright 2026-2027 wt-scrcpy contributors
 
 This independent project uses the scrcpy server by Genymobile and Romain Vimont.
 wt-server-v5.2.jar is built from the scrcpy v5.2 server sources at
 https://github.com/Genymobile/scrcpy/tree/v5.2/server
-Modified by wt-scrcpy contributors in 2026 for single-process USB encoder
-selection, live bitrate and size control, sync frame requests, touch
-cancellation and limiting the input queue on overloaded software encoders.
+Modified by wt-scrcpy contributors in 2026-2027 for single-process USB encoder
+selection, live bitrate and size control, sync frame requests, touch timing
+and cancellation, and limiting the input queue on overloaded software encoders.
 See capture/scrcpy-5.2.patch
 (scrcpy-5.2.patch in the APK assets).
 

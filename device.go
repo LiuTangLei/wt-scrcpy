@@ -174,6 +174,10 @@ func serveDevice(parent context.Context, s *wt.Session, conn *quic.Conn, start m
 		s.CloseWithError(400, "invalid quality")
 		return false
 	}
+	if h.TouchBytes != moveSize {
+		reject(s, stream, 426, "touch protocol")
+		return false
+	}
 	stream.SetReadDeadline(time.Time{})
 	state("active")
 	graceful := runMirror(ctx, start, s, stream, scanner, q, h)

@@ -4,7 +4,7 @@
 
 Control your Android phone from Safari or Chrome. A [modified capture server](capture/scrcpy-5.2.patch) based on [scrcpy 5.2](https://github.com/Genymobile/scrcpy/releases/tag/v5.2) captures the screen and optional device audio. WebTransport carries media and input. **No public IP at home is required.** Have the phone connect to your relay on its own, or connect over USB to an always-on computer.
 
-[**Choose a download**](#downloads) · [v0.6.0](https://github.com/LiuTangLei/wt-scrcpy/releases/tag/v0.6.0) · [Android APK](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.0/wt-scrcpy-v0.6.0-android.apk) · [APK signer](SECURITY.md#android-release-identity) · [Checksums](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.0/SHA256SUMS)
+[**Choose a download**](#downloads) · [v0.6.1](https://github.com/LiuTangLei/wt-scrcpy/releases/tag/v0.6.1) · [Android APK](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.1/wt-scrcpy-v0.6.1-android.apk) · [APK signer](SECURITY.md#android-release-identity) · [Checksums](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.1/SHA256SUMS)
 
 Each relay handles one Android phone and one operator at a time. Automatic mode prefers hardware codecs. H.265, AV1 and H.264, capture limits up to 120 FPS, AAC playback, multi-touch and an immersive phone interface are supported.
 
@@ -29,12 +29,14 @@ The iPhone needs only a browser. **Keep your existing HTTPS site.** [Set up a re
 
 | System | Download | Start |
 | --- | --- | --- |
-| Windows | [Intel / AMD x64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.0/wt-scrcpy-v0.6.0-windows-amd64.zip) · [ARM64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.0/wt-scrcpy-v0.6.0-windows-arm64.zip) | `Start.cmd` |
-| macOS | [Apple silicon](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.0/wt-scrcpy-v0.6.0-darwin-arm64.zip) · [Intel](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.0/wt-scrcpy-v0.6.0-darwin-amd64.zip) | `Start.command` |
-| Linux | [Intel / AMD x64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.0/wt-scrcpy-v0.6.0-linux-amd64.zip) · [ARM64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.0/wt-scrcpy-v0.6.0-linux-arm64.zip) | `./start.sh` |
-| Android 11+ | [APK · arm64-v8a / x86_64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.0/wt-scrcpy-v0.6.0-android.apk) | Install on the phone being controlled |
+| Windows | [Intel / AMD x64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.1/wt-scrcpy-v0.6.1-windows-amd64.zip) · [ARM64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.1/wt-scrcpy-v0.6.1-windows-arm64.zip) | `Start.cmd` |
+| macOS | [Apple silicon](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.1/wt-scrcpy-v0.6.1-darwin-arm64.zip) · [Intel](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.1/wt-scrcpy-v0.6.1-darwin-amd64.zip) | `Start.command` |
+| Linux | [Intel / AMD x64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.1/wt-scrcpy-v0.6.1-linux-amd64.zip) · [ARM64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.1/wt-scrcpy-v0.6.1-linux-arm64.zip) | `./start.sh` |
+| Android 11+ | [APK · arm64-v8a / x86_64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.1/wt-scrcpy-v0.6.1-android.apk) | Install on the phone being controlled |
 
-Download the ZIP matching the computer or server running wt-scrcpy. Compare the SHA-256 with [SHA256SUMS](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.0/SHA256SUMS). Windows builds are unsigned and macOS builds are unnotarized. You can [build from source](#build-from-source). Verify the [APK signer](SECURITY.md#android-release-identity) before granting access. The APK is optional for USB, where it provides touch, sound and motion tests.
+Download the ZIP matching the computer or server running wt-scrcpy. Compare the SHA-256 with [SHA256SUMS](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.1/SHA256SUMS). Windows builds are unsigned and macOS builds are unnotarized. You can [build from source](#build-from-source). Verify the [APK signer](SECURITY.md#android-release-identity) before granting access. The APK is optional for USB, where it provides touch, sound and motion tests.
+
+**Upgrading to v0.6.1** — This release preserves finger timing to reduce missed short swipes under jitter. Update the relay and device host together. Use the USB executable and JAR from the same ZIP. Reload the page or quit and reopen the Home Screen app. Your existing key still works.
 
 ## Try a direct connection on a computer
 
@@ -112,7 +114,7 @@ If portrait lock makes a landscape video too small, enable **Turn video to match
 
 | Action | Gesture or shortcut |
 | --- | --- |
-| Tap, hold, drag, pinch | Use one or more fingers directly on the screen. While dragging, positions travel in datagrams. If no newer point arrives in 9 ms and the sender is free, the browser repeats the latest point once. Pause for 32 ms with your finger down and the browser confirms the last point once on the reliable input stream. A drag can continue across a resolution change when the picture keeps its shape. A mouse supports click, drag and wheel scrolling. |
+| Tap, hold, drag, pinch | Use one or more fingers directly on the screen. While dragging, positions travel in datagrams with up to six recent touch samples for loss recovery. If no newer point arrives in 9 ms and the sender is free, the browser repeats the latest point once. Pause for 32 ms with your finger down and the browser confirms the last point once on the reliable input stream. A drag can continue across a resolution change when the picture keeps its shape. A mouse supports click, drag and wheel scrolling. |
 | Back, Home, Recents | Toolbar, or Esc / Home / End when the browser passes the key through. Right-click also goes back. |
 | Enlarge part of the display | **More → Zoom in**. Drag the frame on the small map to pan. Tap the scale for 2×, 3× or 1.5×. A pinch on the picture still goes to Android. Tap the handle to bring the map back. |
 | Paste from a computer | With focus on the picture press ⌘/Ctrl + V. Review the draft, then choose **Send**. |
@@ -146,7 +148,7 @@ For single-packet loss protection, each audio datagram repeats the preceding fra
 
 **Ultra** requests the phone’s native resolution up to a 3200 px long edge. A 1080 × 2400 display can stream at 1080 × 2400. Smaller displays stay at their original size. Check **FPS → Video** for the dimensions in use. On a metered connection, **Balanced** or **Fast** can save data.
 
-The first time you open v0.6.0, the quality setting starts on **Ultra**. Earlier releases saved the default on every connection. Choose a different preset once to remember it in this browser. Your key, codec, frame rate and full screen preferences stay in place.
+Since v0.6.0, the default is **Ultra**. The browser remembers any preset you select. Updating to v0.6.1 keeps your preset, key, codec, frame rate and full screen preferences.
 
 Use **Auto** to pick a codec. Both video menus flag formats the browser cannot decode before you connect. The actual size and Android encoder are checked during connection. The gateway ranks encoders reported by Android and the browser's supported codecs. On Android 10 and later, a hardware encoder gets priority when its [performance points](https://developer.android.com/media/optimize/performance/codec) cover the requested size and FPS. With equivalent hardware paths it prefers HEVC, then AV1, then AVC. If Android only offers software encoders, AVC usually costs less CPU. You can explicitly select a codec.
 

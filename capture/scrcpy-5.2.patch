@@ -115,19 +115,21 @@
 --- a/java/com/genymobile/scrcpy/control/Controller.java
 +++ b/java/com/genymobile/scrcpy/control/Controller.java
 @@ -1,3 +1,4 @@
-+// Modified by wt-scrcpy contributors in 2026 for live encoder limits and touch cancellation.
++// Modified by wt-scrcpy contributors in 2026-2027 for live encoder limits, touch cancellation and timing.
  package com.genymobile.scrcpy.control;
  
  import com.genymobile.scrcpy.AndroidVersions;
-@@ -103,6 +104,7 @@
+@@ -103,6 +104,9 @@
      private final Object displayDataAvailable = new Object(); // condition variable
  
      private long lastTouchDown;
 +    private int touchDisplayId;
++    private long touchTime;
++    private int touchStamp;
      private final PointersState pointersState = new PointersState();
      private final MotionEvent.PointerProperties[] pointerProperties = new MotionEvent.PointerProperties[PointersState.MAX_POINTERS];
      private final MotionEvent.PointerCoords[] pointerCoords = new MotionEvent.PointerCoords[PointersState.MAX_POINTERS];
-@@ -282,6 +284,7 @@
+@@ -282,6 +286,7 @@
              } catch (IOException e) {
                  Ln.e("Controller error", e);
              } finally {
@@ -135,7 +137,7 @@
                  Ln.d("Controller stopped");
                  if (uhidManager != null) {
                      uhidManager.closeAll();
-@@ -334,6 +337,16 @@
+@@ -334,6 +339,16 @@
  
          // Events for all sources (display or camera)
          switch (type) {
@@ -152,7 +154,7 @@
              case ControlMessage.TYPE_RESET_VIDEO:
                  resetVideo();
                  return true;
-@@ -509,20 +522,42 @@
+@@ -509,20 +524,42 @@
          return Pair.create(point, targetDisplayId);
      }
  
@@ -197,7 +199,37 @@
              return false;
          }
          Pointer pointer = pointersState.get(pointerIndex);
-@@ -549,6 +584,7 @@
+@@ -530,6 +567,7 @@
+         pointer.setPressure(pressure);
+ 
+         int source;
++        int lead = buttons; // wt-scrcpy: ms of movement already received before a touch press
+         boolean activeSecondaryButtons = ((actionButton | buttons) & ~MotionEvent.BUTTON_PRIMARY) != 0;
+         if (pointerId == POINTER_ID_MOUSE && (action == MotionEvent.ACTION_HOVER_MOVE || activeSecondaryButtons)) {
+             // real mouse event, or event incompatible with a finger
+@@ -546,9 +584,29 @@
+         }
+ 
+         int pointerCount = pointersState.update(pointerProperties, pointerCoords);
++        if (source == InputDevice.SOURCE_TOUCHSCREEN) {
++            // The browser's millisecond stamp occupies the unused touch actionButton.
++            // Keep actual finger intervals even if several packets arrive together.
++            // All contacts share one monotonic Android timeline. Never wait for a
++            // future stamp or replay a long stall into the next gesture.
++            if (pointerCount == 1 && action == MotionEvent.ACTION_DOWN) {
++                touchStamp = actionButton;
++                touchTime = Math.max(touchTime, now - Math.max(0, Math.min(120, lead)));
++                now = touchTime;
++            } else {
++                int elapsed = actionButton - touchStamp; // unsigned clock wrap
++                if (elapsed > 0) {
++                    touchStamp = actionButton;
++                    touchTime += elapsed;
++                }
++                touchTime = Math.max(now - 120, Math.min(now, touchTime));
++                now = touchTime;
++            }
++        }
          if (pointerCount == 1) {
              if (action == MotionEvent.ACTION_DOWN) {
                  lastTouchDown = now;

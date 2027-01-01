@@ -136,7 +136,7 @@ func TestRelayAccess(t *testing.T) {
 			t.Fatal(err)
 		}
 		control.SetDeadline(time.Now().Add(16 * time.Second))
-		if err := json.NewEncoder(control).Encode(hello{Token: token, Session: newToken(), Quality: "fast", Decoders: []decoderOffer{{Codec: "h264"}}}); err != nil {
+		if err := json.NewEncoder(control).Encode(hello{Token: token, Session: newToken(), Quality: "fast", TouchBytes: moveSize, Decoders: []decoderOffer{{Codec: "h264"}}}); err != nil {
 			t.Fatal(err)
 		}
 		var reply struct {

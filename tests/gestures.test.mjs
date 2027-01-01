@@ -1,7 +1,48 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { gestureKey, gestureMode, readView, saveView } from '../web/gestures.js'
-import { devicePoint, sameVideoShape } from '../web/input.js'
+import { bindInput, devicePoint, sameVideoShape } from '../web/input.js'
+
+test('a coalesced swipe sends one movement with a bounded per-finger trail and the original lift time', () => {
+  const saved = {document:globalThis.document, window:globalThis.window}
+  const listeners = {}
+  const canvas = {
+    width:400, height:800, classList:{contains:() => false},
+    parentElement:{classList:{add() {}, remove() {}}},
+    addEventListener(name, fn) { listeners[name] = fn },
+    setPointerCapture() {},
+    getBoundingClientRect:() => ({left:0, top:0, width:400, height:800}),
+  }
+  const point = (x,t,pointerId = 1) => ({pointerId, clientX:x, clientY:200, timeStamp:t, button:0, preventDefault() {}})
+  const messages = []
+  try {
+    globalThis.document = {activeElement:canvas, addEventListener() {}}
+    globalThis.window = {addEventListener() {}}
+    bindInput(canvas, m => messages.push(m), () => true)
+    listeners.pointerdown(point(20, 100))
+    listeners.pointerdown(point(300, 103, 2))
+    const batch = Array.from({length:8}, (_,i) => point(40 + 20*i, 108 + 8*i))
+    listeners.pointermove({...batch.at(-1), getCoalescedEvents:() => batch})
+    listeners.pointerup(point(180, 172))
+    listeners.pointerup(point(300, 174, 2))
+    assert.deepEqual(messages.map(m => m.type), ['down','down','move','up','up'])
+    const [, , move, up, tap] = messages
+    assert.equal(move.atMs, 164)
+    assert.equal(up.atMs, 172)
+    assert.equal(up.seq, move.seq + 1)
+    assert.deepEqual(up.trail.map(p => [p.x,p.age]), [[180,8],[160,16],[140,24],[120,32],[100,40],[80,48]])
+    assert.deepEqual(tap.trail, [])
+    listeners.pointerdown(point(0, 200))
+    listeners.pointermove(point(40, 216))
+    listeners.pointerup(point(40, 280))
+    assert.deepEqual(messages.at(-1).trail, [])
+  } finally {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete globalThis[name]
+      else globalThis[name] = value
+    }
+  }
+})
 
 test('Ultra is the first preset on every screen and deliberate choices persist', () => {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
