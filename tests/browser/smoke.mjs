@@ -1074,9 +1074,24 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
   // change (TestPresetRespectsPressure). Wait for actual encoder recovery.
   const fastRate = Number(read('events').match(/^start \w+ \d+ true 1024 (\d+)$/m)[1])
   const currentRate = () => Number([...read('events').matchAll(/^limits (\d+) \d+$/gm)].at(-1)?.[1] ?? fastRate)
-  const recoveryDeadline = Date.now() + 20000
-  while (currentRate() < fastRate && Date.now() < recoveryDeadline) await page.waitForTimeout(100)
-  assert.equal(currentRate(), fastRate, 'encoder did not recover to the fast preset')
+  const recoveryStart = performance.now()
+  const recoveryWindow = 20_000
+  let recoveryDeadline = recoveryStart + recoveryWindow
+  let rate = currentRate()
+  while (rate < fastRate && performance.now() < recoveryDeadline) {
+    await page.waitForTimeout(100)
+    const next = currentRate()
+    // A second stall on the runner can trigger a fresh encoder cut.
+    // Only a measured reduction starts a new window. Bound the total
+    // wait so a stuck or oscillating stream still fails.
+    if (next < rate) {
+      const now = performance.now()
+      recoveryDeadline = Math.min(now + recoveryWindow, recoveryStart + 2 * recoveryWindow)
+      console.error('Encoder rate cut during recovery', {from:rate, to:next, elapsedMs:Math.round(now - recoveryStart)})
+    }
+    rate = next
+  }
+  assert.equal(rate, fastRate, 'encoder did not recover to the fast preset')
   await tap('#applyTune')
   await showControls()
   await tap('#fps')
