@@ -189,10 +189,12 @@ func TestConfirmedFreezeCanRetireABlockedKey(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		held, want int
+		pending    bool
 	}{
-		{"idle", 0, 5},
-		{"fling", 4, 6},
-		{"drag", 7, 8},
+		{"idle", 0, 5, false},
+		{"scheduled key", 0, 6, true},
+		{"fling", 4, 6, false},
+		{"drag", 7, 8, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRateControl(profiles["detail"], 120)
@@ -206,6 +208,7 @@ func TestConfirmedFreezeCanRetireABlockedKey(t *testing.T) {
 				t.Fatal("missing initial rate cut")
 			}
 			reduced := r.target.bitrate
+			s.clock.flush.Store(tc.pending)
 			// Input is live but no new picture has completed. An active
 			// drag always defers a resize. A fling only gets a brief grace.
 			for i := 1; i <= tc.want; i++ {
@@ -676,6 +679,27 @@ func TestFailedProbeHasCooldown(t *testing.T) {
 	}
 }
 
+func TestFirstRateProbeAfterSharpCut(t *testing.T) {
+	r := newRateControl(profiles["balanced"], 60)
+	var s motionSample
+	s.clock.audio = true
+	for range 8 {
+		s.step(r, 15*time.Millisecond, 15, false)
+	}
+	if !r.early(s.now, true) || r.target.bitrate != 600_000 {
+		t.Fatal("missing initial cut")
+	}
+	// Three short key transfers suggest a 1.3 Mbps video budget on a
+	// constrained link. Keep some headroom until sustained delivery.
+	s.report.KeyBps = 2_000_000
+	for range 5 {
+		s.step(r, 15*time.Millisecond, 15, false)
+	}
+	if r.target.bitrate != 950_000 {
+		t.Fatalf("first recovery probe at %d", r.target.bitrate)
+	}
+}
+
 func TestKeyTransferRecoveryWithAudio(t *testing.T) {
 	r := newRateControl(profiles["balanced"], 120)
 	var s motionSample
@@ -818,6 +842,50 @@ func TestPathDelayDistinguishesBurstFromGrowingQueue(t *testing.T) {
 		if step(145, 140) {
 			t.Fatal("the old path persisted after an idle period")
 		}
+	}
+}
+
+func TestPathRecheckAfterBrake(t *testing.T) {
+	var p pathDelay
+	now := time.Unix(1, 0)
+	step := func(dt, latest, smooth int) bool {
+		now = now.Add(time.Duration(dt) * time.Millisecond)
+		return p.sample(now, time.Duration(latest)*time.Millisecond, time.Duration(smooth)*time.Millisecond)
+	}
+	for range 40 {
+		step(16, 21, 22)
+	}
+	// While the writer paused, ACKs moved the average to within 10 ms
+	// of the latest RTT. The second rise still needs a rate cut.
+	if step(14, 33, 25) || !p.brake || !step(16, 46, 36) {
+		t.Fatal("missed a queue that continued to grow while paused")
+	}
+	for range 100 {
+		step(16, 21, 22)
+	}
+	if step(44, 60, 42) || step(16, 23, 31) {
+		t.Fatal("a lone delayed write was treated as network congestion")
+	}
+}
+
+func TestLocalOverrunExcludesCaptureGapOnly(t *testing.T) {
+	r := newRateControl(profiles["balanced"], 120)
+	var s motionSample
+	for range 6 {
+		s.step(r, 18*time.Millisecond, 15, false)
+	}
+	s.now += 215 * time.Millisecond
+	s.clock.frames.Add(26)
+	s.clock.latest.Store(s.now.Microseconds())
+	s.clock.burstAt.Store(s.now.Microseconds())
+	s.clock.capturePeak.Store(210000)
+	s.report.HeldMS = 215
+	if changed, _ := r.observe(s.now, &s.clock, s.report, false); changed || !r.captureStall {
+		t.Fatal("reduced bitrate due to the local gap")
+	}
+	s.clock.drop(1)
+	if changed, _ := s.step(r, 18*time.Millisecond, 15, false); !changed {
+		t.Fatal("a new loss still requires a rate cut")
 	}
 }
 

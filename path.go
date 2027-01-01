@@ -93,6 +93,7 @@ func (p *pathDelay) afterLoss(now time.Time, q quic.ConnectionStats) uint32 {
 }
 
 func (p *pathDelay) sample(now time.Time, rtt, smooth time.Duration) bool {
+	rechecked := p.brake
 	p.brake = false
 	if rtt <= 0 {
 		return false
@@ -109,12 +110,15 @@ func (p *pathDelay) sample(now time.Time, rtt, smooth time.Duration) bool {
 	p.base = min(p.base+min(dt, time.Second)/200, rtt)
 	// Both the latest RTT and its moving average must rise. A new
 	// peak distinguishes a rapidly growing queue from a steady long
-	// route or a regular IDR burst. One isolated spike isn't enough.
+	// route or a regular IDR burst. During the 16 ms brake, ACKs can
+	// pull the moving average close to the latest sample. A second
+	// rising peak still confirms the queue. After a gap in writes,
+	// require an earlier rise to rule out a local scheduling pause.
 	growing := now.After(p.quiet) && dt <= 45*time.Millisecond && p.excess >= 8*time.Millisecond &&
 		rtt-p.base >= 21*time.Millisecond && smooth-p.base >= 5*time.Millisecond &&
 		rtt-p.peak >= 6*time.Millisecond && rtt-p.latest >= dt/3 &&
-		rtt-smooth > 11*time.Millisecond &&
-		(p.latest-p.base > 5*time.Millisecond || rtt-smooth > 16*time.Millisecond)
+		(rtt-smooth > 11*time.Millisecond || rechecked && rtt-smooth >= 5*time.Millisecond) &&
+		(p.latest-p.base > 5*time.Millisecond || dt <= 30*time.Millisecond && rtt-smooth > 16*time.Millisecond)
 	p.brake = !growing && now.After(p.quiet) && dt <= 20*time.Millisecond &&
 		p.latest-p.base < 12*time.Millisecond && rtt-p.base >= 8*time.Millisecond &&
 		rtt-p.peak >= 4*time.Millisecond && rtt-smooth >= 4*time.Millisecond &&

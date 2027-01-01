@@ -151,6 +151,14 @@ type captureQueue struct {
 	pts, extra int64
 }
 
+// A backlog by itself can be a persistently slow encoder. Identify a
+// catch-up burst only when successive presentation times are advancing
+// at least twice as fast as the local socket delivers their frames.
+func (q *captureQueue) draining(now time.Time, pts int64) bool {
+	step := pts - q.pts
+	return q.extra >= 65_000 && step > 0 && step <= 50_000 && 2*now.Sub(q.arrival).Microseconds() <= step
+}
+
 func (q *captureQueue) sample(now time.Time, pts int64) int64 {
 	elapsed := now.Sub(q.arrival).Microseconds()
 	advance := pts - q.pts
@@ -177,11 +185,14 @@ type videoClock struct {
 	hideAt        atomic.Int64 // 0 visible, >0 cutoff in µs, -1 skipped video
 	refine        atomic.Int64
 	captureUS     atomic.Int64
+	capturePeak   atomic.Int64
+	burstAt       atomic.Int64
+	burstDrops    atomic.Uint64
 	longEdge      atomic.Uint32
 	frames, drops atomic.Uint64
 	flush         atomic.Bool
 	pressure      chan uint32
-	paced         atomic.Uint32
+	recoveryRate  atomic.Uint32
 	relayed       atomic.Uint32
 	audio         bool
 	windowRate    atomic.Uint32
@@ -223,6 +234,10 @@ func (v *videoClock) signalPressure(group uint32) {
 
 func (v *videoClock) drop(group uint32) {
 	v.drops.Add(1)
+	v.breakGroup(group)
+}
+
+func (v *videoClock) breakGroup(group uint32) {
 	// Capture and write deadlines can report drops out of order.
 	// Keep the newest group until the next delivery report.
 	for {
@@ -308,7 +323,12 @@ func readVideo(ctx context.Context, r io.Reader, codec string, q chan videoFrame
 		}
 		pts := int64(be.Uint64(frame))
 		refine := v.queue.pts > 0 && v.tail.ended(pts-v.queue.pts, key)
-		clock.captureUS.Store(v.queue.sample(captured, pts))
+		draining := v.queue.draining(captured, pts)
+		queued := v.queue.sample(captured, pts)
+		clock.captureUS.Store(queued)
+		if queued > clock.capturePeak.Load() {
+			clock.capturePeak.Store(queued)
+		}
 		mark := clock.mark(frame, captured)
 		// Mark even suppressed frames so a foreground heartbeat cannot
 		// unlock input on the last image from before the app switch.
@@ -324,7 +344,16 @@ func readVideo(ctx context.Context, r io.Reader, codec string, q chan videoFrame
 				clock.refine.Store(mark)
 			}
 		default:
-			clock.drop(group)
+			if draining {
+				// The socket just released a batch of already-old images.
+				// Repair prediction without blaming the network for this gap.
+				clock.burstAt.Store(mark)
+				clock.burstDrops.Add(1)
+				clock.flush.Store(true)
+				clock.breakGroup(group)
+			} else {
+				clock.drop(group)
+			}
 			skip = true // do not deliver deltas after a dropped reference
 		}
 	}
@@ -348,7 +377,8 @@ func sendVideo(ctx context.Context, s *wt.Session, r io.Reader, codec string, fp
 	defer abandon()
 	var current, retiring uint32
 	path := mediaPath(ctx)
-	var quiet, next time.Time
+	var quiet time.Time
+	var recovery burstPacer
 	for {
 		var f videoFrame
 		select {
@@ -358,8 +388,8 @@ func sendVideo(ctx context.Context, s *wt.Session, r io.Reader, codec string, fp
 			return err
 		case f = <-q:
 		}
-		// Stop feeding a congested path as soon as the receiver confirms a
-		// backlog. Do not wait for the next key frame to retire old bytes.
+		// Stop feeding a congested path as soon as either hop or the
+		// receiver confirms a backlog. Retire old bytes before the key.
 		if !f.key && current != 0 && clock.flush.Load() {
 			abandon()
 			current = 0
@@ -400,16 +430,11 @@ func sendVideo(ctx context.Context, s *wt.Session, r io.Reader, codec string, fp
 					pauseVideo(ctx, wait)
 				}
 			}
-			next = time.Time{}
-		}
-		// A large cut may not take effect until the next periodic key.
-		// Space out only the old prediction chain. Releasing it at once
-		// here would refill the queue before the new rate reaches the wire.
-		if f.group == clock.paced.Load() {
-			if dt := time.Until(next); dt > 0 {
-				pauseVideo(ctx, dt)
+			if !f.key && clock.flush.Load() {
+				abandon()
+				current = 0
+				continue
 			}
-			next = time.Now().Add(2 * time.Second / time.Duration(fps))
 		}
 		if f.group != clock.group.Load() {
 			continue
@@ -418,6 +443,9 @@ func sendVideo(ctx context.Context, s *wt.Session, r io.Reader, codec string, fp
 		out := lanes[i]
 		if f.key {
 			current = f.group
+			if rate := clock.recoveryRate.Swap(0); rate != 0 {
+				recovery = newBurstPacer(f.captured, rate)
+			}
 			if out == nil {
 				open, stop := context.WithTimeout(ctx, 3*time.Second)
 				str, err := s.OpenUniStreamSync(open)
@@ -450,13 +478,51 @@ func sendVideo(ctx context.Context, s *wt.Session, r io.Reader, codec string, fp
 			continue
 		}
 		out.SetWriteDeadline(deadline)
-		if _, err := out.Write(f.data); err != nil {
+		if err := recovery.write(ctx, out, f); err != nil {
 			clock.drop(f.group)
 			out.CancelWrite(1)
 			lanes[i] = nil
 			current = 0
 		}
 	}
+}
+
+// A hardware encoder can emit a full-size key and several large deltas
+// before settling at the lower bitrate. Spread only that burst, leaving
+// audio, input and healthy video alone. Cap the delay from capture so
+// queued frames never accumulate a separate sleep for each write.
+type burstPacer struct {
+	until, next time.Time
+	chunk       int
+}
+
+func newBurstPacer(at time.Time, bps uint32) burstPacer {
+	// Eight milliseconds at 2.5 times the reduced video rate allows a
+	// replacement key to lead the stream without another line-rate burst.
+	return burstPacer{until: at.Add(130 * time.Millisecond), chunk: max(1600, int(bps)/400)}
+}
+
+func (p *burstPacer) write(ctx context.Context, out io.Writer, f videoFrame) error {
+	data := f.data
+	if f.captured.Before(p.until) {
+		stop := f.captured.Add(36 * time.Millisecond)
+		for p.next.Before(stop) && time.Now().Before(stop) {
+			if wait := time.Until(p.next); wait > 0 {
+				pauseVideo(ctx, wait)
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+			}
+			n := min(len(data), p.chunk)
+			p.next = time.Now().Add(8 * time.Millisecond * time.Duration(n) / time.Duration(p.chunk))
+			if _, err := out.Write(data[:n]); err != nil || n == len(data) {
+				return err
+			}
+			data = data[n:]
+		}
+	}
+	_, err := out.Write(data)
+	return err
 }
 
 // Leave room for the QUIC and HTTP/3 headers on a 1200-byte path.

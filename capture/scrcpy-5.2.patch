@@ -649,12 +649,73 @@ new file mode 100644
              glRunner = null;
 --- a/java/com/genymobile/scrcpy/video/SurfaceEncoder.java
 +++ b/java/com/genymobile/scrcpy/video/SurfaceEncoder.java
-@@ -1,3 +1,4 @@
-+// Modified by wt-scrcpy contributors in 2026 for live encoder limits.
+@@ -1,7 +1,9 @@
++// Modified by wt-scrcpy contributors in 2026-2027 for encoder limits and frame pacing.
  package com.genymobile.scrcpy.video;
  
  import com.genymobile.scrcpy.AndroidVersions;
-@@ -82,7 +83,13 @@
+ import com.genymobile.scrcpy.AsyncProcessor;
++import com.genymobile.scrcpy.FakeContext;
+ import com.genymobile.scrcpy.Options;
+ import com.genymobile.scrcpy.device.Streamer;
+ import com.genymobile.scrcpy.model.Codec;
+@@ -13,12 +15,14 @@
+ import com.genymobile.scrcpy.util.Ln;
+ import com.genymobile.scrcpy.util.LogUtils;
+ 
++import android.hardware.display.DisplayManager;
+ import android.media.MediaCodec;
+ import android.media.MediaCodecInfo;
+ import android.media.MediaFormat;
+ import android.os.Build;
+ import android.os.Looper;
+ import android.os.SystemClock;
++import android.view.Display;
+ import android.view.Surface;
+ 
+ import java.io.IOException;
+@@ -63,12 +67,39 @@
+         this.streamer = streamer;
+         this.videoBitRate = options.getVideoBitRate();
+         this.maxSize = options.getMaxSize();
+-        this.maxFps = options.getMaxFps();
++        this.maxFps = capture instanceof ScreenCapture ? encoderLimit(options.getDisplayId(), options.getMaxFps()) : options.getMaxFps();
+         this.codecOptions = options.getVideoCodecOptions();
+         this.encoderName = options.getVideoEncoder();
+         this.downsizeOnError = options.getDownsizeOnError();
+         this.minSizeAlignment = options.getMinSizeAlignment();
+         this.ignoreVideoEncoderConstraints = options.getIgnoreVideoEncoderConstraints();
++    }
++
++    // A second frame dropper at the panel ceiling can reject on-time frames
++    // when surface timestamps jitter by a fraction of one refresh interval.
++    // Check every mode so a later 60 -> 120 Hz switch still respects a 60 FPS cap.
++    private static float encoderLimit(int displayId, float requested) {
++        if (requested > 0 && Build.VERSION.SDK_INT >= AndroidVersions.API_23_ANDROID_6_0) {
++            try {
++                DisplayManager manager = FakeContext.get().getSystemService(DisplayManager.class);
++                Display display = manager == null ? null : manager.getDisplay(displayId);
++                if (display != null) {
++                    Display.Mode[] modes = display.getSupportedModes();
++                    for (Display.Mode mode : modes) {
++                        float hz = mode.getRefreshRate();
++                        if (!(hz > 0 && hz <= requested + 0.1f)) {
++                            return requested;
++                        }
++                    }
++                    if (modes.length > 0) {
++                        return 0;
++                    }
++                }
++            } catch (RuntimeException | AssertionError e) {
++                Ln.d("Display modes unavailable, keeping encoder frame limit");
++            }
++        }
++        return requested;
+     }
+ 
+     private void streamCapture() throws IOException, ConfigurationException {
+@@ -82,7 +113,13 @@
              caps = null;
              alignment = 1;
          } else {
@@ -669,7 +730,7 @@ new file mode 100644
              assert caps != null; // caps cannot be null for a video codec
              alignment = Math.max(caps.getWidthAlignment(), caps.getHeightAlignment());
              Ln.d("Video codec size alignment requirement: " + alignment + "px");
-@@ -106,9 +113,11 @@
+@@ -106,9 +143,11 @@
              streamer.writeVideoHeader();
  
              int retainedResetReasons = 0;
@@ -681,7 +742,7 @@ new file mode 100644
                  if ((resetReasons & CaptureControl.RESET_REASON_TERMINATED) != 0) {
                      break;
                  }
-@@ -118,12 +127,29 @@
+@@ -118,12 +157,29 @@
                      retainedResetReasons = 0;
                  }
  
@@ -711,7 +772,7 @@ new file mode 100644
                  Surface surface = null;
                  boolean mediaCodecStarted = false;
                  boolean captureStarted = false;
-@@ -131,14 +157,16 @@
+@@ -131,14 +187,16 @@
                      mediaCodec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
                      surface = mediaCodec.createInputSurface();
  
@@ -731,7 +792,7 @@ new file mode 100644
  
                      if (stopped.get()) {
                          alive = false;
-@@ -149,8 +177,7 @@
+@@ -149,8 +207,7 @@
                                      && (resetReasons & CaptureControl.RESET_REASON_DISPLAY_PROPERTIES_CHANGED) == 0;
                              streamer.writeSessionMeta(size.getWidth(), size.getHeight(), isClientResize);
  
@@ -741,7 +802,7 @@ new file mode 100644
                          }
  
                          // The capture might have been closed internally (for example if the camera is disconnected)
-@@ -161,17 +188,31 @@
+@@ -161,17 +218,31 @@
                          // Do not retry on broken pipe (expected on close) or on send timeout (EAGAIN)
                          throw e;
                      }
@@ -777,7 +838,7 @@ new file mode 100644
                      }
                      if (mediaCodecStarted) {
                          try {
-@@ -211,6 +252,16 @@
+@@ -211,6 +282,16 @@
  
          if (caps != null && videoConstraints.getEncoderCapabilities() == null) {
              assert !ignoreVideoEncoderConstraints : "caps != null implies !ignoreVideoEncoderConstraints";
@@ -794,7 +855,7 @@ new file mode 100644
              Ln.i("Applying video encoder constraints");
              videoConstraints = videoConstraints.withCapabilities(caps);
              boolean accepted = capture.applyNewVideoConstraints(videoConstraints);
-@@ -233,10 +284,11 @@
+@@ -233,10 +314,11 @@
              return false;
          }
  
@@ -808,7 +869,7 @@ new file mode 100644
  
          // Retry with a smaller size
          Ln.i("Retrying with -m" + newMaxSize + "...");
-@@ -255,19 +307,30 @@
+@@ -255,19 +337,30 @@
          return 0;
      }
  
@@ -846,7 +907,7 @@ new file mode 100644
                          firstFrameSent = true;
                          consecutiveErrors = 0;
                      }
-@@ -275,12 +338,13 @@
+@@ -275,12 +368,13 @@
                      ByteBuffer codecBuffer = codec.getOutputBuffer(outputBufferId);
                      streamer.writePacket(codecBuffer, bufferInfo);
                  }

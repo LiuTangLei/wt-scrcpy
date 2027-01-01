@@ -33,6 +33,7 @@ func main() {
 	flag.StringVar(&c.connect, "connect", "", "connect this USB host using a private .wt-device file")
 	flag.StringVar(&c.caFile, "ca-file", "", "use only this PEM CA bundle to validate a private relay with -connect")
 	flag.StringVar(&c.serial, "serial", "", "ADB serial (required when multiple devices are connected)")
+	flag.BoolVar(&c.sessionStats, "session-stats", false, "write a local performance summary after each USB session")
 	flag.StringVar(&c.jar, "server", "", "path to the verified "+serverName+" (default: next to the executable)")
 	flag.Parse()
 	if flag.NArg() != 0 {

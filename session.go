@@ -400,6 +400,11 @@ func serveMirror(parent context.Context, s *wt.Session, m *mirror, stream *wt.St
 	points := make(chan input, 4)
 	reports := make(chan feedback, 1)
 	go readDatagrams(ctx, s, clock, points, reports)
+	rates := newRateControl(m.captureProfile(q), m.fps)
+	if m.sessionStats {
+		rates.stats = new(sessionStats)
+		defer rates.stats.report(m, clock, rates)
+	}
 	c := controller{out: m.control, fingers: make(map[uint32]input)}
 	defer func() {
 		m.control.SetWriteDeadline(time.Now().Add(300 * time.Millisecond))
@@ -413,7 +418,6 @@ func serveMirror(parent context.Context, s *wt.Session, m *mirror, stream *wt.St
 	contact := time.NewTimer(0)
 	contact.Stop()
 	defer contact.Stop()
-	rates := newRateControl(m.captureProfile(q), m.fps)
 	reply := json.NewEncoder(stream)
 	for {
 		var e input
@@ -427,8 +431,11 @@ func serveMirror(parent context.Context, s *wt.Session, m *mirror, stream *wt.St
 			if !rates.early(time.Since(clock.start), clock.audio) {
 				continue
 			}
-			if rates.target.bitrate*2 <= prior {
-				clock.paced.Store(group)
+			if rates.target.bitrate*2 <= prior && group == clock.group.Load() {
+				// Stop adding full-rate deltas while the requested key is
+				// in flight. A small probe rollback keeps both lanes live.
+				clock.recoveryRate.Store(uint32(rates.target.bitrate))
+				clock.flush.Store(true)
 			}
 			m.control.SetWriteDeadline(time.Now().Add(time.Second))
 			if err := c.setVideoLimits(rates.target, false); err != nil {
@@ -511,7 +518,7 @@ func serveMirror(parent context.Context, s *wt.Session, m *mirror, stream *wt.St
 			resume := clock.visibility(e.Hidden, now)
 			stream.SetWriteDeadline(time.Now().Add(2 * time.Second))
 			pong := heartbeat{Type: "pong", ID: e.ID, FrameUS: clock.latest.Load(), ClockUS: time.Since(clock.start).Microseconds(),
-				Frames: clock.frames.Load(), Drops: clock.drops.Load(), CaptureQueueMS: (clock.captureUS.Load() + 500) / 1000,
+				Frames: clock.frames.Load(), Drops: clock.drops.Load() + clock.burstDrops.Load(), CaptureQueueMS: (clock.captureUS.Load() + 500) / 1000,
 				TargetRate: rates.target.bitrate, TargetSize: rates.target.size, Changes: rates.changes, LastAdjustment: rates.lastAdjustment}
 			if err := reply.Encode(pong); err != nil {
 				return fmt.Errorf("heartbeat: %w", err)

@@ -112,6 +112,8 @@ serverfile.go
 session.go
 setup.go
 setup_test.go
+stats.go
+stats_test.go
 tests/audio.test.mjs
 tests/browser/arrival.mjs
 tests/browser/auto.mjs

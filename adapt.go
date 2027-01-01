@@ -39,6 +39,7 @@ func readFeedback(data []byte) feedback {
 }
 
 type rateControl struct {
+	stats                           *sessionStats
 	limit, target                   profile
 	changes                         int
 	lastAdjustment                  string
@@ -173,8 +174,8 @@ func (r *rateControl) probing(now time.Duration) bool {
 }
 
 // A sharp rise on either outgoing hop calls for a rate-only update.
-// Keep sending the queued pictures. Cancelling healthy streams here
-// would lose usable frames and force a much larger replacement burst.
+// The sender can retire the old prediction chain on a deep cut while
+// preserving the capture surface and the requested frame cadence.
 func (r *rateControl) early(now time.Duration, audio bool) bool {
 	if r.previous.Mark == 0 || r.target.bitrate <= minVideoRate || now < r.resumeProbing || now-r.checked > 300*time.Millisecond {
 		return false
@@ -349,6 +350,12 @@ func (r *rateControl) increase(now time.Duration, keyBps int, audio, hold bool) 
 	if audio {
 		estimate -= audioReserve
 	}
+	// Three small keys can overstate the sustained rate immediately
+	// after a cut. Spend half the measured headroom during cooldown.
+	// A fully recovered path can still support a twofold step.
+	if now < r.resumeProbing && estimate > rate {
+		estimate = rate + (estimate-rate)/2
+	}
 	if (r.lastWindow == 0 || now-r.lastWindow >= 3*time.Second) && now-r.stable >= time.Second && estimate*4 >= rate*5 {
 		r.probeFrom, r.resumeProbing = rate, 0
 		r.probeLimit = min(r.limit.bitrate, 2*rate, estimate/50_000*50_000)
@@ -391,6 +398,7 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 	produced, lost := frames-r.captured, drops != r.drops
 	edge := int(src.longEdge.Load())
 	queueUS := src.captureUS.Load()
+	peak := src.capturePeak.Swap(0)
 	captureRate := r.captureRate(now, dt, frames, queueUS, edge)
 	windowRate := src.windowRate.Swap(0)
 	repeatedLoss := r.lastWindow != 0 && now-r.lastWindow < time.Second
@@ -403,6 +411,9 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 	r.previous, r.captured, r.drops, r.checked = d, frames, drops, now
 	age := now - time.Duration(d.Mark)*time.Microsecond
 	lag := max(0, age-time.Duration(d.HeldMS)*time.Millisecond)
+	if r.stats != nil && prev.Mark > 0 && dt <= 300*time.Millisecond && (!idleHands || now < r.scrollUntil) {
+		r.stats.sample(dt, produced, prev, d, lag, max(queueUS, peak))
+	}
 	if prev.Mark == 0 || dt > 2*time.Second {
 		r.base = lag
 		if d.RTT > 0 {
@@ -439,7 +450,7 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 			return false, false
 		}
 	}
-	r.captureStall = r.captureSince == now && uint64(received) > produced
+	r.captureStall = peak >= 65_000 && queueUS < 65_000 || r.captureSince == now && uint64(received) > produced
 	// A longer route can add the same delay to control and media
 	// without reducing capacity. Allow one frame of sampling skew.
 	// Do not learn a new baseline from the queue during a rate probe
@@ -470,7 +481,10 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 		r.renderStart, r.renderBase = now, d
 	}
 	// Stalled video may not provide a fresh sample to time.
-	behind := time.Duration(src.latest.Load()-d.Mark)*time.Microsecond - base
+	// A report still showing the picture from before a local overrun
+	// cannot establish a network backlog during the capture gap. Count
+	// all subsequent progress, and keep acting immediately on real loss.
+	behind := time.Duration(src.latest.Load()-max(d.Mark, src.burstAt.Load()))*time.Microsecond - base
 	network := lost || extra > 30*time.Millisecond || behind > 110*time.Millisecond
 	severe := lost || extra > 120*time.Millisecond || behind > 200*time.Millisecond
 	if network {
@@ -525,9 +539,10 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 	// The marker is in the sender's clock domain. An observation of a
 	// frame captured before the last cut cannot show that it failed.
 	// Bound this wait even if no more complete frames arrive.
-	// A swipe can end while a smaller key frame is already in flight.
-	// Allow two more 50 ms reports for it before restarting capture.
-	waitingForKey := r.flushed && now < r.scrollUntil && d.HeldMS < 300
+	// A swipe can end while a smaller key frame is in flight. An encoder
+	// can also wait for its scheduled key. Allow two more 50 ms reports
+	// in either case before restarting capture.
+	waitingForKey := r.flushed && (now < r.scrollUntil || src.flush.Load()) && d.HeldMS < 300
 	oldQueue := (!stalled || waitingForKey) && r.lastCut != 0 &&
 		now-r.lastCut < 550*time.Millisecond && d.Mark <= r.lastCut.Microseconds()
 	canCut := !settling && (!hold || cooling && now-r.changed >= time.Second)

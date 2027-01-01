@@ -260,7 +260,7 @@ func (c config) localDevice(ctx context.Context, term console) (mirrorStarter, e
 		}
 		ready, err := authorizedDevices(list, serial)
 		if err == nil {
-			return phone{serial: ready[0], tool: adb, jar: jar}.start, nil
+			return phone{serial: ready[0], tool: adb, jar: jar, sessionStats: c.sessionStats}.start, nil
 		}
 		if !c.open {
 			return nil, err

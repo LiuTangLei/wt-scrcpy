@@ -27,7 +27,7 @@ import (
 type config struct {
 	listen, origin, cert, key, tokenFile, serial, jar    string
 	connect, relayDir, initDir, caFile, udpListen, media string
-	check, open, proxy                                   bool
+	check, open, proxy, sessionStats                     bool
 }
 
 type mirrorStarter func(context.Context, profile, hello) (*mirror, error)
@@ -216,6 +216,9 @@ func listenPair(address, media string) (net.Listener, net.PacketConn, error) {
 }
 
 func (c config) validateMode() error {
+	if c.sessionStats && (c.initDir != "" || c.relayDir != "") {
+		return errors.New("-session-stats belongs on the USB host")
+	}
 	if c.caFile != "" && c.connect == "" {
 		return errors.New("-ca-file requires -connect")
 	}

@@ -27,6 +27,7 @@ var profiles = map[string]profile{
 type phone struct {
 	serial, tool string
 	jar          []byte
+	sessionStats bool
 }
 
 func (p phone) adb(ctx context.Context, args ...string) *exec.Cmd {
@@ -39,6 +40,7 @@ type mirror struct {
 	encoder               videoEncoder
 	alternatives          []string
 	fps                   int
+	sessionStats          bool
 	cancel                context.CancelFunc
 	exited                chan struct{}
 }
@@ -86,7 +88,7 @@ func (p phone) start(parent context.Context, q profile, h hello) (*mirror, error
 	// Keep the Android control socket alive until outstanding touches have
 	// been released, even if the browser drops the connection first.
 	run, stop := context.WithCancel(context.WithoutCancel(parent))
-	m := &mirror{cancel: stop}
+	m := &mirror{cancel: stop, sessionStats: p.sessionStats}
 	started := false
 	defer func() {
 		if started {

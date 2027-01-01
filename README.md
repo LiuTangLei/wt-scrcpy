@@ -4,7 +4,7 @@
 
 Control your Android phone from Safari or Chrome. A [modified capture server](capture/scrcpy-5.2.patch) based on [scrcpy 5.2](https://github.com/Genymobile/scrcpy/releases/tag/v5.2) captures the screen and optional device audio. WebTransport carries media and input. **No public IP at home is required.** Have the phone connect to your relay on its own, or connect over USB to an always-on computer.
 
-[**Choose a download**](#downloads) · [v0.6.2](https://github.com/LiuTangLei/wt-scrcpy/releases/tag/v0.6.2) · [Android APK](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.2/wt-scrcpy-v0.6.2-android.apk) · [APK signer](SECURITY.md#android-release-identity) · [Checksums](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.2/SHA256SUMS)
+[**Choose a download**](#downloads) · [v0.6.3](https://github.com/LiuTangLei/wt-scrcpy/releases/tag/v0.6.3) · [Android APK](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.3/wt-scrcpy-v0.6.3-android.apk) · [APK signer](SECURITY.md#android-release-identity) · [Checksums](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.3/SHA256SUMS)
 
 Each relay handles one Android phone and one operator at a time. Automatic mode prefers hardware codecs. H.265, AV1 and H.264, capture limits up to 120 FPS, AAC playback, multi-touch and an immersive phone interface are supported.
 
@@ -29,14 +29,14 @@ The iPhone needs only a browser. **Keep your existing HTTPS site.** [Set up a re
 
 | System | Download | Start |
 | --- | --- | --- |
-| Windows | [Intel / AMD x64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.2/wt-scrcpy-v0.6.2-windows-amd64.zip) · [ARM64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.2/wt-scrcpy-v0.6.2-windows-arm64.zip) | `Start.cmd` |
-| macOS | [Apple silicon](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.2/wt-scrcpy-v0.6.2-darwin-arm64.zip) · [Intel](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.2/wt-scrcpy-v0.6.2-darwin-amd64.zip) | `Start.command` |
-| Linux | [Intel / AMD x64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.2/wt-scrcpy-v0.6.2-linux-amd64.zip) · [ARM64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.2/wt-scrcpy-v0.6.2-linux-arm64.zip) | `./start.sh` |
-| Android 11+ | [APK · arm64-v8a / x86_64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.2/wt-scrcpy-v0.6.2-android.apk) | Install on the phone being controlled |
+| Windows | [Intel / AMD x64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.3/wt-scrcpy-v0.6.3-windows-amd64.zip) · [ARM64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.3/wt-scrcpy-v0.6.3-windows-arm64.zip) | `Start.cmd` |
+| macOS | [Apple silicon](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.3/wt-scrcpy-v0.6.3-darwin-arm64.zip) · [Intel](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.3/wt-scrcpy-v0.6.3-darwin-amd64.zip) | `Start.command` |
+| Linux | [Intel / AMD x64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.3/wt-scrcpy-v0.6.3-linux-amd64.zip) · [ARM64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.3/wt-scrcpy-v0.6.3-linux-arm64.zip) | `./start.sh` |
+| Android 11+ | [APK · arm64-v8a / x86_64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.3/wt-scrcpy-v0.6.3-android.apk) | Install on the phone being controlled |
 
-Download the ZIP matching the computer or server running wt-scrcpy. Compare the SHA-256 with [SHA256SUMS](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.2/SHA256SUMS). Windows builds are unsigned and macOS builds are unnotarized. You can [build from source](#build-from-source). Verify the [APK signer](SECURITY.md#android-release-identity) before granting access. The APK is optional for USB, where it provides touch, sound and motion tests.
+Download the ZIP matching the computer or server running wt-scrcpy. Compare the SHA-256 with [SHA256SUMS](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.3/SHA256SUMS). Windows builds are unsigned and macOS builds are unnotarized. You can [build from source](#build-from-source). Verify the [APK signer](SECURITY.md#android-release-identity) before granting access. The APK is optional for USB, where it provides touch, sound and motion tests.
 
-**Upgrading to v0.6.2** fixes a clipped bottom edge in full screen on iPhone. Update the gateway serving the page, then refresh Safari or quit and reopen the Home Screen app. Your saved key and display settings stay in place. If upgrading from v0.6.0 or earlier, update the device host and relay together for the swipe timing changes in v0.6.1.
+**Upgrading to v0.6.3** brings smoother high-refresh capture and faster recovery when bandwidth falls. Update the USB host with its matching capture JAR, or install the new APK on a self-hosting phone. Update the relay too, then reopen the browser. Your existing keys and display settings stay in place.
 
 ## Try a direct connection on a computer
 
@@ -148,7 +148,7 @@ For single-packet loss protection, each audio datagram repeats the preceding fra
 
 **Ultra** requests the phone’s native resolution up to a 3200 px long edge. A 1080 × 2400 display can stream at 1080 × 2400. Smaller displays stay at their original size. Check **FPS → Video** for the dimensions in use. On a metered connection, **Balanced** or **Fast** can save data.
 
-Since v0.6.0, the default is **Ultra**. The browser remembers any preset you select. Updating to v0.6.2 keeps your preset, key, codec, frame rate and full screen preferences.
+Since v0.6.0, the default is **Ultra**. The browser remembers any preset you select. Updating to v0.6.3 keeps your preset, key, codec, frame rate and full screen preferences.
 
 Use **Auto** to pick a codec. Both video menus flag formats the browser cannot decode before you connect. The actual size and Android encoder are checked during connection. The gateway ranks encoders reported by Android and the browser's supported codecs. On Android 10 and later, a hardware encoder gets priority when its [performance points](https://developer.android.com/media/optimize/performance/codec) cover the requested size and FPS. With equivalent hardware paths it prefers HEVC, then AV1, then AVC. If Android only offers software encoders, AVC usually costs less CPU. You can explicitly select a codec.
 
@@ -159,6 +159,10 @@ At 120 FPS, **Fast** caps software H.265 at 512 pixels and software AV1 at 640 p
 Automatic FPS requests 120 only when Android reports a hardware encoder and the browser accepts a hardware preference or reports smooth, power-efficient playback. Otherwise it requests 60. [WebCodecs hardware preferences](https://www.w3.org/TR/webcodecs/#hardware-acceleration) are hints. A 120 FPS setting caps the requested rate. Actual output depends on motion, capture, encoding, network capacity, decoding, refresh rate and power settings.
 
 If scrolling feels uneven, scroll for a few seconds and open **FPS → Motion**. When you request 120 FPS and both capture and drawing stay near 60 FPS, check Android’s refresh rate, Battery Saver and any app frame limit. If capture is faster than drawing, compare **In / Decode / Draw** and **Refresh estimate** and try Balanced or Fast. A static phone produces fewer frames. Control RTT measures a round trip to the device host. Relayed sessions also show each leg. Physical touch-to-display latency includes capture, encoding, decoding and display time. See [design and limitations](docs/design.md).
+
+When the requested limit covers every supported display mode, the capture server avoids applying a second frame limiter at the encoder. The phone keeps its own refresh and power settings. For 120 FPS, enable high refresh on Android and check that the app produces 120 frames per second.
+
+To review a session later, start the **USB host** with `-session-stats`. It prints one [local summary](docs/design.md#usb-session-summary) at disconnect. Compare capture, reception and canvas rates during interaction. The summary excludes screen contents and input values.
 
 ### Keep motion smooth
 

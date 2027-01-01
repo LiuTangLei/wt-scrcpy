@@ -98,6 +98,32 @@ func TestRelayPressureDoesNotWaitForWriter(t *testing.T) {
 	}
 }
 
+func TestRecoveryBurstBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		pacer := newBurstPacer(start, 4_200_000)
+		var out bytes.Buffer
+		frame := videoFrame{captured: start, key: true, data: bytes.Repeat([]byte{0x55}, 80000)}
+		if err := pacer.write(t.Context(), &out, frame); err != nil {
+			t.Fatal(err)
+		}
+		if waited := time.Since(start); waited < 8*time.Millisecond || waited > 36*time.Millisecond || !bytes.Equal(out.Bytes(), frame.data) {
+			t.Fatalf("key burst waited %v and wrote %d bytes", waited, out.Len())
+		}
+		// A queued delta has already used most of its pacing budget.
+		frame.key = false
+		frame.captured = start.Add(8 * time.Millisecond)
+		if err := pacer.write(t.Context(), &out, frame); err != nil || time.Since(frame.captured) > 36*time.Millisecond {
+			t.Fatalf("added a second full pacing budget to a queued delta: %v", err)
+		}
+		time.Sleep(150 * time.Millisecond)
+		frame.captured = time.Now()
+		if err := pacer.write(t.Context(), &out, frame); err != nil || time.Since(frame.captured) != 0 || out.Len() != 3*len(frame.data) {
+			t.Fatalf("healthy video remained paced: %v", err)
+		}
+	})
+}
+
 func TestVideoBackpressure(t *testing.T) {
 	var wire videoWire
 	wire.record(0x80000000, 738, 1600, "")
@@ -323,6 +349,35 @@ func TestMotionTail(t *testing.T) {
 			t.Fatalf("unexpected sync after %+v", test)
 		}
 	}
+}
+
+func TestLocalBurstRequestsKeyWithoutNetworkLoss(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		clock := &videoClock{start: time.Now()}
+		var wire videoWire
+		q := make(chan videoFrame, 2)
+		r, w := io.Pipe()
+		defer w.Close()
+		go readVideo(t.Context(), r, "h264", q, clock)
+		send := func() {
+			t.Helper()
+			if _, err := wire.WriteTo(w); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+		}
+		wire.record(0x80000000, 460, 1024, "")
+		wire.record(0x40000000, 0, 7, "\x00\x00\x01\x67\x42\xe0\x28")
+		wire.record(0x20000000, 1, 3, "idr")
+		send()
+		time.Sleep(215 * time.Millisecond)
+		wire.record(0, 8334, 1, "a")
+		wire.record(0, 16667, 1, "b")
+		send()
+		if !clock.needsKey() || clock.drops.Load() != 0 || clock.burstDrops.Load() != 1 || clock.capturePeak.Load() < 200_000 {
+			t.Fatal("failed to distinguish a pair of buffered frames from a full network queue")
+		}
+	})
 }
 
 func TestCaptureQueueCountsOnlyAddedTime(t *testing.T) {

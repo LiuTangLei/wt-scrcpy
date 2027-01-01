@@ -1,5 +1,23 @@
 # Release notes
 
+## v0.6.3
+
+[Downloads](README.md#downloads) · [中文下载](README.zh-CN.md#下载) · [Session summary](docs/design.md#usb-session-summary)
+
+### 高刷新率与网络波动
+
+- 当投屏帧率上限覆盖安卓屏幕的所有刷新率时，跳过编码器的重复限帧。手机系统设置保持不变。
+- 区分本地采集积压和网络拥堵，减少画面恢复时不必要的降码率。带宽骤降时，及时停发过期帧，分批发送新的关键帧，触控与音频继续独立传输。
+- USB 设备端新增可选参数 `-session-stats`，断开时在本机输出操作期间的帧率、往返耗时和采集排队统计。默认关闭。
+- 使用电脑连接时请同时更新程序和包内的采集 JAR。独立运行的手机请更新 APK，使用中继时请同步更新中继。
+
+### High refresh rates and changing bandwidth
+
+- Avoid redundant encoder frame dropping when all Android display modes fit the requested FPS. Phone refresh and power settings stay unchanged.
+- Distinguish local catch-up bursts from network congestion. A sharp rate cut retires stale video and spreads the replacement burst while input and audio stay independent.
+- USB hosts can opt into a local end-of-session summary with `-session-stats`. It reports interaction frame rates, round trips and capture queueing.
+- Update the USB host and bundled capture JAR together, or update the standalone Android APK. Update the relay if used.
+
 ## v0.6.2
 
 [Downloads](README.md#downloads) · [中文下载](README.zh-CN.md#下载) · [Phone layout](docs/design.md#moving-input-and-media)
