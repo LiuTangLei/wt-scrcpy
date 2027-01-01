@@ -43,7 +43,7 @@ func chooseEncoder(list string, h hello) (videoEncoder, []string, error) {
 			}
 			supported[enc.Codec] = true
 			// Prefer a dedicated Android encoder, then an efficient browser decode
-			// path. When both sides report equivalent hardware prefer HEVC, then AV1.
+			// path. Codec preference only breaks ties within a hardware tier.
 			score := map[string]int{"hw": 300, "hybrid": 200, "": 100, "sw": 0}[enc.Kind]
 			if offer.PreferHardware {
 				score += 20
@@ -61,7 +61,14 @@ func chooseEncoder(list string, h hello) (videoEncoder, []string, error) {
 				if strings.Contains(line, point) {
 					score += 15
 				}
-				score += map[string]int{"h265": 3, "av1": 2, "h264": 1}[enc.Codec]
+				// At native size favor AV1 only when the browser also
+				// reports smooth, power-efficient hardware-preferred decode.
+				// A performance point still takes precedence over this tie.
+				if h.Quality == "detail" && enc.Codec == "av1" && offer.PreferHardware && offer.Efficient {
+					score += 4
+				} else {
+					score += map[string]int{"h265": 3, "av1": 2, "h264": 1}[enc.Codec]
+				}
 			} else {
 				// Real-time software HEVC/AV1 encoding can itself become the bottleneck.
 				score += map[string]int{"h264": 3, "h265": 2, "av1": 1}[enc.Codec]

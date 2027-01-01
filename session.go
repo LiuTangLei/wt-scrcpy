@@ -281,6 +281,9 @@ type heartbeat struct {
 func readProbes(ctx context.Context, stream *wt.Stream, scanner *bufio.Scanner, events chan<- input) error {
 	// Allow time for codec startup or a suspended page.
 	const grace = 12 * time.Second
+	// The ready probe measures transfer time before decoding. Keep the
+	// startup allowance until the first picture starts regular heartbeats.
+	opening := true
 	silence := grace
 	for {
 		stream.SetReadDeadline(time.Now().Add(silence))
@@ -295,9 +298,10 @@ func readProbes(ctx context.Context, stream *wt.Stream, scanner *bufio.Scanner, 
 			return errors.New("invalid probe")
 		}
 		silence = 2800 * time.Millisecond
-		if e.Hidden {
+		if opening || e.Hidden {
 			silence = grace
 		}
+		opening = false
 		select {
 		case events <- e:
 		case <-ctx.Done():

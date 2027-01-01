@@ -696,7 +696,8 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 	// Some hardware codecs keep producing several Mbps at native size
 	// even after a deep rate cut. Require sustained excess output AND a
 	// growing queue. Discard the hint if motion catches up by itself.
-	if next.bitrate < initialVideoRate/2 && surging && r.slow >= 2 && now-r.lastCut > 180*time.Millisecond {
+	overBudget := next.bitrate < initialVideoRate/2 && surging && r.slow >= 2 && now-r.lastCut > 180*time.Millisecond
+	if overBudget {
 		r.overBudgetAt = now
 	} else if produced >= 3 && !network && r.stable > 0 && now-r.stable >= 200*time.Millisecond {
 		r.overBudgetAt = 0
@@ -787,6 +788,13 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 			if next.size < active {
 				r.tryLarger = now + 45*time.Second
 			}
+		} else if overBudget && active > profiles["fast"].size && r.slow >= 3 &&
+			span >= 250*time.Millisecond && behind > 200*time.Millisecond && advance*4 < span*3 {
+			// Continuous flings can prevent even a single repeat. Only
+			// bypass the pause when the encoder is still overshooting
+			// after a cut and delivery is falling further behind.
+			next.size = profiles["fast"].size
+			resizeReason = "burst"
 		} else if r.overBudgetAt > 0 && now-r.overBudgetAt < time.Second && lowRate &&
 			!network && d.Mark == latest && repeatBytes > 0 && active > 1024 {
 			// Two exact repeats confirm a pause between swipes. Avoid

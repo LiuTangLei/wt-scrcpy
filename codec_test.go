@@ -113,6 +113,35 @@ func TestHardwareNegotiation(t *testing.T) {
 	}
 }
 
+func TestUltraHardwareTie(t *testing.T) {
+	const list = "--video-codec=h265 --video-encoder=hevc (hw)\n--video-codec=av1 --video-encoder=av1 (hw)"
+	for _, tc := range []struct {
+		quality   string
+		efficient bool
+		hevcPoint bool
+		want      string
+	}{
+		{"detail", true, false, "av1"},
+		{"detail", false, false, "h265"},
+		{"detail", true, true, "h265"},
+		{"balanced", true, false, "h265"},
+	} {
+		available := list
+		if tc.hevcPoint {
+			available = strings.Replace(list, "hevc (hw)", "hevc (hw) [3200@120]", 1)
+		}
+		for _, offers := range [][]decoderOffer{
+			{{"h265", true, tc.efficient}, {"av1", true, tc.efficient}},
+			{{"av1", true, tc.efficient}, {"h265", true, tc.efficient}},
+		} {
+			selected, others, err := chooseEncoder(available, hello{Quality: tc.quality, Decoders: offers})
+			if err != nil || selected.Codec != tc.want || len(others) != 1 || others[0] == tc.want {
+				t.Fatalf("%+v got %+v alternatives %v error %v", tc, selected, others, err)
+			}
+		}
+	}
+}
+
 func TestEncoderAlternatives(t *testing.T) {
 	const list = `--video-codec=h265 --video-encoder=vendor.hevc (hw)
 --video-codec=h265 --video-encoder=android.hevc (sw)

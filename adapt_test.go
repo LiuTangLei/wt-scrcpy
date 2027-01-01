@@ -372,6 +372,52 @@ func TestOversizedMotionWaitsForRepeatsBeforeResize(t *testing.T) {
 	}
 }
 
+func TestUltraOverrunDuringBackToBackSwipes(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		bytes   uint64
+		advance int64
+		reports int
+		resize  bool
+	}{
+		{"overshoot", 32000, 5000, 7, true},
+		{"compliant encoder", 3000, 5000, 7, false},
+		{"advancing at 80 percent", 32000, 40000, 22, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRateControl(profiles["detail"], 120)
+			var s motionSample
+			s.step(r, 20*time.Millisecond, 15, true)
+			s.clock.longEdge.Store(2400)
+			r.target.bitrate = minVideoRate
+			r.lastCut, r.changed = s.now, s.now
+			// The screen never repeats. Keep the previous finger down
+			// until the final report, then release into a fling.
+			for i := 1; i <= tc.reports; i++ {
+				s.now += 50 * time.Millisecond
+				s.clock.frames.Add(6)
+				s.clock.deltaBytes.Add(tc.bytes)
+				s.clock.latest.Store(s.now.Microseconds())
+				s.report.Mark += tc.advance
+				released := i == tc.reports
+				if released {
+					r.scrollUntil = s.now + 750*time.Millisecond
+				}
+				s.report.Received++
+				s.report.Drawn++
+				s.report.Bytes += 5000
+				_, resized := r.observe(s.now, &s.clock, s.report, released)
+				if r.checked != s.now || resized != (released && tc.resize) {
+					t.Fatalf("report %d got %+v", i, r.target)
+				}
+			}
+			if tc.resize && (r.target.size != 1024 || r.limit.size != 2400 || r.fps != 120 || !s.clock.flush.Load()) {
+				t.Fatalf("wrong recovery target %+v ceiling %+v FPS %d", r.target, r.limit, r.fps)
+			}
+		})
+	}
+}
+
 func TestSlowRepeatsKeepPredictionUntilLoss(t *testing.T) {
 	r := newRateControl(profiles["detail"], 120)
 	var s motionSample
