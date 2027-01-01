@@ -200,6 +200,30 @@ func TestVideoNegotiationAndCaptureLimits(t *testing.T) {
 	}
 }
 
+func TestStartDetailAtFullSizeWithBoundedRate(t *testing.T) {
+	for _, fps := range []int{60, 120} {
+		q := profiles["detail"]
+		r := newRateControl(q, fps)
+		if r.target != (profile{2160, 6_000_000}) || r.limit != q.forFPS(fps) {
+			t.Fatalf("unexpected start or ceiling: %+v", r)
+		}
+		for _, codec := range []string{"h264", "h265", "av1"} {
+			opts := videoArgs(q, videoEncoder{codec, "fixture", "hw"}, fps)
+			if !slices.Contains(opts, "max_size=2160") || !slices.Contains(opts, "video_bit_rate=6000000") {
+				t.Fatalf("startup diverges from controller: %v", opts)
+			}
+		}
+		var s motionSample
+		s.report.KeyBps = maxWindowRate
+		for range 14 {
+			s.step(r, 20*time.Millisecond, 15, true)
+		}
+		if r.target != r.limit {
+			t.Fatalf("healthy link stayed capped: %+v", r)
+		}
+	}
+}
+
 func TestFastSoftwareCaptureBudget(t *testing.T) {
 	for _, test := range []struct {
 		codec, kind string

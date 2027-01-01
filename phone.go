@@ -246,7 +246,7 @@ func (m *mirror) readMetadata(ctx context.Context) error {
 
 func videoArgs(q profile, enc videoEncoder, fps int) []string {
 	rate := strconv.Itoa(fps)
-	q = q.forFPS(fps)
+	q = q.forFPS(fps).initial()
 	return []string{
 		"video_codec=" + enc.Codec, "video_encoder=" + enc.Name,
 		"video_codec_options=i-frame-interval:float=0.25,frame-rate=" + rate + ",max-bframes=0",

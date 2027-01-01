@@ -16,6 +16,6 @@ final class CaptureOptions {
                     || "max_fps=120".equals(o[8]) && "video_bit_rate=3000000".equals(o[10])
                     && ("video_codec=h265".equals(o[5]) && "max_size=512".equals(o[9])
                     || "video_codec=av1".equals(o[5]) && "max_size=640".equals(o[9])))
-                && o[10].matches("video_bit_rate=(2000000|3000000|4000000|6000000|12000000|18000000)");
+                && o[10].matches("video_bit_rate=(2000000|3000000|4000000|6000000)");
     }
 }

@@ -87,9 +87,13 @@ export class KeyTransfers {
 
   rate(now) {
     const s = this.samples
-    if (s.length !== 3 || now - s[2].now >= 320) return 0
+    if (s.length !== 3 || now - this.last > 300) return 0
     const span = s[2].now - s[0].now
     if (span < 200 || span > 1100) return 0
+    // A 30-frame GOP lasts 500 ms when the display supplies 60 FPS to
+    // a 120 FPS encoder. Keep the estimate through one measured interval
+    // plus a feedback tick, only while new pictures are arriving.
+    if (now - s[2].now >= Math.max(320, span / 2 + 50)) return 0
     return Math.min(s[0].bps, s[1].bps, s[2].bps)
   }
 }

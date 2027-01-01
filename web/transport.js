@@ -97,7 +97,12 @@ class Link {
         else this.post({op:'sound', value})
       },
       audioReport: stats => this.run?.audioReport(performance.now(), stats),
-      arrived: (stamp, now) => this.run?.arrive(stamp, now),
+      arrived: (stamp, now) => {
+        this.run?.arrive(stamp, now)
+        // A stalled decoder can stop draws while QUIC is still delivering
+        // pictures. Keep the control probe independent of decoder output.
+        if (!this.hidden && now >= this.sampleDue) this.sample()
+      },
       drawn: stamp => {
         this.guard.draw(stamp)
         const now = performance.now()
@@ -508,7 +513,7 @@ class Link {
     this.reportAt = time
     this.report = setInterval(() => this.feedback(performance.now()), 50)
     // Keep heartbeats flowing even if WebKit delays worker timers.
-    // A draw can take over the same sample after 100 ms of slack.
+    // An arrival or draw can take over the same sample after 100 ms of slack.
     // Restart the timer from that sample so a resumed timer cannot double it.
     const schedule = () => {
       this.sampleDue = time + 1100

@@ -104,6 +104,84 @@ func TestRateControlKeepsFPSAndDefersResize(t *testing.T) {
 	}
 }
 
+func TestOldPicturesCannotCompoundAWindowCut(t *testing.T) {
+	r := newRateControl(profiles["detail"], 120)
+	var s motionSample
+	for range 6 {
+		s.step(r, 20*time.Millisecond, 15, true)
+	}
+	s.clock.recordWindow(3_000_000)
+	changed, resize := s.step(r, 20*time.Millisecond, 15, true)
+	if !changed || resize || r.target != (profile{2160, 2_700_000}) {
+		t.Fatalf("unexpected first cut: %+v", r.target)
+	}
+	// A blocked lane releases a few more pictures from before that cut.
+	// They are late enough to trip emergency rate and resize thresholds.
+	for i := 1; i <= 8; i++ {
+		s.now += 50 * time.Millisecond
+		s.clock.frames.Add(3)
+		s.clock.latest.Store(s.now.Microseconds())
+		s.report.Mark += 1_000
+		s.report.Bytes += 2400
+		s.report.Received++
+		s.report.Drawn++
+		if changed, _ := r.observe(s.now, &s.clock, s.report, true); changed {
+			t.Fatalf("old queue caused another cut after %d ms: %+v", i*50, r.target)
+		}
+	}
+	if changed, _ := s.step(r, 620*time.Millisecond, 15, true); !changed || r.target.bitrate >= 2_700_000 {
+		t.Fatalf("persistent stall was ignored: %+v", r.target)
+	}
+}
+
+func TestRecoverPixelsWithoutFullDetailBandwidth(t *testing.T) {
+	for _, still := range []bool{false, true} {
+		r := newRateControl(profiles["detail"], 120)
+		r.target, r.resized = profile{640, 5_000_000}, time.Second
+		var s motionSample
+		s.clock.longEdge.Store(640)
+		if still {
+			s.clock.latest.Store(4_000_000)
+			r.previous = delivery{Mark: 4_000_000, HeldMS: 1000}
+			if !r.recoverStill(8*time.Second, &s.clock, 4_000_000) {
+				t.Fatal("confirmed reading did not recover")
+			}
+		} else {
+			s.step(r, 20*time.Millisecond, 15, true)
+			r.resumeProbing = 10 * time.Second
+			for range 28 {
+				s.step(r, 20*time.Millisecond, 15, true)
+			}
+		}
+		if r.target != (profile{1024, 5_000_000}) || r.fps != 120 || r.changes != 1 {
+			t.Fatalf("still=%t recovery %+v", still, r)
+		}
+	}
+}
+
+func TestConfirmedFreezeCanRetireABlockedKey(t *testing.T) {
+	r := newRateControl(profiles["detail"], 120)
+	var s motionSample
+	for range 6 {
+		s.step(r, 20*time.Millisecond, 15, true)
+	}
+	if !r.early(s.now, true) {
+		t.Fatal("missing initial rate cut")
+	}
+	// The browser still sends reports but has not completed another
+	// picture. A held contact must delay the surface replacement.
+	for i := 1; i <= 6; i++ {
+		s.now += 50 * time.Millisecond
+		s.clock.frames.Add(3)
+		s.clock.latest.Store(s.now.Microseconds())
+		s.report.HeldMS = i * 50
+		_, resize := r.observe(s.now, &s.clock, s.report, i != 5)
+		if resize != (i == 6) {
+			t.Fatalf("resize at %d ms = %t", i*50, resize)
+		}
+	}
+}
+
 func TestRateControlRejectsInvalidReportsAndIgnoresStillFrames(t *testing.T) {
 	r := newRateControl(profiles["detail"], 60)
 	var s motionSample

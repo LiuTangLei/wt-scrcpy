@@ -47,6 +47,7 @@ type rateControl struct {
 	lastAdjustment                  string
 	previous                        delivery
 	checked, base, changed, resized time.Duration
+	lastCut                         time.Duration
 	captured, drops                 uint64
 
 	stable, stressed time.Duration
@@ -80,7 +81,15 @@ const (
 
 func newRateControl(q profile, fps int) *rateControl {
 	limit := q.forFPS(fps)
-	return &rateControl{limit: limit, target: limit, fps: fps}
+	return &rateControl{limit: limit, target: limit.initial(), fps: fps}
+}
+
+// The first intra frame shares a cold path with control and audio. Start
+// Detail at full resolution, with the same wire budget as Balanced at 120.
+// Subsequent probes can use the entire requested rate.
+func (q profile) initial() profile {
+	q.bitrate = min(q.bitrate, 6_000_000)
+	return q
 }
 
 // A preset changes the ceiling. Do not discard a lower working limit or
@@ -196,7 +205,7 @@ func (r *rateControl) early(now time.Duration, audio bool) bool {
 		r.resumeProbing = now + 3*time.Second
 		r.flushed = true
 	}
-	r.changed = now
+	r.changed, r.lastCut = now, now
 	r.lastAdjustment = "path"
 	r.changes++
 	r.stable, r.probeFrom = 0, 0
@@ -258,24 +267,42 @@ func (r *rateControl) recoverySize() int {
 	// sustain a fourfold jump in pixel count. After an encoder overload,
 	// try only the next larger tier.
 	size := r.limit.size
-	for size >= 2*r.target.size || (r.tryLarger > 0 && size > 640 && lowerSize(size) > r.target.size) {
+	if r.tryLarger != 0 && r.target.bitrate < r.limit.bitrate {
+		return r.target.size
+	}
+	// A reduced picture can be bandwidth-limited indefinitely. Restore
+	// pixels in proportion to an established bitrate, leaving headroom
+	// relative to the 1.5x area allowance used on the way down.
+	budget := int64(r.limit.size*r.limit.size) * int64(r.target.bitrate)
+	for size > r.target.size {
+		step := r.tryLarger == 0 || size <= 640 || lowerSize(size) <= r.target.size
+		if step && size < 2*r.target.size && int64(size*size)*int64(r.limit.bitrate) <= budget {
+			return size
+		}
+		if size <= 640 {
+			break
+		}
 		size = lowerSize(size)
 	}
-	return size
+	return r.target.size
 }
 
 // Motion reports stop on a reader's still page. Once the same cooldowns
 // have expired, use a foreground heartbeat to recover some detail. Both
 // sides must agree on the last frame and the current size must have worked.
 func (r *rateControl) recoverStill(now time.Duration, src *videoClock, drawn int64) bool {
-	if r.target.size >= r.limit.size || r.target.bitrate != r.limit.bitrate || r.resized == 0 ||
+	if r.target.size >= r.limit.size || r.resized == 0 ||
 		now < r.tryLarger || now-max(r.resized, r.changed) < 5*time.Second || src.hideAt.Load() != 0 ||
 		drawn <= 0 || drawn != r.previous.Mark || drawn != src.latest.Load() || r.previous.HeldMS < 750 ||
 		now.Microseconds()-r.previous.Mark < 1_500_000 || int(src.longEdge.Load()) != r.target.size ||
 		src.flush.Load() || src.windowRate.Load() != 0 || src.captureUS.Load() >= 65_000 {
 		return false
 	}
-	r.target.size = r.recoverySize()
+	size := r.recoverySize()
+	if size == r.target.size {
+		return false
+	}
+	r.target.size = size
 	r.resized, r.changed, r.captureSince = now, now, 0
 	r.lastAdjustment = "recovery"
 	r.changes++
@@ -421,7 +448,9 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 			r.congestionBytes = prev.Bytes
 		}
 		r.slow++
-		r.stable = 0
+		if r.slow >= 2 || severe || r.decoderSlow {
+			r.stable = 0
+		}
 		if r.stressed == 0 {
 			r.stressed = now
 		}
@@ -455,9 +484,16 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 		(span < 200*time.Millisecond || keepingUp)
 	cooling := now < r.resumeProbing
 	hold := !severe && (cooling || waitForRTT)
-	// Give a sharp bitrate cut one normal adjustment interval before
-	// restarting capture. Late reports still describe the old group.
+	// A held picture while the source advances is different from a
+	// backlog draining. Allow a smaller key frame after 200 ms of a
+	// confirmed freeze, even if the last cut has not fully settled.
+	stalled := r.slow >= 3 && received == 0 && d.Mark == prev.Mark && d.HeldMS >= 200 &&
+		behind >= 200*time.Millisecond && now-r.changed >= 200*time.Millisecond
 	settling := now-r.changed < 550*time.Millisecond
+	// The marker is in the sender's clock domain. An observation of a
+	// frame captured before the last cut cannot show that it failed.
+	// Bound this wait even if no more complete frames arrive.
+	oldQueue := !stalled && r.lastCut != 0 && now-r.lastCut < 550*time.Millisecond && d.Mark <= r.lastCut.Microseconds()
 	canCut := !settling && (!hold || cooling && now-r.changed >= time.Second)
 	// A loss can reduce the QUIC flight window before RTT rises.
 	// Leave room for packet overhead, then for retransmissions if
@@ -485,7 +521,7 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 		r.probeFrom = 0
 		r.resumeProbing = now + 4*time.Second
 		hold = true
-	case network && (severe || r.slow >= 2) && (urgent || canCut):
+	case network && !oldQueue && (severe || r.slow >= 2) && (urgent || canCut):
 		r.probeFrom = 0
 		rate := next.bitrate * 77 / 100
 		if severe {
@@ -510,8 +546,6 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 			src.flush.Store(true)
 			r.flushed = true
 		}
-	case windowRate == 0 && received > 0:
-		next.bitrate = r.increase(now, d.KeyBps, src.audio, hold)
 	}
 	// Surface replacement is more expensive. Defer it until there's no
 	// active pointer, and avoid repeated changes during transient spikes.
@@ -534,8 +568,8 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 			if next.size < active {
 				r.tryLarger = now + 45*time.Second
 			}
-		} else if network && !hold && !(r.flushed && settling) && next.bitrate*2 <= r.limit.bitrate &&
-			(fastDrop || r.slow >= 3 && now-r.stressed >= 250*time.Millisecond) {
+		} else if network && !oldQueue && !hold && next.bitrate*2 <= r.limit.bitrate &&
+			(stalled || !(r.flushed && settling) && r.slow >= 3 && now-r.stressed >= 250*time.Millisecond) {
 			// Match pixel area to the new budget in a single step. A codec's
 			// effective minimum rate can be well above the requested value.
 			budget := int64(ceiling) * int64(ceiling) * int64(next.bitrate) * 3 / 2
@@ -547,11 +581,20 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 			if next.size == r.target.size && next.bitrate == minVideoRate && now-r.stressed >= time.Second {
 				next.size = lowerSize(active)
 			}
-		} else if r.decoderSlow && r.slow >= 5 && now-r.stressed >= time.Second {
+		} else if !network && r.decoderSlow && r.slow >= 5 && now-r.stressed >= time.Second {
 			resizeReason = "decoder"
 			next.size = lowerSize(active)
-		} else if now >= r.tryLarger && r.resized > 0 && r.stable > 0 && now-r.stable >= 5*time.Second && next.bitrate == r.limit.bitrate {
-			next.size = r.recoverySize()
+		} else if !network && !r.decoderSlow && windowRate == 0 && received > 0 && now >= r.tryLarger &&
+			r.resized > 0 && r.stable > 0 && !r.probing(now) {
+			// Use a proven budget before trying another rate increase. A
+			// link with occasional losses may never reach the full preset.
+			wait := 5 * time.Second
+			if edge == r.target.size && r.target.bitrate < r.limit.bitrate && r.tryLarger == 0 {
+				wait = 1500 * time.Millisecond
+			}
+			if now-r.stable >= wait && (r.target.bitrate == r.limit.bitrate || edge == r.target.size) {
+				next.size = r.recoverySize()
+			}
 		}
 		if next.size < r.target.size {
 			if next.size >= active {
@@ -561,6 +604,9 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 				r.limit.size = ceiling // Recover only to a size the device delivered.
 			}
 		}
+	}
+	if next == r.target && !network && !r.decoderSlow && windowRate == 0 && received > 0 {
+		next.bitrate = r.increase(now, d.KeyBps, src.audio, hold)
 	}
 	if next == r.target {
 		return false, false
@@ -576,6 +622,9 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 		reason = "recovery"
 	}
 	r.lastAdjustment = reason
+	if next.bitrate < r.target.bitrate {
+		r.lastCut = now
+	}
 	r.target, r.changed = next, now
 	r.changes++
 	return true, resize

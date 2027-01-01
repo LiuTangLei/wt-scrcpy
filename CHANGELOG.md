@@ -1,5 +1,27 @@
 # Release notes
 
+## v0.5.2
+
+[Downloads](README.md#downloads) · [中文下载](README.zh-CN.md#下载) · [Frame pacing](docs/design.md)
+
+### 高清起播与弱网恢复
+
+- 新建「高清」连接保留请求的分辨率，先用 6 Mbps 起播。链路通畅时，60 FPS 和 120 FPS 的目标码率上限仍是 12 和 18 Mbps。
+- 网络拥堵时，调节码率前已经发出的旧画面不再连续触发降档。持续收不到新帧时会提前请求较小的画面，等待手指抬起再调整分辨率。
+- 带宽恢复后，即使暂时跑不满所选档位，也能逐级恢复分辨率。自动调节始终保留所选的帧率上限。
+- 浏览器按实际关键帧间隔估算可用带宽。前台解码卡住但新画面仍在到达时，接收线程可以补发心跳。锁屏或切后台时，系统仍可能暂停网页。
+
+**升级方法**　更新连接安卓设备的电脑端或安卓 APK。使用中继时也请更新中继服务，然后重新打开网页或主屏幕图标。地址、密钥和反代配置可以沿用。
+
+### Detail startup and recovery
+
+- Detail starts at the requested resolution with a 6 Mbps budget. A healthy link can still reach the 12 Mbps ceiling at 60 FPS or 18 Mbps at 120 FPS.
+- Late frames already in flight before a rate cut get time to drain. A confirmed freeze can trigger an earlier resize once all contacts are up.
+- Reduced pictures can regain resolution in steps on a link that cannot sustain the preset ceiling. The selected FPS cap stays in place.
+- The browser measures actual key frame spacing. A new frame can send an overdue foreground heartbeat even while the decoder is waiting. The OS can still suspend a background page.
+
+**Upgrade** the USB host or Android APK and any relay you use. Reopen the page or Home Screen app. Keep your address, keys and proxy settings.
+
 ## v0.5.1
 
 [Downloads](README.md#downloads) · [中文下载](README.zh-CN.md#下载) · [Key storage](SECURITY.md#saving-a-key-on-a-personal-device)

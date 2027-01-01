@@ -26,6 +26,16 @@ test('key-frame transfers need three recent multi-packet samples and reset after
   assert.equal(k.rate(3701), 0)
 })
 
+test('a 60 Hz display feeding a 120 FPS encoder keeps its key estimate between 30-frame groups', () => {
+  const k = new KeyTransfers()
+  for (let t = 0; t <= 1450; t += 50) {
+    const key = t > 0 && t % 500 === 50
+    k.frame(t * 1000, t + (key ? 20 : 0), key ? 16500 : 400, key)
+  }
+  assert(k.rate(1450) >= 6_000_000 && k.rate(1450) < 6_050_000)
+  assert.equal(k.rate(1620), 0)
+})
+
 test('cadence captures cross-window stalls without confusing FPS stages or reusing old gaps', () => {
   const c = new Cadence()
   const sample = () => c.sample({received:59, decoded:58, fps:57, updates:56, drawnEdge:960, mbps:'1.6', rtt:28},
