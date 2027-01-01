@@ -201,18 +201,24 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
     const rgba = ctx.getImageData(0,0,1,1).data
     return rgba[channel] > 185 && rgba[3-channel] < 80
   },i)
-  // The test video is continuous. After a layout change, start the next
-  // gesture on a newly drawn frame, never the last image of a stalled link.
+  // The fixture sends continuous video. A lone draw after a scheduler
+  // stall can precede a blocked input probe. Wait for consecutive frames
+  // before starting a gesture. Never replay a tap or extend its deadline.
   async function freshPicture() {
+    await loc('body.live:not(.recovering) #display').waitFor()
     await media.evaluate(() => new Promise((resolve,reject) => {
-      const timer = setTimeout(() => reject(new Error('No fresh test picture')), 2800)
+      const timer = setTimeout(() => reject(new Error('No fresh test pictures')), 2800)
+      let previous
       self.nextDraw = () => {
+        const now = performance.now()
+        const gap = now - previous
+        previous = now
+        if (!(gap < 150)) return
         self.nextDraw = null
         clearTimeout(timer)
         resolve()
       }
     }))
-    await loc('body.live:not(.recovering) #display').waitFor()
   }
   // Let the browser send a complete tap without waiting for an Android
   // round trip between down and up. Only rotation requires a held finger.

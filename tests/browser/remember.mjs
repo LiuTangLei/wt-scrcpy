@@ -79,6 +79,30 @@ await run(colors, async ({page, origin, engine, read, token, errors, dir, restar
   assert(await page.isChecked('[name=screen][value=edge]'))
   const full = await page.locator('#display').boundingBox()
   assert(Math.abs(full.y) < 1 && Math.abs(full.width - 390) < 1 && Math.abs(full.height - 780) < 1)
+  // A Home Screen app can report the full display for viewport units while
+  // only the area below the iOS status bar is visible.
+  await page.evaluate(() => {
+    Object.defineProperty(visualViewport, 'height', {value:733, configurable:true})
+    visualViewport.dispatchEvent(new Event('resize'))
+  })
+  await page.waitForFunction(() => {
+    const rect = document.querySelector('#display').getBoundingClientRect()
+    return Math.abs(rect.bottom - 733) < 1 && Math.abs(2 * rect.width - rect.height) < 1
+  })
+  if (!await page.isVisible('#moreButton')) await page.tap('#grip')
+  assert(await page.locator('#tools').evaluate(el => el.getBoundingClientRect().bottom <= 733 - 34))
+  // When the cutout is inside the window, iOS can keep the old visual
+  // height after the keyboard has gone. Use the restored dynamic viewport.
+  await page.evaluate(() => {
+    document.documentElement.style.setProperty('--top','59px')
+    visualViewport.dispatchEvent(new Event('resize'))
+  })
+  await page.waitForFunction(() => Math.abs(document.querySelector('#display').getBoundingClientRect().height - 780) < 1)
+  await page.evaluate(() => {
+    document.documentElement.style.removeProperty('--top')
+    delete visualViewport.height
+    visualViewport.dispatchEvent(new Event('resize'))
+  })
   await more()
   await page.tap('[name=screen][value=safe]')
   await page.tap('#moreDialog .close')

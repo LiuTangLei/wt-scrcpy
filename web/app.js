@@ -96,7 +96,7 @@ function toast(message) {
 
 function showWorkspace(live) {
   body.classList.toggle('live', live)
-  $('workspace').hidden = $('disconnect').hidden = !live
+  $('workspace').hidden = $('viewport').hidden = $('disconnect').hidden = !live
   document.querySelector('.device').hidden = !live
   $('pairing').hidden = live
   if (!live) immersive(false)
@@ -811,7 +811,20 @@ form.addEventListener('submit', async event => {
     status('正在检测解码能力')
   }
 })
-$('stopRetry').onclick = $('cancel').onclick = $('endFull').onclick = $('disconnect').onclick = () => disconnect()
+$('stopRetry').onclick = $('cancel').onclick = () => disconnect()
+$('endFull').onclick = $('disconnect').onclick = async () => {
+  // Hide the picture and release touches immediately. Returning to the
+  // form before the gateway releases the phone races a Home Screen reload.
+  const current = session
+  if (!current?.streaming) return disconnect()
+  release()
+  clearOverlays()
+  $('viewport').hidden = true
+  recovering(true, true)
+  $('recoverLabel').textContent = t('正在断开连接')
+  await current.close(true)
+  if (current === session) disconnect()
+}
 // Start once per visit. Cancelling or disconnecting leaves the form idle.
 // A hidden tab must not take the phone from an active foreground session.
 function autoConnect() {

@@ -216,6 +216,7 @@ const english = {
   '正在应用画质设置': 'Applying video settings',
   '断开连接': 'Disconnect',
   '正在恢复连接': 'Reconnecting',
+  '正在断开连接': 'Disconnecting',
   '等待网络恢复': 'Waiting for network',
   '立即重试': 'Retry now',
   '发送': 'Send',

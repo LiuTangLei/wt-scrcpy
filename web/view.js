@@ -353,7 +353,20 @@ export function bindDialogs(onClose) {
 
   const installed = matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches || navigator.standalone
   const iPhone = /iPhone|iPod/.test(navigator.userAgent)
-  document.body.classList.toggle('ios-home', !!(iPhone && installed))
+  if (iPhone && installed) {
+    const body = document.body
+    body.classList.add('ios-home')
+    const visible = window.visualViewport
+    function measureWindow() {
+      if (visible?.scale !== 1) return
+      const top = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--top'))
+      body.classList.toggle('under-status', top > 0)
+      body.style.setProperty('--visible-height', Math.min(innerHeight, visible.height) + 'px')
+    }
+    measureWindow()
+    window.addEventListener('resize', measureWindow)
+    visible?.addEventListener('resize', measureWindow)
+  }
   $('iosGameHelp').hidden = !iPhone
   $('install').hidden = installed || !iPhone
   $('installGuide').hidden = Boolean(installed)

@@ -99,10 +99,14 @@ canvas.turned { transform: rotate(90deg) }
   #tools button { min-height: 48px; width: 50px; font-size: 11px }
 }
 .live.immersive { grid-template-rows: minmax(0,1fr); background: var(--screen-color, #000) }
-/* On iPhone a fixed layer can end one status bar short even when the
-   installed app can draw into the larger viewport. Keep the video in
-   normal flow and let the text editor use its keyboard-sized viewport. */
-.ios-home.immersive:not(.editing) { position: relative; height: 100lvh }
+/* A Home Screen icon can open below the status bar. The large viewport
+   then includes space the page cannot use. Only extend the page when iOS
+   exposes the cutout inside it. Clip neither the picture nor the toolbar. */
+.ios-home.immersive:not(.editing) { height: min(100dvh, var(--visible-height, 100dvh)) }
+.ios-home.under-status.immersive:not(.editing) { position: relative; height: 100lvh }
+/* The visual viewport may retain its keyboard height after dismissal.
+   In the edge-to-edge window the dynamic viewport tracks the real bounds. */
+.ios-home.under-status.immersive:not(.editing) #workspace { align-self: start; height: 100%; max-height: 100dvh }
 .immersive header, .immersive #tools, .immersive #stats { display: none }
 .immersive #workspace { padding: 0; grid-template: minmax(0,1fr)/minmax(0,1fr) }
 .immersive #viewport { padding: var(--top) var(--right) var(--bottom) var(--left) }
