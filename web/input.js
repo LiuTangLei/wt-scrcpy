@@ -29,14 +29,17 @@ export function bindInput(canvas, send, active) {
   const fingers = new Map()
   const viewport = canvas.parentElement
   let gesture = 0
-  // All contacts share one mapping until the last lift or a layout
-  // change. Raw movement never measures the DOM on its hot path.
-  let mapTouch
-  function captureMapping() {
-    const rect = canvas.getBoundingClientRect()
-    const {width, height} = canvas
-    const turned = canvas.classList.contains('turned')
-    return e => devicePoint(rect, width, height, e, turned)
+  // All contacts share the first press's mapping. Raw movement never
+  // measures the DOM, even if the encoder changes resolution mid-swipe.
+  let rect, width, height, turned
+  function mapTouch(e) {
+    return devicePoint(rect, width, height, e, turned)
+  }
+  function checkMapping() {
+    if (!fingers.size) return
+    const next = canvas.getBoundingClientRect()
+    if (turned !== canvas.classList.contains('turned') || next.left !== rect.left || next.top !== rect.top ||
+        next.width !== rect.width || next.height !== rect.height) release()
   }
 
   canvas.addEventListener('pointerdown', e => {
@@ -45,7 +48,10 @@ export function bindInput(canvas, send, active) {
     if (document.activeElement !== canvas && !document.body.classList.contains('editing')) canvas.focus({preventScroll:true})
     canvas.setPointerCapture(e.pointerId)
     if (!fingers.size) {
-      mapTouch = captureMapping()
+      rect = canvas.getBoundingClientRect()
+      width = canvas.width
+      height = canvas.height
+      turned = canvas.classList.contains('turned')
       // Once a gesture starts on Android the handle yields to every
       // additional contact, even a thumb landing on its visible edge.
       viewport.classList.add('touching')
@@ -136,7 +142,6 @@ export function bindInput(canvas, send, active) {
     viewport.classList.remove('touching')
   }
   window.addEventListener('blur', release)
-  window.addEventListener('resize', release)
   document.addEventListener('visibilitychange', () => { if (document.hidden) release() })
-  return release
+  return {release, checkMapping}
 }

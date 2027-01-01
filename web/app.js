@@ -113,11 +113,12 @@ function busy(on) {
 
 function fit() {
   if ($('workspace').hidden) return
-  // End a gesture before changing its coordinate system, including a
-  // viewport resize that leaves the Android frame dimensions unchanged.
-  release()
+  // WebKit can change the space below a top-aligned picture without
+  // moving it. Compare the touch bounds after applying the new layout.
   layoutDisplay(canvas, picture)
+  checkMapping()
 }
+window.addEventListener('resize', fit)
 new ResizeObserver(fit).observe($('viewport'))
 
 let hideControls
@@ -230,7 +231,7 @@ function send(message, stamp) {
   session.send(message, stamp)
   return true
 }
-const release = bindInput(canvas, send, () => session?.streaming && !session.blocked && !document.hidden && !lens.dragging)
+const {release, checkMapping} = bindInput(canvas, send, () => session?.streaming && !session.blocked && !document.hidden && !lens.dragging)
 document.addEventListener('keydown', e => {
   if (e.key === 'Tab') body.classList.add('tabbing')
   session?.activity()

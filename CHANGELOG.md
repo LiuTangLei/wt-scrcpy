@@ -8,6 +8,7 @@
 
 - 上一帧已送达时，两次滑动之间的停顿不再算作网络积压。超清会根据实际编码量和传输延迟调整码率，保留帧率上限。
 - 合并同一批丢包引发的降码率和临近的关键帧请求。解码队列持续繁忙时，画布继续更新。
+- 浏览器改变可用高度时，只要画面的位置、大小和方向不变，就能继续滑动。
 - 启用 `-session-stats` 后，USB 设备端在断开时分画质汇总操作期间的帧率和接收码率。默认关闭。
 - 请更新设备端程序或 APK，使用中继时也请更新中继。采集 JAR 与 v0.6.3 相同。刷新网页或重开主屏幕 App 即可沿用已保存的密钥。
 
@@ -15,6 +16,7 @@
 
 - Exclude time spent on a fully delivered still image from the next swipe’s backlog. Ultra checks actual encoder output and delivery pressure while preserving the requested FPS limit.
 - Avoid repeated cuts for the same packet loss and merge repair requests with imminent key frames. Keep drawing while the decoder catches up.
+- Keep a swipe active across viewport height changes when the picture stays in place at the same size and orientation.
 - The optional USB host flag `-session-stats` reports interaction frame rates and received video bitrate by preset at disconnect.
 - Update the device host or APK and any relay. The capture JAR is unchanged from v0.6.3. Reload the browser or reopen the Home Screen app to use your saved key.
 

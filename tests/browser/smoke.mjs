@@ -258,19 +258,19 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
     }))
   }
   // Let the browser send a complete tap without waiting for an Android
-  // round trip between down and up. Only rotation requires a held finger.
-  async function touchAt(x, y, rotate) {
-    if (rotate) await page.mouse.move(x,y)
+  // round trip between down and up. Use a held finger for layout changes.
+  async function touchAt(x, y, whileHeld, cancel = false) {
+    if (whileHeld) await page.mouse.move(x,y)
     await freshPicture()
     const start = read('events').length
     const touches = () => read('events').slice(start).split('\n').filter(line => line.startsWith('touch '))
-    if (rotate) {
+    if (whileHeld) {
       await page.mouse.down()
       for (let i=0; i<100 && !touches().length; i++) await page.waitForTimeout(10)
       const down = touches()
       assert.equal(down.length,1,JSON.stringify(down))
       assert.match(down[0],/^touch 0 1 /)
-      await rotate()
+      await whileHeld()
       await page.mouse.up()
     } else {
       await page.touchscreen.tap(x,y)
@@ -279,7 +279,7 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
     const all = touches()
     assert.equal(all.length,2,JSON.stringify(all))
     assert.match(all[0],/^touch 0 1 /)
-    assert.equal(all[1],all[0].replace('touch 0 1 ', rotate ? 'touch 3 0 ' : 'touch 1 0 '))
+    assert.equal(all[1],all[0].replace('touch 0 1 ', cancel ? 'touch 3 0 ' : 'touch 1 0 '))
     return all[0]
   }
   assert.equal(await loc('html').getAttribute('lang'), language === 'en' ? 'en' : 'zh-CN')
@@ -648,7 +648,7 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
     await insets({left:47,right:47,top:0,bottom:21})
     await page.setViewportSize({width:874,height:402})
     await wait(() => document.querySelector('#workspace.side-controls'))
-  })
+  }, true)
   assert.match(held, /touch 0 1 (53|54|55) (133|134|135) 160 320/)
   await color(2)
   await showControls()
@@ -1176,13 +1176,21 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
     assert.equal(read('events').match(/surface-reset/g)?.length, 1)
     const b = await loc('#display').boundingBox()
     assert(Math.abs(b.width - 390) < 1 && Math.abs(b.width * 2 - b.height) < 1)
-    await page.touchscreen.tap(b.x+b.width*.25, b.y+b.height*.75)
-    // The idle screen is already blue. Wait for this tap to reach the
-    // remote fixture before forcing a transport failure on its next read.
-    const taps = () => read('events').match(/touch 0 1 (239|240) (119|120) 320 160\ntouch 1 0 (239|240) (119|120) 320 160/g) || []
-    const deadline = Date.now() + 2000
-    while (taps().length < i+1 && Date.now() < deadline) await page.waitForTimeout(20)
-    assert.equal(taps().length, i+1)
+    // Test each tap on a fresh picture, including the first rotation
+    // after a reconnect. The device must see its own matching lift.
+    const turnedTap = await touchAt(b.x+b.width*.25, b.y+b.height*.75)
+    assert.match(turnedTap, /^touch 0 1 (239|240) (119|120) 320 160$/)
+    if (i === 1) {
+      // Extra height changes only the gutter below this top-aligned
+      // picture. Neither window resize nor ResizeObserver may cancel it.
+      const held = await touchAt(b.x+b.width*.5, b.y+b.height*.5, async () => {
+        await page.setViewportSize({width:390,height:866})
+        await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+        assert.deepEqual(await loc('#display').boundingBox(), b)
+      })
+      assert.match(held, /^touch 0 1 (159|160) (79|80) 320 160$/)
+      await page.setViewportSize({width:390,height:844})
+    }
     await color(2)
     await showControls()
     await tap('#moreButton')
