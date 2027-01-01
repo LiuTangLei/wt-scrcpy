@@ -97,6 +97,7 @@ const english = {
   '解码或绘制落后': 'Decode or draw lag',
   '传输延迟或丢帧': 'Video delay or loss',
   '编码码率突增': 'Encoder bitrate spike',
+  '首帧传输较慢': 'Slow first frame transfer',
   '为下次滑动预留带宽': 'Headroom for the next swipe',
   '往返耗时上升': 'Rising RTT',
   '丢包后窗口收缩': 'Window cut after loss',

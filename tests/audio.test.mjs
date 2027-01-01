@@ -96,6 +96,28 @@ test('a decoder burst shortens refill after a gap without moving the deadline la
   }
 })
 
+test('a sustained burst can resume at the learned lead with a full packet in reserve', () => {
+  for (const mode of ['ready', 'attack', 'late', 'depleted']) {
+    const {queue,feed,play} = setup()
+    feed(.25)
+    play(1152 + 1024 + 304)
+    feed(.5)
+    play(mode === 'late' ? 1024 : 384)
+    if (mode === 'depleted') queue.reserve = 0
+    const prior = queue.extended
+    queue.push(new Float32Array(2048).fill(.5), 48, mode !== 'attack')
+    const [left] = play()
+    if (mode === 'ready') {
+      assert.equal(left[63], .5)
+      assert.equal(queue.stats.gapMs, (304 + 384) / 48)
+    } else {
+      assert(left.every(v => v === 0))
+    }
+    assert.equal(queue.extended, prior)
+    assert.equal(queue.dropped, 0)
+  }
+})
+
 test('one stereo crossfade joins a whole overflow burst and mute cancels it', () => {
   const {queue,feed,play} = setup()
   feed(.5)

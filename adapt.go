@@ -53,6 +53,7 @@ type rateControl struct {
 	clearThrough    int64
 	deltaBytes      uint64
 	surgeSince      time.Duration
+	overBudgetAt    time.Duration
 	keyRate         int
 	keyRateAt       time.Duration
 	congestionMark  int64
@@ -97,6 +98,29 @@ func (q profile) initial() profile {
 	return q
 }
 
+// The first complete frame has its own arrival report, before the
+// decoder starts. A cold QUIC connection can need extra ACKs even on
+// a wide path. Require at least two extra round trips and 70 ms of
+// excess delay. Never extrapolate from a small key or a missed report.
+func (r *rateControl) firstRate(d delivery, lag time.Duration, audio bool) int {
+	rate := r.target.bitrate
+	rtt := time.Duration(d.RTT) * time.Millisecond
+	transfer := lag - rtt
+	if d.Received != 1 || d.RTT == 0 || d.Bytes < 10_000 || d.Bytes > 9<<20 ||
+		transfer < max(70*time.Millisecond, 2*rtt) {
+		return rate
+	}
+	// Leave one fifth of the measured rate for bursts and framing.
+	budget := int(d.Bytes * 6_400_000 / transfer.Microseconds())
+	if audio {
+		budget -= audioReserve
+	}
+	if budget >= rate*9/10 {
+		return rate
+	}
+	return max(minVideoRate, rate/5, budget/50_000*50_000)
+}
+
 // A reduced Ultra stream keeps its preset even when adaptive sizing
 // and bitrate coincide with Balanced.
 func (r *rateControl) ultra() bool {
@@ -107,6 +131,7 @@ func (r *rateControl) ultra() bool {
 // the measured recovery window just because the user selected more detail.
 func (r *rateControl) preset(q profile, now time.Duration) (changed, resize bool) {
 	next := q.forFPS(r.fps)
+	r.overBudgetAt = 0
 	limited := r.target.bitrate < r.limit.bitrate
 	// A smaller preset can coincide with the temporary surface. Preserve
 	// the encoder's recovery deadline through a quick down-and-up change.
@@ -218,7 +243,9 @@ func (r *rateControl) early(now time.Duration, src *videoClock) bool {
 		r.resumeProbing = now + 4*time.Second
 		r.flushed = false
 	} else {
-		if r.probeFrom == 0 && now-r.changed < probeInterval {
+		// A lower idle budget has not tested the path under motion.
+		// Let a fresh queue signal through as soon as motion resumes.
+		if r.probeFrom == 0 && now-r.changed < probeInterval && (r.lastAdjustment != "still" || src.repeatBytes.Load() != 0) {
 			return false
 		}
 		// Reserve room for audio and a new key frame. The 120 FPS
@@ -300,10 +327,12 @@ func (r *rateControl) refineStill(now time.Duration, src *videoClock, idle bool)
 		r.target.bitrate == r.limit.bitrate && r.slow == 0 && r.decoderSince == 0 && !r.flushed && !src.flush.Load()
 }
 
-// Ultra can undo a network cut from 2400 to 1024 in one restart.
-// Keep larger jumps and encoder retries on the gradual size ladder.
+// A reduced Ultra surface can return from 1024 to 2400 in one restart.
+// Three fast key transfers after the reduction also allow a return
+// from 800 to 2400 or 640 to 1600. Keep encoder retries gradual.
 func (r *rateControl) directRecovery() bool {
-	return r.tryLarger == 0 && r.ultra() && 2*r.limit.size <= 5*r.target.size
+	measured := r.keyRateAt > max(r.lastCut, r.resized) && r.keyRate >= r.limit.initial().bitrate*3/2
+	return r.tryLarger == 0 && (r.ultra() && 2*r.limit.size <= 5*r.target.size || measured && r.limit.size <= 3*r.target.size)
 }
 
 func (r *rateControl) recoverySize() int {
@@ -321,9 +350,9 @@ func (r *rateControl) recoverySize() int {
 	// (two thirds). Do not accelerate a retry after encoder overload.
 	if r.ultra() && r.tryLarger == 0 {
 		fullSizeRate = max(fullSizeRate*3/4, int(int64(fullSizeRate)*int64(size)/int64(profiles["detail"].size)))
-		if r.target.bitrate >= fullSizeRate && r.directRecovery() {
-			return size
-		}
+	}
+	if r.target.bitrate >= fullSizeRate && r.directRecovery() {
+		return size
 	}
 	budget := int64(size*size) * int64(r.target.bitrate)
 	for size > r.target.size {
@@ -372,6 +401,11 @@ func (r *rateControl) increase(now time.Duration, keyBps int, audio, hold bool) 
 	// Native motion can briefly spend much more than its target. Keep
 	// an extra margin above startup, without slowing recovery below it.
 	boost := r.ultra() && rate >= initialVideoRate
+	// A brief pause between swipes can straddle the next probe. Keep
+	// a recent three-key estimate for recovery only, never across a cut.
+	if keyBps == 0 && rate < r.limit.initial().bitrate && now-r.keyRateAt < time.Second && r.keyRateAt > r.lastCut {
+		keyBps = r.keyRate
+	}
 	estimate := keyBps * 8 / 10
 	if r.ultra() && estimate > initialVideoRate {
 		estimate = max(initialVideoRate, keyBps*2/3)
@@ -423,8 +457,8 @@ func (r *rateControl) surge(now, dt time.Duration, total, produced uint64, keyBp
 	}
 	rate := r.target.bitrate
 	bps := float64(bytes) * 8 / dt.Seconds()
-	if !r.ultra() || rate < initialVideoRate/2 || dt > 125*time.Millisecond || produced < 3 ||
-		bps <= float64(rate)*1.25 || bps < float64(r.keyRate)*0.7 {
+	if !r.ultra() || dt > 125*time.Millisecond || produced < 3 || bps <= float64(rate)*1.25 ||
+		rate >= initialVideoRate/2 && bps < float64(r.keyRate)*0.7 {
 		r.surgeSince = 0
 		return false
 	}
@@ -498,7 +532,7 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 	age := now - time.Duration(d.Mark)*time.Microsecond
 	lag := max(0, age-time.Duration(d.HeldMS)*time.Millisecond)
 	if r.stats != nil && prev.Mark > 0 && dt <= 300*time.Millisecond && (!idleHands || now < r.scrollUntil) {
-		r.stats.sample(dt, produced, prev, d, lag, max(queueUS, peak))
+		r.stats.sample(dt, produced, prev, d, lag, max(queueUS, peak), edge)
 	}
 	if prev.Mark == 0 || dt > 2*time.Second {
 		r.base = lag
@@ -508,6 +542,14 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 		r.stable, r.slow, r.flushed, r.lastBps = 0, 0, false, 0
 		r.renderStart, r.renderBase, r.decoderSince = now, d, 0
 		r.probeFrom, r.probeLimit, r.resumeProbing = 0, 0, 0
+		if prev.Mark == 0 && r.changes == 0 {
+			if rate := r.firstRate(d, lag, src.audio); rate < r.target.bitrate {
+				r.target.bitrate = rate
+				r.lastAdjustment, r.changed, r.lastCut = "startup", now, now
+				r.changes++
+				return true, false
+			}
+		}
 		return false, false
 	}
 	// A steady longer route slowly replaces the previous path's baseline.
@@ -621,7 +663,9 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 	// confirmed freeze, even if the last cut has not fully settled.
 	stalled := r.slow >= 3 && received == 0 && d.Mark == prev.Mark && d.HeldMS >= 200 &&
 		behind >= 200*time.Millisecond && now-r.changed >= 200*time.Millisecond
-	settling := now-r.changed < 550*time.Millisecond
+	repeatBytes := src.repeatBytes.Load()
+	resumed := r.lastAdjustment == "still" && repeatBytes == 0
+	settling := !resumed && now-r.changed < 550*time.Millisecond
 	// The marker is in the sender's clock domain. An observation of a
 	// frame captured before the last cut cannot show that it failed.
 	// Bound this wait even if no more complete frames arrive.
@@ -648,8 +692,15 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 	// window estimate. A confirmed freeze can still cut immediately.
 	oldFlight := r.lastCut != 0 && now-r.lastCut < 150*time.Millisecond && prev.Mark <= r.lastCut.Microseconds()
 	windowCut := windowRate > 0 && budget*10 <= next.bitrate*9 && !severe && !oldFlight
-	repeatBytes := src.repeatBytes.Load()
 	idleRate := r.afterRepeats(now, repeatBytes)
+	// Some hardware codecs keep producing several Mbps at native size
+	// even after a deep rate cut. Require sustained excess output AND a
+	// growing queue. Discard the hint if motion catches up by itself.
+	if next.bitrate < initialVideoRate/2 && surging && r.slow >= 2 && now-r.lastCut > 180*time.Millisecond {
+		r.overBudgetAt = now
+	} else if produced >= 3 && !network && r.stable > 0 && now-r.stable >= 200*time.Millisecond {
+		r.overBudgetAt = 0
+	}
 	// Report the signal that changed the target, not a diagnosis of
 	// the device. When both limits change, identify the resize trigger.
 	reason := "delivery"
@@ -662,7 +713,8 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 		reason = "still"
 		next.bitrate = idleRate
 		r.probeFrom, r.stable = 0, 0
-	case surging && !severe && now-r.changed >= 500*time.Millisecond && (extra >= 8*time.Millisecond || behind >= 16*time.Millisecond):
+	case surging && next.bitrate >= initialVideoRate/2 && !severe && (resumed || now-r.changed >= 500*time.Millisecond) &&
+		(extra >= 8*time.Millisecond || behind >= 16*time.Millisecond):
 		// Check delivery as well as demand. A busy encoder on a fast
 		// link should retain its full rate.
 		reason = "burst"
@@ -695,7 +747,9 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 			rate = min(rate, max(next.bitrate/4, measured))
 		}
 		next.bitrate = max(minVideoRate, rate/10000*10000)
-		if severe && !r.flushed {
+		// A new intra frame of the same still picture can be much
+		// larger than the repeats that caused the pressure.
+		if severe && !r.flushed && (repeatBytes == 0 || lost || stalled) {
 			r.probeLimit = next.bitrate * 14 / 10
 			src.flush.Store(true)
 			r.flushed = true
@@ -721,20 +775,37 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 		lowRate := r.target.bitrate*2 <= fullSizeRate
 		persistent := r.slow >= 3 && span >= 250*time.Millisecond && !(r.flushed && settling)
 		resizeReason := "delivery"
+		// If even two repeats following a slow first key each cost
+		// over 8 ms at the new budget, make room before the first
+		// swipe. Never restart on the first measurement alone.
+		slowStart := r.lastAdjustment == "startup" && now-r.changed < time.Second && now >= r.scrollUntil &&
+			!network && src.group.Load() == 1 && d.Mark == latest && d.Mark > r.lastCut.Microseconds() &&
+			next.bitrate*3 <= fullSizeRate && int64(repeatBytes)*1000 > int64(next.bitrate)
 		if captureRate > 0 {
 			resizeReason = "capture"
 			next.size = r.captureSize(active, captureRate, queueUS)
 			if next.size < active {
 				r.tryLarger = now + 45*time.Second
 			}
-		} else if network && !oldQueue && !hold && next.bitrate*2 <= fullSizeRate &&
-			(stalled || lowRate && persistent) {
+		} else if r.overBudgetAt > 0 && now-r.overBudgetAt < time.Second && lowRate &&
+			!network && d.Mark == latest && repeatBytes > 0 && active > 1024 {
+			// Two exact repeats confirm a pause between swipes. Avoid
+			// replacing a moving surface just because a finger lifted.
+			next.size = min(profiles["balanced"].size, lowerSize(active))
+			resizeReason = "burst"
+		} else if slowStart || network && !oldQueue && !hold && next.bitrate*2 <= fullSizeRate &&
+			(stalled || lowRate && persistent && (now >= r.scrollUntil || lost)) {
 			// Match pixel area to the new budget in a single step. A codec's
 			// effective minimum rate can be well above the requested value.
-			budget := int64(ceiling) * int64(ceiling) * int64(next.bitrate)
+			baseSize := ceiling
+			if slowStart {
+				resizeReason = "startup"
+				baseSize = min(baseSize, 1920)
+			}
+			budget := int64(baseSize) * int64(baseSize) * int64(next.bitrate)
 			// While pictures still arrive, allow extra pixels. A frozen
 			// receiver first needs a key frame that fits the new budget.
-			if !stalled {
+			if !stalled && !slowStart {
 				budget = budget * 3 / 2
 			}
 			for next.size > 640 && int64(next.size)*int64(next.size)*int64(fullSizeRate) > budget {
@@ -753,7 +824,7 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 			// Use a proven budget before trying another rate increase. A
 			// link with occasional losses may never reach the full preset.
 			wait := 5 * time.Second
-			if edge == r.target.size && r.target.bitrate < r.limit.bitrate && r.tryLarger == 0 {
+			if edge == r.target.size && (r.target.bitrate < r.limit.bitrate || r.directRecovery()) && r.tryLarger == 0 {
 				wait = 1500 * time.Millisecond
 			}
 			if now-r.stable >= wait && (r.target.bitrate >= fullSizeRate || edge == r.target.size) {
@@ -794,6 +865,7 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 	}
 	if next.size != r.target.size {
 		resize = true
+		r.overBudgetAt = 0
 		if network {
 			src.flush.Store(true)
 		}

@@ -86,10 +86,13 @@ class Playout extends AudioWorkletProcessor {
     }
     this.length += n
     if (this.start <= currentFrame) return
-    // A complete burst can start now. During recovery each additional
-    // packet buys back its duration, keeping 12 ms for jitter. Never
-    // postpone a restart that's already closer than that.
-    if (this.length >= this.lead + n) this.start = currentFrame
+    // After a gap, a burst covering the learned lead can resume now
+    // if its sustained tail has a full packet of unused reserve. No
+    // samples are extended here. Attacks and isolated packets still
+    // need the extra headroom, as does the first start.
+    const ready = this.gapAt !== null && this.length > n && this.length >= this.lead &&
+      elapsed < unitFrames && stable && this.period && this.budget >= n
+    if (ready || this.length >= this.lead + n) this.start = currentFrame
     else if (this.gapAt !== null && this.length > n && this.start > currentFrame + minLead / 2) {
       this.start = Math.max(currentFrame + minLead / 2, this.start - n)
     }

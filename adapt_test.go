@@ -249,6 +249,172 @@ func TestDragRequiresHeadroomAboveInitialBudget(t *testing.T) {
 	}
 }
 
+func TestFirstKeyTiming(t *testing.T) {
+	r := newRateControl(profiles["detail"], 120)
+	for _, tc := range []struct {
+		name          string
+		ms, rtt       int
+		frames, bytes int64
+		want          int
+	}{
+		{"narrow", 270, 20, 1, 47000, 1_200_000},
+		{"moderate", 100, 20, 1, 47500, 3_500_000},
+		{"extra ACK", 228, 113, 1, 47500, initialVideoRate},
+		{"quick key", 55, 20, 1, 16000, initialVideoRate},
+		{"small key", 270, 20, 1, 8000, initialVideoRate},
+		{"missing probe", 270, 0, 1, 47000, initialVideoRate},
+		{"missed key", 270, 20, 2, 47000, initialVideoRate},
+		{"large key", 270, 20, 1, 9 << 20, initialVideoRate},
+	} {
+		d := delivery{Received: tc.frames, Bytes: tc.bytes, RTT: tc.rtt}
+		if got := r.firstRate(d, time.Duration(tc.ms)*time.Millisecond, true); got != tc.want {
+			t.Errorf("%s got %d, want %d", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestSlowOpeningWaitsForRepeatsAndAnIdleDisplay(t *testing.T) {
+	for _, mode := range []string{"still", "small", "touch", "fling", "late"} {
+		r := newRateControl(profiles["detail"], 120)
+		v := videoClock{audio: true}
+		v.group.Store(1)
+		v.longEdge.Store(2400)
+		v.frames.Store(1)
+		v.latest.Store(1_000_000)
+		d := delivery{Mark: 1_000_000, RTT: 20, Bytes: 47000, Received: 1}
+		now := 1270 * time.Millisecond
+		if changed, resize := r.observe(now, &v, d, true); !changed || resize || r.target.bitrate != 1_200_000 || v.flush.Load() {
+			t.Fatal("first report must preserve the picture")
+		}
+		v.repeatBytes.Store(1600)
+		switch mode {
+		case "small":
+			v.repeatBytes.Store(900)
+		case "fling":
+			r.scrollUntil = now + 750*time.Millisecond
+		case "late":
+			now += time.Second
+		}
+		now += 150 * time.Millisecond
+		d.Mark = now.Microseconds() - 23_000
+		v.frames.Add(3)
+		v.latest.Store(d.Mark)
+		d.Received, d.Drawn, d.Bytes = 4, 4, 53000
+		_, resize := r.observe(now, &v, d, mode != "touch")
+		if resize != (mode == "still") || resize && (r.target.size != 800 || r.limit.size != 2400) {
+			t.Errorf("%s got %+v at ceiling %+v", mode, r.target, r.limit)
+		}
+	}
+}
+
+func TestFirstSwipeCanSignalPressureAfterIdleReservation(t *testing.T) {
+	r := newRateControl(profiles["detail"], 120)
+	var s motionSample
+	for range 6 {
+		s.step(r, 20*time.Millisecond, 15, true)
+	}
+	r.changed, r.lastAdjustment = s.now, "still"
+	s.clock.repeatBytes.Store(2000)
+	if r.early(s.now+20*time.Millisecond, &s.clock) {
+		t.Fatal("double cut on idle repeats")
+	}
+	s.clock.repeatBytes.Store(0)
+	if !r.early(s.now+40*time.Millisecond, &s.clock) || r.target.bitrate >= initialVideoRate {
+		t.Fatal("idle reservation blocked pressure from a new swipe")
+	}
+	if r.early(s.now+60*time.Millisecond, &s.clock) {
+		t.Fatal("second hop repeated the same cut")
+	}
+}
+
+func TestOversizedMotionWaitsForRepeatsBeforeResize(t *testing.T) {
+	for _, mode := range []string{"pause", "no-pressure", "no-repeat", "caught-up"} {
+		r := newRateControl(profiles["detail"], 120)
+		r.target.bitrate = 1_500_000
+		var v videoClock
+		v.longEdge.Store(2400)
+		var d delivery
+		now := time.Second
+		step := func(lag int64, idle bool) bool {
+			now += 50 * time.Millisecond
+			v.frames.Add(6)
+			v.deltaBytes.Add(25000) // 4 Mbps despite a 1.5 Mbps target.
+			v.latest.Store(now.Microseconds())
+			d.Mark = v.latest.Load() - lag*1000
+			d.Bytes += 25000
+			d.Received += 6
+			d.Drawn += 6
+			d.RTT = 16
+			_, resize := r.observe(now, &v, d, idle)
+			return resize
+		}
+		step(16, true)
+		for i := 0; i < 3; i++ {
+			lag := int64(55)
+			if mode == "no-pressure" {
+				lag = 16
+			}
+			if step(lag, false) {
+				t.Fatal("reset during motion")
+			}
+		}
+		if mode == "caught-up" {
+			for range 6 {
+				step(16, false)
+			}
+		}
+		if mode != "no-repeat" {
+			v.repeatBytes.Store(2000)
+		}
+		if resize := step(0, true); resize != (mode == "pause") || resize && (r.target.size != 1600 || r.limit.size != 2400) {
+			t.Errorf("%s got %+v and ceiling %+v", mode, r.target, r.limit)
+		}
+	}
+}
+
+func TestSlowRepeatsKeepPredictionUntilLoss(t *testing.T) {
+	r := newRateControl(profiles["detail"], 120)
+	var s motionSample
+	for range 5 {
+		s.step(r, 20*time.Millisecond, 15, true)
+	}
+	s.clock.repeatBytes.Store(1800)
+	if changed, resize := s.step(r, 170*time.Millisecond, 15, true); !changed || resize || s.clock.flush.Load() {
+		t.Fatal("extra key or restart on a delayed repeat")
+	}
+	// Repair is independent of the rate cooldown. On a write failure
+	// serveMirror asks for a key even without another rate change.
+	s.clock.group.Store(1)
+	s.clock.drop(1)
+	s.step(r, 170*time.Millisecond, 15, false)
+	if !s.clock.needsKey() {
+		t.Fatal("dropped repeat did not schedule a repair")
+	}
+	s.clock.drop(1)
+	s.step(r, 170*time.Millisecond, 15, false)
+	if !s.clock.flush.Load() {
+		t.Fatal("repeated loss did not retire the blocked group")
+	}
+}
+
+func TestFirstRecoveryBetweenSwipeBursts(t *testing.T) {
+	r := newRateControl(profiles["balanced"], 120)
+	r.target = profile{640, 1_000_000}
+	r.stable, r.changed, r.lastCut, r.resized = time.Second, time.Second, time.Second, time.Second
+	r.keyRate, r.keyRateAt = 14_000_000, 1800*time.Millisecond
+	if got := r.increase(2500*time.Millisecond, 0, true, false); got != 2_000_000 {
+		t.Fatalf("missed a recent transfer during a short pause: %d", got)
+	}
+	r.target.bitrate = r.limit.bitrate
+	if got := r.recoverySize(); got != 1600 {
+		t.Fatalf("unnecessary intermediate resize to %d", got)
+	}
+	r.lastCut = 2 * time.Second
+	if r.directRecovery() {
+		t.Fatal("used a transfer from before a new cut")
+	}
+}
+
 func TestLargeStartupFrameGetsARateCutBeforeLosingPixels(t *testing.T) {
 	r := newRateControl(profiles["detail"], 120)
 	var s motionSample

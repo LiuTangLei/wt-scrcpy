@@ -402,7 +402,7 @@ func serveMirror(parent context.Context, s *wt.Session, m *mirror, stream *wt.St
 	go readDatagrams(ctx, s, clock, points, reports)
 	rates := newRateControl(m.captureProfile(q), m.fps)
 	if m.sessionStats {
-		rates.stats = &sessionStats{quality: q}
+		rates.stats = &sessionStats{quality: q, conn: mediaPath(ctx).conn}
 		defer rates.stats.report(m, clock, rates)
 	}
 	c := controller{out: m.control, fingers: make(map[uint32]input)}

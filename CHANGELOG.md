@@ -1,5 +1,27 @@
 # Release notes
 
+## v0.6.5
+
+[Downloads](README.md#downloads) · [中文下载](README.zh-CN.md#下载) · [Session summary](docs/design.md#usb-session-summary)
+
+### 慢网下的首轮滑动和连续操作
+
+- 浏览器在解码前反馈首帧到达时间。首帧传输过慢时先调整码率，保留帧率上限。
+- 超清会识别硬件编码器持续超出目标码率的情况。画面出现积压后，优先在滑动间隙调整分辨率。带宽恢复后可跳过中间档位。
+- 静止时预留带宽不再阻碍下一次滑动的拥塞响应。收到延迟的重复帧时减少额外关键帧，真正丢帧时仍请求修复。
+- 短暂断音后，连续到达的音频已满足缓冲和波形要求时，可提前恢复播放。正常播放的起始缓冲保持 24 毫秒。
+- USB 设备端的 `-session-stats` 新增操作期间的采集长边范围和设备端 QUIC 往返耗时。默认关闭。
+- 请更新设备端程序或 APK 和使用中的中继。采集 JAR 与 v0.6.4 相同。刷新网页或退出后重开主屏幕 App 即可沿用原有密钥和偏好。
+
+### Starting and swiping on constrained links
+
+- Report the first complete frame before decoding. A slow transfer can lower the opening bitrate while preserving the selected frame rate limit.
+- Ultra checks whether the encoder continues to exceed its target under pressure. A pause between swipes gives it time to adjust the capture size. Faster key transfers can shorten the return to full resolution.
+- Let a new swipe respond to congestion immediately after an idle bitrate change. Avoid sending another key for a delayed repeat unless the stream stalls or loses a frame.
+- Resume audio sooner after a gap when a burst covers the learned lead and carries a sustained waveform with enough reserve. The initial buffer stays at 24 ms.
+- The optional USB host flag `-session-stats` reports the range of captured long edges and the host’s QUIC round trip during interaction.
+- Update the host or APK and any relay. The capture JAR is unchanged from v0.6.4. Reload the tab or reopen the Home Screen app. Saved credentials and preferences stay in place.
+
 ## v0.6.4
 
 [Downloads](README.md#downloads) · [中文下载](README.zh-CN.md#下载) · [Session summary](docs/design.md#usb-session-summary)

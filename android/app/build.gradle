@@ -31,7 +31,7 @@ android {
         applicationId = 'dev.wt.scrcpy'
         minSdk = 30
         targetSdk = 37
-        versionCode = 13
+        versionCode = 14
         versionName = pin('appVersion')
         buildConfigField 'String', 'SERVER_SHA256', '"' + pin('serverSHA256') + '"'
         buildConfigField 'String', 'SCRCPY_VERSION', '"' + pin('scrcpyVersion') + '"'

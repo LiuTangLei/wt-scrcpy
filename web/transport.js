@@ -83,6 +83,7 @@ class Link {
     this.relay = relay
     this.startup = {preparedMs}
     this.ambientAt = 0
+    this.reportAt = -Infinity
     this.began = this.lastActivity = performance.now()
     this.pendingPackets = new Map()
     this.sequence = this.order = 0
@@ -112,6 +113,9 @@ class Link {
       audioReport: stats => this.run?.audioReport(performance.now(), stats),
       arrived: (stamp, now) => {
         this.run?.arrive(stamp, now)
+        // Report the first complete key before decoder setup and later
+        // frames can hide its transfer time. No extra timer or round trip.
+        if (this.player.received === 1) this.feedback(now)
         // A stalled decoder can stop draws while QUIC is still delivering
         // pictures. Keep the control probe independent of decoder output.
         if (!this.hidden && now >= this.probeDue) this.videoProbe(now)
@@ -340,6 +344,8 @@ class Link {
           this.startup.deviceReadyMs = this.startup.preparedMs + Math.round(performance.now() - this.began)
           this.post({op:'device', value:msg})
           this.post({op:'status', value:'正在解码画面'})
+          // Measure the control path while the first frame is in flight.
+          if (!this.hidden) this.send({type:'ping', id:Math.floor(performance.now())})
           // Independent QUIC streams can deliver video before this message.
           // Read the queued media once we know which codecs can replace a
           // rejected configuration. This requires no extra round trip.
@@ -358,6 +364,7 @@ class Link {
           }
           this.lastPong = performance.now()
           this.rtt = Math.max(0, Math.round(this.lastPong - msg.id))
+          if (!this.streaming) continue
           if (!this.hidden) {
             // The first foreground probe can unlock the toolbar. Deliver
             // the confirmed ceiling first. Keep the performance readings
@@ -493,7 +500,7 @@ class Link {
     if (this.hidden || this.guard.awaiting || now - this.reportAt < 25) return
     this.reportAt = now
     // Probe a silent path before any more interaction with a stale screen.
-    if (!this.guard.goal && now - this.lastPong > 1600) {
+    if (this.streaming && !this.guard.goal && now - this.lastPong > 1600) {
       // A blocked reader can release several heartbeats together. Keep
       // input gated, but let a fresh probe use the balance of the host's
       // 2.8 s foreground silence allowance before replacing the path.

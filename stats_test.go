@@ -49,9 +49,15 @@ func TestQualityWindowsTrackSelection(t *testing.T) {
 	s := sessionStats{quality: profiles["detail"]}
 	a := delivery{Mark: 10_000, Received: 5, Drawn: 4, Bytes: 125000}
 	b := delivery{Mark: 20_000, Received: 11, Drawn: 10, Bytes: 200000}
-	s.sample(100*time.Millisecond, 6, delivery{}, a, 0, 0)
+	if s.edges() != "-" {
+		t.Fatal("unexpected size without capture")
+	}
+	s.sample(100*time.Millisecond, 6, delivery{}, a, 0, 0, 2400)
 	s.quality = profiles["balanced"]
-	s.sample(100*time.Millisecond, 6, a, b, 0, 0)
+	s.sample(100*time.Millisecond, 6, a, b, 0, 0, 1280)
+	if s.edges() != "1280/2400" || s.hop.String() != "-" {
+		t.Fatal("capture size must use real frames, missing transport has no estimate")
+	}
 	if s.fps() != "60.0/55.0/50.0" || s.detail.summary("detail") != " detail=0.10s,60.0/50.0/40.0fps,10.00Mbps" ||
 		s.balanced.summary("balanced") != " balanced=0.10s,60.0/60.0/60.0fps,6.00Mbps" || s.fast.summary("fast") != "" {
 		t.Fatal("summary did not separate presets or counted cumulative bytes twice")

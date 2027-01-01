@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"log"
 	"time"
+
+	"github.com/quic-go/quic-go"
 )
 
 // Keep fixed-size distributions on the USB host only. Percentiles saturate
@@ -76,10 +78,12 @@ type sessionStats struct {
 	activeWindow
 	fast, balanced, detail activeWindow
 	quality                profile
-	rtt, loop, queued      timingSamples
+	conn                   *quic.Conn
+	rtt, hop, loop, queued timingSamples
+	minEdge, maxEdge       int
 }
 
-func (s *sessionStats) sample(dt time.Duration, produced uint64, prev, d delivery, lag time.Duration, queueUS int64) {
+func (s *sessionStats) sample(dt time.Duration, produced uint64, prev, d delivery, lag time.Duration, queueUS int64, edge int) {
 	s.activeWindow.add(dt, produced, prev, d)
 	// Use the selected preset even if adaptive sizing temporarily
 	// coincides with another preset's resolution.
@@ -94,6 +98,13 @@ func (s *sessionStats) sample(dt time.Duration, produced uint64, prev, d deliver
 	if d.RTT > 0 {
 		s.rtt.add(time.Duration(d.RTT) * time.Millisecond)
 	}
+	// Only the currently attached peer. With a relay, this is the
+	// uplink. ACKs and control pongs are not paired observations.
+	if s.conn != nil {
+		if rtt := s.conn.ConnectionStats().LatestRTT; rtt > 0 {
+			s.hop.add(rtt)
+		}
+	}
 	// The loop starts after encoding, ends at the host on feedback
 	// and excludes the browser's time holding the complete frame.
 	if d.Mark > prev.Mark {
@@ -101,15 +112,28 @@ func (s *sessionStats) sample(dt time.Duration, produced uint64, prev, d deliver
 	}
 	if produced > 0 {
 		s.queued.add(time.Duration(queueUS) * time.Microsecond)
+		if edge > 0 {
+			if s.minEdge == 0 || edge < s.minEdge {
+				s.minEdge = edge
+			}
+			s.maxEdge = max(s.maxEdge, edge)
+		}
 	}
+}
+
+func (s *sessionStats) edges() string {
+	if s.minEdge == 0 {
+		return "-"
+	}
+	return fmt.Sprintf("%d/%d", s.minEdge, s.maxEdge)
 }
 
 func (s *sessionStats) report(m *mirror, clock *videoClock, r *rateControl) {
 	if r.previous.Mark == 0 {
 		return
 	}
-	log.Printf("session stats codec=%s limit=%d duration=%.1fs frames=%d/%d/%d drops=%d burst_drops=%d adjustments=%d active=%.2fs active_fps=%s rtt_ms=%s frame_loop_ms=%s capture_queue_ms=%s%s%s%s",
+	log.Printf("session stats codec=%s limit=%d duration=%.1fs frames=%d/%d/%d drops=%d burst_drops=%d adjustments=%d active=%.2fs active_fps=%s rtt_ms=%s host_quic_ms=%s frame_loop_ms=%s capture_queue_ms=%s capture_edge_px=%s%s%s%s",
 		m.encoder.Codec, m.fps, time.Since(clock.start).Seconds(), r.captured, r.previous.Received, r.previous.Drawn, r.drops, clock.burstDrops.Load(), r.changes,
-		s.active.Seconds(), s.fps(), &s.rtt, &s.loop, &s.queued,
+		s.active.Seconds(), s.fps(), &s.rtt, &s.hop, &s.loop, &s.queued, s.edges(),
 		s.fast.summary("fast"), s.balanced.summary("balanced"), s.detail.summary("detail"))
 }
