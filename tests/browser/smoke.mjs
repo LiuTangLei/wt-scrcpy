@@ -48,7 +48,7 @@ await run(generateColors, async fixture => {
     }
     const worker = page.workers().find(w => w.url().endsWith('/transport.js'))
     console.error('UI', errors, await page.evaluate(() => ({
-      time: Math.round(performance.now()), visibility: document.visibilityState,
+      time: Math.round(performance.now()), origin: performance.timeOrigin, visibility: document.visibilityState,
       state: document.body.className, dialog: document.querySelector('dialog[open]')?.id,
       online: navigator.onLine, recovery: document.getElementById('recoverLabel')?.textContent,
       tab: document.querySelector('.info-switch [aria-pressed=true]')?.id,
@@ -57,7 +57,7 @@ await run(generateColors, async fixture => {
     })).catch(() => 'closed'))
     if (worker) {
       console.error('Time, event, values, draw age and largest gap in ms. Stats show received, decoded, drawn, repairs, RTT, bitrate and adjustment.')
-      console.error(JSON.stringify(await worker.evaluate(() => self.streamLog).catch(() => 'closed')))
+      console.error(JSON.stringify(await worker.evaluate(() => ({origin:performance.timeOrigin, samples:self.streamLog})).catch(() => 'closed')))
     }
     throw error
   }
@@ -92,11 +92,11 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
   })
   await page.goto(origin + '/?lang=' + language)
   const capabilities = await page.evaluate(() => ({
-    secure: isSecureContext, transport: Boolean(window.WebTransport),
+    visible: document.visibilityState === 'visible', secure: isSecureContext, transport: Boolean(window.WebTransport),
     datagrams: typeof globalThis.WebTransportDatagramDuplexStream?.prototype.createWritable === 'function',
     decoder: Boolean(window.VideoDecoder), offscreen: Boolean(HTMLCanvasElement.prototype.transferControlToOffscreen),
   }))
-  assert.deepEqual(capabilities, {secure:true, transport:true, datagrams:true, decoder:true, offscreen:true})
+  assert.deepEqual(capabilities, {visible:true, secure:true, transport:true, datagrams:true, decoder:true, offscreen:true})
   const media = page.workers().find(worker => worker.url().endsWith('/transport.js'))
     || await page.waitForEvent('worker', worker => worker.url().endsWith('/transport.js'))
   // Keep frames and page messages flowing while the worker's feedback
