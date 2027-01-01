@@ -132,7 +132,11 @@ func TestReloadWaitsForVacantDevice(t *testing.T) {
 		g.operator.Store(nil)
 		close(active.done)
 		synctest.Wait()
-		if len(result) != 2 || <-result == <-result || g.operator.Load() == nil {
+		if len(result) != 2 {
+			t.Fatal("reload still waiting after cleanup")
+		}
+		first, second := <-result, <-result
+		if first == second || g.operator.Load() == nil {
 			t.Fatal("expected exactly one new operator")
 		}
 	})

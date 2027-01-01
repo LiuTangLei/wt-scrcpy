@@ -62,7 +62,7 @@ func checkMirrorLifecycle(t *testing.T, end string, reverse bool) {
 	}
 	control, video, audio := pair(&m.control), pair(&m.video), pair(&m.audio)
 	g.startMirror = func(_ context.Context, q profile, h hello) (*mirror, error) {
-		if h.Token != "" || h.Session != "" || !h.Audio || q != profiles["fast"] || h.frameRate(m.encoder) != 120 {
+		if h.Token != "" || h.Session != "" || h.Reload || !h.Audio || q != profiles["fast"] || h.frameRate(m.encoder) != 120 {
 			t.Error("incorrect device request or token exposed to device layer")
 		}
 		return m, nil
@@ -134,7 +134,7 @@ func checkMirrorLifecycle(t *testing.T, end string, reverse bool) {
 			t.Fatal(err)
 		}
 	}
-	send(hello{Token: g.temporaryKey, Session: newToken(), Quality: "fast", Audio: true, TouchBytes: moveSize, Decoders: []decoderOffer{{Codec: "h265", PreferHardware: true}}})
+	send(hello{Token: g.temporaryKey, Session: newToken(), Reload: true, Quality: "fast", Audio: true, TouchBytes: moveSize, Decoders: []decoderOffer{{Codec: "h265", PreferHardware: true}}})
 	var msg struct {
 		Type, Codec, Kind, Encoder string
 		FPS, ID, Code              int
@@ -145,7 +145,13 @@ func checkMirrorLifecycle(t *testing.T, end string, reverse bool) {
 	}
 	wantMsg := func(kind string) {
 		t.Helper()
-		if err := dec.Decode(&msg); err != nil || msg.Type != kind {
+		err := dec.Decode(&msg)
+		// The browser and device dial concurrently. The relay sends
+		// one progress notice if the device takes more than 400 ms.
+		if err == nil && reverse && kind == "starting" && msg.Type == "waiting" {
+			err = dec.Decode(&msg)
+		}
+		if err != nil || msg.Type != kind {
 			t.Fatalf("expected %q, got %q (%v)", kind, msg.Type, err)
 		}
 	}
