@@ -67,6 +67,24 @@ await run(colors, async ({page, origin, engine, read, token, errors, dir, restar
   // request as well as the full-screen layout below.
   const launches = read('events').split('\n').filter(line => line.startsWith('start '))
   for (const line of launches) assert.match(line, /^start h264 (60|120) (true|false) 3200 6000000$/)
+  // A different tab has the saved key but cannot retire this page.
+  // Refreshing the busy tab may wait. Cancelling must leave the
+  // original stream running without another capture request.
+  const rival = await page.context().newPage()
+  try {
+    await rival.goto(origin + '/?lang=en')
+    await rival.locator('#error').waitFor()
+    assert.match(await rival.innerText('#error'), /Another window/)
+    await rival.reload()
+    await rival.waitForFunction(() => document.querySelector('#status').textContent === 'Waiting for the previous connection to close')
+    await rival.tap('#cancel')
+    await rival.locator('#submit:enabled').waitFor()
+  } finally {
+    await rival.close()
+    await page.bringToFront()
+  }
+  await page.locator('body.live:not(.recovering) #display').waitFor()
+  assert.equal(starts(), 2)
   await page.evaluate(() => {
     document.body.style.setProperty('--top','59px')
     document.body.style.setProperty('--bottom','34px')
@@ -133,6 +151,9 @@ await run(colors, async ({page, origin, engine, read, token, errors, dir, restar
   assert.equal(await copy(), 'off')
   await more()
   await page.tap('#endFull')
+  // Reload as soon as the picture is gone. The old worker may still
+  // be waiting for the gateway to finish releasing the device.
+  await page.locator('#display').waitFor({state:'hidden'})
   await page.setViewportSize({width:390,height:844})
   await page.reload()
   await page.locator('#token').waitFor()

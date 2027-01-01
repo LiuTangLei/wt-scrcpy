@@ -20,6 +20,7 @@ import (
 type hello struct {
 	Token      string `json:"token,omitempty"`
 	Session    string `json:"session,omitempty"`
+	Reload     bool   `json:"reload,omitempty"`
 	Quality    string
 	Audio      bool
 	FPS        int // 0 selects the limit after encoder negotiation
@@ -121,15 +122,21 @@ type operator struct {
 	done chan struct{}
 }
 
-func (g *gateway) acquire(ctx context.Context, next *operator) bool {
+func (g *gateway) acquire(ctx context.Context, next *operator, reload io.Writer) bool {
 	if g.operator.CompareAndSwap(nil, next) {
 		return true
 	}
 	if prior := g.operator.Load(); prior != nil {
-		if subtle.ConstantTimeCompare(prior.id[:], next.id[:]) != 1 {
+		if subtle.ConstantTimeCompare(prior.id[:], next.id[:]) == 1 {
+			prior.conn.CloseWithError(409, "reconnected")
+		} else if reload == nil {
+			return false
+		} else if _, err := io.WriteString(reload, "{\"type\":\"releasing\"}\n"); err != nil {
 			return false
 		}
-		prior.conn.CloseWithError(409, "reconnected")
+		// A refresh creates a new page ID. It may wait for a lost FIN or
+		// pending cleanup within the handshake deadline, never evict the
+		// current operator. All waiters still compete for one vacant slot.
 		select {
 		case <-prior.done:
 		case <-ctx.Done():
@@ -178,7 +185,12 @@ func (g *gateway) session(s *wt.Session) {
 	}
 	owner := &operator{id: sha256.Sum256([]byte(h.Session)), conn: s, done: make(chan struct{})}
 	h.Session = ""
-	if !g.acquire(ctx, owner) {
+	var reload io.Writer
+	if h.Reload {
+		reload = stream
+		h.Reload = false
+	}
+	if !g.acquire(ctx, owner, reload) {
 		reject(s, stream, 409, "busy")
 		return
 	}

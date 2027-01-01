@@ -122,6 +122,9 @@ export class Session {
       port1.onmessage = ({data}) => this.receive(data)
       this.worker.postMessage({
         port:port2, ...remote, token, session, quality, fps, decoders,
+        // Reload can terminate the old worker before its FIN leaves.
+        // Only its 12-second liveness window can still overlap this page.
+        reload:performance.now() < 12000 && performance.getEntriesByType('navigation')[0]?.type === 'reload',
         audio, paused:this.audio?.paused, hidden:document.hidden,
         preparedMs:Math.round(performance.now() - this.began),
       }, audio ? [port2, audio] : [port2])

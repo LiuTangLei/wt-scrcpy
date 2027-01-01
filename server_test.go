@@ -19,6 +19,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	wt "github.com/quic-go/webtransport-go"
@@ -97,6 +98,44 @@ func TestEmbeddedClient(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestReloadWaitsForVacantDevice(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := new(gateway)
+		active := &operator{id: [32]byte{1}, done: make(chan struct{})}
+		g.operator.Store(active)
+		next := &operator{id: [32]byte{2}}
+		if g.acquire(t.Context(), next, nil) {
+			t.Fatal("another page took the device")
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+		defer cancel()
+		var status bytes.Buffer
+		if g.acquire(ctx, next, &status) || ctx.Err() != context.DeadlineExceeded || g.operator.Load() != active {
+			t.Fatal("reload displaced an active page or ignored its deadline")
+		}
+		if status.String() != "{\"type\":\"releasing\"}\n" {
+			t.Fatalf("missing wait status: %q", status.String())
+		}
+
+		// Two authenticated refreshes are waiting for the same cleanup.
+		// The losing page must not wait for the winner to leave as well.
+		result := make(chan bool, 2)
+		for _, p := range []*operator{next, {id: [32]byte{3}}} {
+			go func() { result <- g.acquire(t.Context(), p, io.Discard) }()
+		}
+		synctest.Wait()
+		if len(result) != 0 || g.operator.Load() != active {
+			t.Fatal("reload did not wait for release")
+		}
+		g.operator.Store(nil)
+		close(active.done)
+		synctest.Wait()
+		if len(result) != 2 || <-result == <-result || g.operator.Load() == nil {
+			t.Fatal("expected exactly one new operator")
+		}
+	})
 }
 
 func TestRejectUnprotectedListener(t *testing.T) {

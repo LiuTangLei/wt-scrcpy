@@ -261,7 +261,7 @@ class Link {
     return wt
   }
 
-  async start({endpoint, options, prepared, token, session, quality, fps, decoders}) {
+  async start({endpoint, options, prepared, token, session, reload, quality, fps, decoders}) {
     try {
       let wt
       try {
@@ -294,7 +294,7 @@ class Link {
       if ('outgoingMaxAge' in wt.datagrams) wt.datagrams.outgoingMaxAge = 40
       this.datagrams = wt.datagrams.createWritable().getWriter()
       this.readControl(stream.readable).catch(() => this.streamEnded())
-      this.send({token, session, quality, fps, decoders, audio: Boolean(this.player.audio), touchBytes:moveSize})
+      this.send({token, session, reload, quality, fps, decoders, audio: Boolean(this.player.audio), touchBytes:moveSize})
     } catch {
       this.fail(networkError, true)
     }
@@ -320,6 +320,9 @@ class Link {
           this.control = null
           if (msg.code === 422) this.alternatives = msg.alternatives
           return this.fail(failures[msg.code] || networkError, [502, 503, 504].includes(msg.code), msg.code === 415 || msg.code === 422)
+        }
+        if (msg.type === 'releasing' && !this.streaming) {
+          this.post({op:'status', value:'正在等待上次连接结束'})
         }
         if (msg.type === 'waiting' && !this.streaming) {
           this.post({op:'status', starting:true, value:'等待手机上线'})

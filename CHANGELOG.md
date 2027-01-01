@@ -9,6 +9,7 @@
 - 以前，安卓按网络包到达的间隔判断滑动速度。碰到抖动，原本连贯的动作可能在松手时被判定为停住。现在按浏览器采样时间还原触摸节奏。
 - 移动和抬手时附带最近 48 毫秒内最多 6 个真实触点。漏收时按顺序补齐，已经处理的触点不会重放。无需等下一帧，也不会拉长滑动距离。
 - 画面内的翻页和惯性滚动仍由安卓应用判断。如果浏览器只提供一个移动点，短划仍可能停在原页。
+- 断开过程中立即刷新网页时，新页面会在原有的 6 秒握手时限内等待旧连接释放设备。可以随时取消，其他窗口仍无法挤掉正在操作的人。
 - 安卓端的「回到主屏幕」现在会打开系统桌面，避免刚授权后又回到 Shizuku。
 - 电脑快捷启动时，如果默认端口被占用，会先取得可用的 UDP 端口，再绑定同端口的 TCP，减少 Windows 上的启动失败。手动指定的端口保持不变。
 
@@ -19,6 +20,7 @@
 - Android now gets the timing of the finger samples. Network jitter could previously make a continuous swipe look like a pause just before lift.
 - Moves and lifts carry up to six real samples from the last 48 ms. The host fills missing positions in order, skipping duplicates. Input goes out immediately and the distance stays unchanged.
 - Android apps decide whether to turn a page or start a fling. A short gesture with only one movement sample may still settle on the original page.
+- A page refreshed during disconnect can wait for the previous session to finish within the existing six-second handshake deadline. You can cancel the wait. A refresh cannot evict another operator.
 - The Android app’s **Return to home screen** button opens the launcher even when Shizuku was the previous app.
 - If the default desktop port is busy, the shortcut reserves a UDP port before binding TCP there. This avoids Windows startup failures when a TCP port is unavailable for UDP. Explicit ports stay fixed.
 

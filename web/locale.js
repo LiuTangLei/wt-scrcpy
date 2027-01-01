@@ -313,6 +313,7 @@ const english = {
   '正在检测解码能力': 'Checking video support',
   '正在建立连接': 'Connecting',
   '正在验证密钥': 'Checking key',
+  '正在等待上次连接结束': 'Waiting for the previous connection to close',
   '正在启动投屏': 'Starting screen capture',
   '等待手机上线': 'Waiting for the phone',
   '正在解码画面': 'Decoding video',
