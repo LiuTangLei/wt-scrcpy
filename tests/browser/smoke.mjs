@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { existsSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { run } from './fixture.mjs'
+import { run, pageTimeout } from './fixture.mjs'
 import { indexFrames } from './sequence.mjs'
 
 function generateColors({generate, encoder, format, dir, codec}) {
@@ -171,7 +171,11 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
             msg.metrics.limits?.bitrate, msg.metrics.limits?.lastAdjustment]
           : [msg.color ?? msg.value ?? msg.reason]
         log.push([Math.round(now), msg.op, ...state, Math.round(now - drawnAt), Math.round(longestGap)])
-        if (msg.op === 'stats') longestGap = 0
+        if (msg.op === 'stats') {
+          if (msg.value.fps >= 18 && Number.isFinite(msg.value.rtt) && msg.value.rtt <= 125 &&
+              longestGap <= 125 && now - drawnAt <= 125) self.onPlaying?.()
+          longestGap = 0
+        }
         if (log.length > 18) log.shift()
       }
       return post.call(this, msg, ...args)
@@ -399,7 +403,21 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
   await loc('#display').waitFor()
   await color(2)
   assert(!(await loc('#token').inputValue()), 'access key field was not cleared')
-  await wait(() => window.analysis.matches >= 8)
+  // Audio can be playing while WebKit is still returning video in bursts.
+  // Require a paced sample from the 24 FPS fixture within the same startup
+  // window as audio. Every drag still needs two fresh host-confirmed frames.
+  await Promise.all([
+    wait(() => window.analysis.matches >= 8),
+    media.evaluate(timeout => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('No steady playback sample at startup')), timeout)
+      self.onPlaying = () => {
+        clearTimeout(timer)
+        self.onPlaying = null
+        resolve()
+      }
+    }), pageTimeout),
+  ])
+  assert.equal(read('events').split('start ').length - 1, 1, 'device restarted during startup')
   // Exercise a standalone window with insets even on headless desktop runners.
   assert(await loc('[name=screen][value=edge]').isChecked())
   await page.evaluate(() => {

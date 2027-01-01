@@ -46,6 +46,8 @@ BROWSER_CHANNEL=chrome CODEC=h264 node tests/browser/desktop.mjs local/test/*/wt
 
 The smoke test streams one-second groups of pictures. A press, release, rotation or sync request starts a fresh group. The touch test pad sends just one frame per color change so a decoder buffering the final frame cannot pass on a later repeat.
 
+Before the first drag, the smoke test checks audio and video together within the 12-second startup window. At least one sample of the 24 FPS fixture must draw 18 FPS or more, with the control RTT, latest draw age and longest draw gap each at most 125 ms. A device restart during startup fails the test. The drag and zoom checks still need two recent frames confirmed by a host probe within 2.8 seconds. A hidden handle can retain its layout box during recovery, so the test also checks that it accepts input before timing a hold.
+
 GitHub's macOS runner opens a foreground WebKit window for gesture and media tests. Local runs stay headless. The held movement test discards the first position update and checks the repeated packet, including its original expiry. On failure the test prints write times and event types without payloads.
 
 The browser storage test checks rejected keys, automatic connection on reload, edge taps, rotation, forgetting and key replacement in an isolated browser profile. The arrival test starts the device after the operator and checks cancellation. The passkey test uses a Chrome virtual platform authenticator. It covers an interrupted unlock, protected local storage and expired fullscreen activation without interacting with the host credential manager.

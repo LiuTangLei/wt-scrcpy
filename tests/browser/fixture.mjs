@@ -14,6 +14,7 @@ import { chromium, webkit } from 'playwright-core'
 
 const binary = resolve(process.argv[2] || '../../wt-scrcpy')
 const jar = join(dirname(binary), 'wt-server-v5.2.jar')
+export const pageTimeout = 12000
 const engine = process.env.BROWSER || 'chromium'
 const codec = process.env.CODEC || 'h264'
 const language = process.env.LANG_TEST || 'en'
@@ -197,7 +198,7 @@ export async function run(prepare, test, {network, manualDevice = false, localho
     }, trust)
     const errors = []
     page.on('pageerror', e => errors.push(e.message))
-    page.setDefaultTimeout(12000)
+    page.setDefaultTimeout(pageTimeout)
     // Sample the actual 48 kHz worklet output, after the mute gain. Always
     // run it into a silent sink so the synthetic tone never reaches speakers.
     await page.addInitScript(() => {
