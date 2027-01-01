@@ -80,7 +80,7 @@ export class KeyTransfers {
     if (!key) return
     // Small frames tell us little about the bottleneck. Allow 2 ms
     // for clock precision and the baseline frame's own transmission.
-    const bps = bytes < 2200 ? 0 : Math.min(24e6, Math.floor(bytes * 8000 / (offset - this.base + 2)))
+    const bps = bytes < 2200 ? 0 : Math.min(48e6, Math.floor(bytes * 8000 / (offset - this.base + 2)))
     this.samples.push({now, bps})
     if (this.samples.length > 3) this.samples.shift()
   }

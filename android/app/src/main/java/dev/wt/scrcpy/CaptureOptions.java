@@ -12,7 +12,7 @@ final class CaptureOptions {
                 && o[6].matches("video_encoder=[a-zA-Z0-9_.-]{1,256}")
                 && o[7].matches("video_codec_options=i-frame-interval:float=0\\.25,frame-rate=(60|120),max-bframes=0")
                 && o[8].matches("max_fps=(60|120)")
-                && (o[9].matches("max_size=(1024|1600|2160)")
+                && (o[9].matches("max_size=(1024|1600|3200)")
                     || "max_fps=120".equals(o[8]) && "video_bit_rate=3000000".equals(o[10])
                     && ("video_codec=h265".equals(o[5]) && "max_size=512".equals(o[9])
                     || "video_codec=av1".equals(o[5]) && "max_size=640".equals(o[9])))

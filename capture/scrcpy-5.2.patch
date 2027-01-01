@@ -301,7 +301,7 @@
 +    // A zero size means a live rate change. Only a resolution change needs
 +    // a new surface. Keep the last rate when Android rotates the display.
 +    public synchronized void setVideoLimits(int bitRate, int maxSize) {
-+        if (bitRate < 300000 || bitRate > 18000000 || (maxSize != 0 && (maxSize < 512 || maxSize > 2160))) {
++        if (bitRate < 300000 || bitRate > 30000000 || (maxSize != 0 && (maxSize < 512 || maxSize > 3200))) {
 +            return;
 +        }
 +        targetBitRate = bitRate;
@@ -896,7 +896,7 @@ new file mode 100644
 +                return;
 +            }
 +            int align = Math.max(caps.getWidthAlignment(), caps.getHeightAlignment());
-+            for (int edge : new int[]{1024, 1600, 2160}) {
++            for (int edge : new int[]{1024, 1600, 3200}) {
 +                Size size = display.constrain(new VideoConstraints(edge, align, null));
 +                for (int fps : new int[]{60, 120}) {
 +                    if (caps.areSizeAndRateSupported(size.getWidth(), size.getHeight(), fps) && covers(points, size, fps)) {

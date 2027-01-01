@@ -1,7 +1,31 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { gestureKey, gestureMode } from '../web/gestures.js'
+import { gestureKey, gestureMode, readView, saveView } from '../web/gestures.js'
 import { devicePoint, sameVideoShape } from '../web/input.js'
+
+test('Ultra is the first preset on every screen and deliberate choices persist', () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  let saved
+  Object.defineProperty(globalThis, 'localStorage', {configurable:true, value:{
+    getItem: () => saved, setItem: (_, value) => { saved = value },
+  }})
+  try {
+    for (const handset of [true, false]) {
+      saved = undefined
+      assert.equal(readView(handset).preset, 'detail')
+      saved = JSON.stringify({quality:'fast', fps:120, codec:'av1', side:'left'})
+      const view = readView(handset)
+      assert.equal(view.preset, 'detail')
+      assert.deepEqual([view.fps, view.codec, view.side], [120, 'av1', 'left'])
+      saveView({...view, preset:'balanced'})
+      assert.equal(readView(handset).preset, 'balanced')
+      assert(!Object.hasOwn(JSON.parse(saved), 'quality'))
+    }
+  } finally {
+    if (descriptor) Object.defineProperty(globalThis, 'localStorage', descriptor)
+    else delete globalThis.localStorage
+  }
+})
 
 test('only like-shaped encoder resizes can retain an active gesture', () => {
   const phone = {width:460, height:1024}

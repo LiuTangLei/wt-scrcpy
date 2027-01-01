@@ -1,7 +1,7 @@
 export const names = {h265: 'H.265', av1: 'AV1', h264: 'H.264'}
 const profiles = {h265: 'hvc1.1.6.L120.B0', av1: 'av01.0.08M.08', h264: 'avc1.42E028'}
 export const qualities = {
-  fast: {size: 1024, mbps: 2}, balanced: {size: 1600, mbps: 4}, detail: {size: 2160, mbps: 12},
+  fast: {size: 1024, mbps: 2}, balanced: {size: 1600, mbps: 4}, detail: {size: 3200, mbps: 20},
 }
 export const bitrate = (quality, fps) => qualities[quality].mbps * (fps === 120 ? 1.5 : 1)
 

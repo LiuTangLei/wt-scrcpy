@@ -412,7 +412,7 @@ func serveMirror(parent context.Context, s *wt.Session, m *mirror, stream *wt.St
 				clock.paced.Store(group)
 			}
 			m.control.SetWriteDeadline(time.Now().Add(time.Second))
-			if err := rates.target.apply(m.control, false); err != nil {
+			if err := c.setVideoLimits(rates.target, false); err != nil {
 				return fmt.Errorf("video limits: %w", err)
 			}
 			if err := c.handle(input{Type: "sync"}); err != nil {
@@ -443,7 +443,7 @@ func serveMirror(parent context.Context, s *wt.Session, m *mirror, stream *wt.St
 			changed, resize := rates.observe(now, clock, sample.delivery, idle)
 			if changed {
 				m.control.SetWriteDeadline(time.Now().Add(time.Second))
-				if err := rates.target.apply(m.control, resize); err != nil {
+				if err := c.setVideoLimits(rates.target, resize); err != nil {
 					return fmt.Errorf("video limits: %w", err)
 				}
 			}
@@ -475,7 +475,7 @@ func serveMirror(parent context.Context, s *wt.Session, m *mirror, stream *wt.St
 			}
 			q = requested
 			if changed, resize := rates.preset(m.captureProfile(q), time.Since(clock.start)); changed {
-				if err := rates.target.apply(m.control, resize); err != nil {
+				if err := c.setVideoLimits(rates.target, resize); err != nil {
 					return fmt.Errorf("video profile: %w", err)
 				}
 			}
@@ -485,7 +485,7 @@ func serveMirror(parent context.Context, s *wt.Session, m *mirror, stream *wt.St
 			now := time.Since(clock.start)
 			if !e.Hidden && len(c.fingers) == 0 && rates.recoverStill(now, clock, e.StillUS) {
 				m.control.SetWriteDeadline(time.Now().Add(time.Second))
-				if err := rates.target.apply(m.control, true); err != nil {
+				if err := c.setVideoLimits(rates.target, true); err != nil {
 					return fmt.Errorf("restore detail: %w", err)
 				}
 			}

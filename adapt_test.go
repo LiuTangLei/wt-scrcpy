@@ -37,7 +37,8 @@ func TestVideoLimitsWire(t *testing.T) {
 	}
 	for _, resize := range []bool{false, true} {
 		wire.Reset()
-		if err := p.apply(&wire, resize); err != nil {
+		c := controller{out: &wire}
+		if err := c.setVideoLimits(p, resize); err != nil {
 			t.Fatal(err)
 		}
 		expected := []byte{0x70, 0x00, 0x5b, 0x8d, 0x80, 0, 0}
@@ -48,6 +49,31 @@ func TestVideoLimitsWire(t *testing.T) {
 			t.Fatalf("encoder command %x", wire.Bytes())
 		}
 	}
+}
+
+func TestResizeCoalescesPendingRepair(t *testing.T) {
+	var wire bytes.Buffer
+	c := controller{out: &wire}
+	request := func(resize bool, expected []byte) {
+		t.Helper()
+		if err := c.setVideoLimits(profiles["fast"], resize); err != nil {
+			t.Fatal(err)
+		}
+		wire.Reset()
+		for _, kind := range []string{"sync", "refresh"} {
+			if err := c.handle(input{Type: kind}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !bytes.Equal(wire.Bytes(), expected) {
+			t.Fatalf("resize=%v sent %x, want %x", resize, wire.Bytes(), expected)
+		}
+	}
+	request(true, nil)
+	c.lastSync = time.Now().Add(-300 * time.Millisecond)
+	request(false, []byte{0x71})
+	c.lastReset = time.Now().Add(-2 * time.Second)
+	request(false, []byte{17})
 }
 
 type motionSample struct {
@@ -112,7 +138,7 @@ func TestOldPicturesCannotCompoundAWindowCut(t *testing.T) {
 	}
 	s.clock.recordWindow(3_000_000)
 	changed, resize := s.step(r, 20*time.Millisecond, 15, true)
-	if !changed || resize || r.target != (profile{2160, 2_700_000}) {
+	if !changed || resize || r.target != (profile{3200, 2_700_000}) {
 		t.Fatalf("unexpected first cut: %+v", r.target)
 	}
 	// A blocked lane releases a few more pictures from before that cut.
@@ -165,9 +191,12 @@ func TestConfirmedFreezeCanRetireABlockedKey(t *testing.T) {
 	for range 6 {
 		s.step(r, 20*time.Millisecond, 15, true)
 	}
+	s.clock.longEdge.Store(2400)
+	r.target.bitrate = 10_120_000
 	if !r.early(s.now, true) {
 		t.Fatal("missing initial rate cut")
 	}
+	reduced := r.target.bitrate
 	// The browser still sends reports but has not completed another
 	// picture. A held contact must delay the surface replacement.
 	for i := 1; i <= 6; i++ {
@@ -179,6 +208,89 @@ func TestConfirmedFreezeCanRetireABlockedKey(t *testing.T) {
 		if resize != (i == 6) {
 			t.Fatalf("resize at %d ms = %t", i*50, resize)
 		}
+	}
+	if r.target != (profile{1024, reduced}) {
+		t.Fatalf("frozen receiver needs a key within the reduced budget, got %+v", r.target)
+	}
+}
+
+func TestNativePixelsRecoverBeforePeakBitrate(t *testing.T) {
+	r := newRateControl(profiles["detail"], 120)
+	r.limit.size = 2400 // Actual display, below the preset ceiling.
+	r.target = profile{1024, 2_200_000}
+	var s motionSample
+	s.clock.longEdge.Store(1024)
+	s.step(r, 20*time.Millisecond, 15, true)
+	// Supply each established budget explicitly after the first report
+	// has initialized the path and cleared any previous probe state.
+	r.resized, r.resumeProbing = time.Second, time.Minute
+	for range 28 {
+		if changed, _ := s.step(r, 20*time.Millisecond, 15, true); changed {
+			t.Fatal("restarted capture for a small intermediate increase")
+		}
+	}
+	r.target.bitrate = 4_400_000
+	r.probeFrom, r.changed = 2_200_000, s.now-2*time.Second
+	if _, resize := s.step(r, 20*time.Millisecond, 15, true); !resize || r.target.size != 1920 {
+		t.Fatalf("expected a single large recovery step: %+v", r.target)
+	}
+	if r.probing(s.now) {
+		t.Fatal("size change restarted an already proven bitrate probe")
+	}
+	s.clock.longEdge.Store(1920)
+	r.target.bitrate = 5_200_000
+	for range 22 {
+		if changed, _ := s.step(r, 20*time.Millisecond, 15, true); changed {
+			t.Fatal("restarted capture to gain only 240 pixels")
+		}
+	}
+	r.target.bitrate = 6_000_000
+	if _, resize := s.step(r, 20*time.Millisecond, 15, false); resize {
+		t.Fatal("changed size under a finger")
+	}
+	if _, resize := s.step(r, 20*time.Millisecond, 15, true); !resize || r.target != (profile{2400, 6_000_000}) {
+		t.Fatalf("full resolution should not require 30 Mbps: %+v", r.target)
+	}
+}
+
+func TestKeyBurstAfterResizeNeedsDeliveryEvidence(t *testing.T) {
+	r := newRateControl(profiles["detail"], 120)
+	var s motionSample
+	for range 10 {
+		s.step(r, 20*time.Millisecond, 15, true)
+	}
+	r.resized, r.changed = s.now-time.Second, s.now-time.Second
+	r.target, r.lastAdjustment = profile{2160, 4_900_000}, "recovery"
+	if r.early(s.now+25*time.Millisecond, true) {
+		t.Fatal("an isolated path hint collapsed a healthy new surface")
+	}
+	s.step(r, 70*time.Millisecond, 15, true)
+	if !r.early(s.now+30*time.Millisecond, true) || r.target.bitrate >= 4_900_000 {
+		t.Fatal("a growing queue after resize must still cut the rate")
+	}
+}
+
+func TestDecoderNeedsSustainedPressureAfterNetworkRecovers(t *testing.T) {
+	r := newRateControl(profiles["detail"], 120)
+	var s motionSample
+	s.clock.longEdge.Store(2400)
+	for range 6 {
+		s.step(r, 20*time.Millisecond, 15, true)
+	}
+	// Already backed up before a decoder discards queued frames. This
+	// time cannot also count against the decoder's one-second window.
+	for range 6 {
+		s.step(r, 160*time.Millisecond, 6, false)
+	}
+	if _, resize := s.step(r, 20*time.Millisecond, 6, true); resize {
+		t.Fatal("catch-up after a network stall was charged to the decoder")
+	}
+	s.step(r, 20*time.Millisecond, 15, true)
+	for range 5 {
+		s.step(r, 20*time.Millisecond, 6, true)
+	}
+	if r.lastAdjustment != "decoder" || r.target.size != 2160 {
+		t.Fatalf("persistent decoder pressure not detected: %+v", r)
 	}
 }
 
@@ -383,7 +495,7 @@ func TestDeliveryBurstAndAbruptCapacityDrop(t *testing.T) {
 		return r.observe(now, &clock, d, false)
 	}
 	for i := 0; i < 60; i++ {
-		if changed, _ := step(15, 3, 2+int64(i%2)*2); changed || r.decoderSlow {
+		if changed, _ := step(15, 3, 2+int64(i%2)*2); changed || r.decoderSince != 0 {
 			t.Fatal("healthy decoder was penalized")
 		}
 	}
@@ -1037,7 +1149,7 @@ func TestPresetRespectsPressure(t *testing.T) {
 		t.Fatalf("missed a lower ceiling: %+v", r)
 	}
 	r = newRateControl(profiles["fast"], 120)
-	if changed, resize := r.preset(profiles["detail"], time.Second); !changed || !resize || r.target != profiles["detail"].forFPS(120) || r.lastAdjustment != "preset" || r.changes != 1 {
-		t.Fatalf("restricted a healthy link: %+v", r)
+	if changed, resize := r.preset(profiles["detail"], time.Second); !changed || !resize || r.target != (profile{3200, 6_000_000}) || r.limit.bitrate != 30_000_000 || r.lastAdjustment != "preset" || r.changes != 1 {
+		t.Fatalf("live upgrade bypassed the bounded start: %+v", r)
 	}
 }

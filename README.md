@@ -4,7 +4,7 @@
 
 Control your Android phone from Safari or Chrome. A [modified capture server](capture/scrcpy-5.2.patch) based on [scrcpy 5.2](https://github.com/Genymobile/scrcpy/releases/tag/v5.2) captures the screen and optional device audio. WebTransport carries media and input. **No public IP at home is required.** Have the phone connect to your relay on its own, or connect over USB to an always-on computer.
 
-[**Choose a download**](#downloads) · [v0.5.2](https://github.com/LiuTangLei/wt-scrcpy/releases/tag/v0.5.2) · [Android APK](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.2/wt-scrcpy-v0.5.2-android.apk) · [APK signer](SECURITY.md#android-release-identity) · [Checksums](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.2/SHA256SUMS)
+[**Choose a download**](#downloads) · [v0.6.0](https://github.com/LiuTangLei/wt-scrcpy/releases/tag/v0.6.0) · [Android APK](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.0/wt-scrcpy-v0.6.0-android.apk) · [APK signer](SECURITY.md#android-release-identity) · [Checksums](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.0/SHA256SUMS)
 
 Each relay handles one Android phone and one operator at a time. Automatic mode prefers hardware codecs. H.265, AV1 and H.264, capture limits up to 120 FPS, AAC playback, multi-touch and an immersive phone interface are supported.
 
@@ -29,12 +29,12 @@ The iPhone needs only a browser. **Keep your existing HTTPS site.** [Set up a re
 
 | System | Download | Start |
 | --- | --- | --- |
-| Windows | [Intel / AMD x64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.2/wt-scrcpy-v0.5.2-windows-amd64.zip) · [ARM64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.2/wt-scrcpy-v0.5.2-windows-arm64.zip) | `Start.cmd` |
-| macOS | [Apple silicon](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.2/wt-scrcpy-v0.5.2-darwin-arm64.zip) · [Intel](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.2/wt-scrcpy-v0.5.2-darwin-amd64.zip) | `Start.command` |
-| Linux | [Intel / AMD x64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.2/wt-scrcpy-v0.5.2-linux-amd64.zip) · [ARM64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.2/wt-scrcpy-v0.5.2-linux-arm64.zip) | `./start.sh` |
-| Android 11+ | [APK · arm64-v8a / x86_64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.2/wt-scrcpy-v0.5.2-android.apk) | Install on the phone being controlled |
+| Windows | [Intel / AMD x64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.0/wt-scrcpy-v0.6.0-windows-amd64.zip) · [ARM64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.0/wt-scrcpy-v0.6.0-windows-arm64.zip) | `Start.cmd` |
+| macOS | [Apple silicon](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.0/wt-scrcpy-v0.6.0-darwin-arm64.zip) · [Intel](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.0/wt-scrcpy-v0.6.0-darwin-amd64.zip) | `Start.command` |
+| Linux | [Intel / AMD x64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.0/wt-scrcpy-v0.6.0-linux-amd64.zip) · [ARM64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.0/wt-scrcpy-v0.6.0-linux-arm64.zip) | `./start.sh` |
+| Android 11+ | [APK · arm64-v8a / x86_64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.0/wt-scrcpy-v0.6.0-android.apk) | Install on the phone being controlled |
 
-Download the ZIP matching the computer or server running wt-scrcpy. Compare the SHA-256 with [SHA256SUMS](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.5.2/SHA256SUMS). Windows builds are unsigned and macOS builds are unnotarized. You can [build from source](#build-from-source). Verify the [APK signer](SECURITY.md#android-release-identity) before granting access. The APK is optional for USB, where it provides touch, sound and motion tests.
+Download the ZIP matching the computer or server running wt-scrcpy. Compare the SHA-256 with [SHA256SUMS](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.0/SHA256SUMS). Windows builds are unsigned and macOS builds are unnotarized. You can [build from source](#build-from-source). Verify the [APK signer](SECURITY.md#android-release-identity) before granting access. The APK is optional for USB, where it provides touch, sound and motion tests.
 
 ## Try a direct connection on a computer
 
@@ -85,7 +85,7 @@ Open the displayed HTTPS site in Safari and paste the key from `access.key`. Res
 
 ### Full screen on iPhone
 
-Small touchscreens default to Fast, automatic FPS and full screen. In Safari, tap **Share**. Expand the list if needed and choose **Add to Home Screen**. Enable **Open as Web App**, tap **Add**, then launch from the Home Screen and connect. This removes Safari’s address bar. iOS may keep its status bar and home indicator visible. [Apple's illustrated instructions](https://support.apple.com/guide/iphone/iphea86e5236/ios)
+Small touchscreens default to Ultra, automatic FPS and full screen. In Safari, tap **Share**. Expand the list if needed and choose **Add to Home Screen**. Enable **Open as Web App**, tap **Add**, then launch from the Home Screen and connect. This removes Safari’s address bar. iOS may keep its status bar and home indicator visible. [Apple's illustrated instructions](https://support.apple.com/guide/iphone/iphea86e5236/ios)
 
 On HTTPS, **Remember key and auto-connect** starts checked. Connect once in the browser or Home Screen app you plan to use. After the first picture, the browser saves an encrypted copy and connects automatically on the next visit. Safari and the Home Screen app may need separate first connections. Keep the original setup file.
 
@@ -142,9 +142,13 @@ For single-packet loss protection, each audio datagram repeats the preceding fra
 | --- | ---: | ---: | ---: |
 | Fast | 1024 px | 2 Mbps | 3 Mbps |
 | Balanced | 1600 px | 4 Mbps | 6 Mbps |
-| Detail | 2160 px | 12 Mbps | 18 Mbps |
+| Ultra (default) | 3200 px | 20 Mbps | 30 Mbps |
 
-Start with **Fast + Auto**. Both video menus flag formats the browser cannot decode before you connect. The actual size and Android encoder are checked during connection. The gateway ranks encoders reported by Android and the browser's supported codecs. On Android 10 and later, a hardware encoder gets priority when its [performance points](https://developer.android.com/media/optimize/performance/codec) cover the requested size and FPS. With equivalent hardware paths it prefers HEVC, then AV1, then AVC. If Android only offers software encoders, AVC usually costs less CPU. You can explicitly select a codec.
+**Ultra** requests the phone’s native resolution up to a 3200 px long edge. A 1080 × 2400 display can stream at 1080 × 2400. Smaller displays stay at their original size. Check **FPS → Video** for the dimensions in use. On a metered connection, **Balanced** or **Fast** can save data.
+
+The first time you open v0.6.0, the quality setting starts on **Ultra**. Earlier releases saved the default on every connection. Choose a different preset once to remember it in this browser. Your key, codec, frame rate and full screen preferences stay in place.
+
+Use **Auto** to pick a codec. Both video menus flag formats the browser cannot decode before you connect. The actual size and Android encoder are checked during connection. The gateway ranks encoders reported by Android and the browser's supported codecs. On Android 10 and later, a hardware encoder gets priority when its [performance points](https://developer.android.com/media/optimize/performance/codec) cover the requested size and FPS. With equivalent hardware paths it prefers HEVC, then AV1, then AVC. If Android only offers software encoders, AVC usually costs less CPU. You can explicitly select a codec.
 
 Before the first picture, Auto can try another mutually supported format if Android fails to start the selected encoder or the browser cannot decode its output. Each format gets one attempt. A manual choice stays fixed. The session shows the active format and includes the time spent on failed attempts in the first-frame reading.
 
@@ -158,9 +162,9 @@ If interaction feels slow, try Fast at 60 FPS. Check **In / Decode / Draw** and 
 
 Presses, lifts and text share a reliable input stream. Losing a heartbeat no longer makes a tap wait for its retransmission. About 18 ms after a press or lift, the client sends one extra copy by datagram. It can fill only the next gap in the command sequence. A delayed original cannot trigger it again. Motion and delivery feedback use datagrams. While a finger is down, the browser confirms it every 50 ms. After 400 ms without a valid confirmation, the host cancels the gesture. You can [measure input during a short outage](CONTRIBUTING.md#measure-input-during-packet-loss) and check the final drag position locally.
 
-The table shows target ceilings. A new **Detail** stream starts at full requested resolution with a 6 Mbps budget. On a clear link it can rise to 12 or 18 Mbps. The media worker receives, decodes and draws independently of the page controls. During motion it sends delivery counters up to 20 times a second. On either relay leg, rising QUIC round-trip times or a shrinking send window after loss can trigger an earlier response. If the network falls behind, wt-scrcpy asks the Android encoder for fewer bits first. Sustained pressure can reduce the long edge after you lift your fingers. The selected FPS limit stays in place. As the link clears, the browser times three consecutive key frames. A smaller picture can regain pixels in steps even when the full preset bitrate is out of reach. Both frame rates can drop to a video target of 550 kbps on a very slow link. Text may look softer at that rate. The actual stream can exceed a target or fall short of the selected size.
+The table shows target ceilings. Starting in **Ultra** or switching to it uses an initial budget of up to 6 Mbps at the requested resolution. On a clear link the target can rise to 20 Mbps at 60 FPS or 30 Mbps at 120 FPS. The media worker receives, decodes and draws independently of the page controls. During motion it sends delivery counters up to 20 times a second. On either relay leg, rising QUIC round-trip times or a shrinking send window after loss can trigger an earlier response. If the network falls behind, wt-scrcpy asks the Android encoder for fewer bits first. Sustained pressure can reduce the long edge after you lift your fingers. The selected FPS limit stays in place. As the link clears, the browser times three consecutive key frames. A smaller picture can regain pixels in steps even when the full preset bitrate is out of reach. Both frame rates can drop to a video target of 550 kbps on a very slow link. Text may look softer at that rate. The actual stream can exceed a target or fall short of the selected size.
 
-Text can look fuzzy just after a rapid scroll. When Android repeats the last picture and the link has its full bitrate budget, the host can request one fresh key frame to sharpen the text. This keeps the current resolution and leaves active touches alone. If the encoder had to drop resolution, you can keep reading. Once the 45-second hold ends and delivery is healthy, the host can restore detail one step at a time even on a still page. The browser waits for 2.5 seconds without touch, keyboard or toolbar input before requesting this change.
+After a fast scroll, **Ultra** keeps the last decoded picture. A forced key frame can blur small type and delay the next gesture. **Fast** and **Balanced** can still request one fresh key frame when Android repeats the last picture and the link can carry it. If the encoder had to drop resolution, you can keep reading. Once the 45-second hold ends and delivery is healthy, the host can restore detail one step at a time even on a still page. The browser waits for 2.5 seconds without touch, keyboard or toolbar input before requesting this change.
 
 If frames wait too long for the encoder, even a fast network can feel slow. **Est. capture queue** measures extra waiting since a recent low point. Persistent delays can reduce resolution independently of network speed. At the lowest setting (512 px), supported software encoders keep only the newest waiting image. Small text may soften. Switch to **Auto** to give hardware encoders priority.
 

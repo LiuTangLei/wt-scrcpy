@@ -277,6 +277,12 @@ func TestSyncWhenMotionEnds(t *testing.T) {
 	if !r.refineStill(now, src, true) || r.refineStill(now, src, true) {
 		t.Fatal("expected one sync after repeated Android frames")
 	}
+	ultra := newRateControl(profiles["detail"], 120)
+	ultra.target = ultra.limit
+	src.refine.Store(mark)
+	if ultra.refineStill(now, src, true) || src.refine.Load() != 0 {
+		t.Fatal("Ultra should not replace the final picture just because motion stopped")
+	}
 	src.refine.Store(mark)
 	if r.refineStill(now, src, false) || r.refineStill(now, src, true) {
 		t.Fatal("a held contact must cancel, not defer, the request")

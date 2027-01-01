@@ -25,13 +25,13 @@ let hasConnected = false, retryPaused = false, hinted = false, restoreControls =
 // screen exits, sound, text and credentials are not preferences.
 const handset = matchMedia('(pointer: coarse) and (max-width: 600px), (pointer: coarse) and (max-height: 510px)').matches
 const view = readView(handset)
-form.elements.quality.value = view.quality
+form.elements.quality.value = view.preset
 form.elements.fps.value = String(view.fps)
 $('codec').value = view.codec
 $('startFull').checked = view.startFull
 
 function rememberVideo() {
-  view.quality = form.elements.quality.value
+  view.preset = form.elements.quality.value
   view.fps = Number(form.elements.fps.value)
   view.codec = $('codec').value
   view.startFull = $('startFull').checked
@@ -70,6 +70,7 @@ function updateTune() {
   $('applyTune').textContent = t(reconnect ? '应用并重连' : '应用画质')
   $('tuneHint').textContent = t(reconnect ? '画面会短暂停顿，全屏和静音设置保持不变。' :
     session?.fastSoftware && tune.elements.quality.value === 'fast' ? '手机用软件编码时，120 FPS 流畅档会缩小画面。试试 H.264，或选均衡查看小字。' :
+    tune.elements.quality.value === 'detail' ? '超清优先使用手机原始分辨率，长边最高 3200 像素。网络吃紧时先降码率，保持帧率上限。' :
     '只换画质，控制和声音保持连接。为优先保证帧率，实际码率和分辨率可能低于所选档位。')
 }
 tune.onchange = updateTune

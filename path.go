@@ -26,7 +26,7 @@ func mediaPath(ctx context.Context) *pathDelay {
 const (
 	queueHint     byte = 0x72
 	windowHint    byte = 0x73
-	maxWindowRate      = 24_000_000 // Above every supported video and audio budget.
+	maxWindowRate      = 48_000_000 // Above every supported video and audio budget.
 )
 
 // Bound the drain to less than the shortest delta write deadline. Only

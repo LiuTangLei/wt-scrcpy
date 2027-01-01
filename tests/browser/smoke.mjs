@@ -261,6 +261,10 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
   assert.equal(manifest.start_url, '/?lang=' + language)
   assert.equal(manifest.display, 'fullscreen')
   assert.equal(await loc('#connect input[name=fps]:checked').inputValue(), '0')
+  assert.equal(await loc('#connect input[name=quality]:checked').inputValue(), 'detail')
+  assert.equal(await loc('#connect [value=detail] + span small').textContent(), '20–30 Mbps')
+  // Exercise the live upgrade from Fast later in the same session.
+  await tap('#connect [name=quality][value=fast]')
   assert(await loc('#startFull').isChecked())
   assert.equal(await loc('#remember').isVisible(), relay)
   if (relay) await loc('#remember').uncheck()
@@ -995,9 +999,9 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
     relay ? ['wt-scrcpy.remember','wt-scrcpy.view'] : ['wt-scrcpy.view'])
   if (relay) assert.equal(await page.evaluate(() => localStorage.getItem('wt-scrcpy.remember')), 'off')
   const prefs = JSON.parse(await page.evaluate(() => localStorage.getItem('wt-scrcpy.view')))
-  assert.deepEqual(Object.keys(prefs).sort(), ['codec','fps','quality','screen','side','startFull','turn','y'])
+  assert.deepEqual(Object.keys(prefs).sort(), ['codec','fps','preset','screen','side','startFull','turn','y'])
   assert.equal(prefs.codec, codec)
-  assert.equal(prefs.quality, 'fast')
+  assert.equal(prefs.preset, 'fast')
   assert.equal(prefs.fps, 0)
   assert.equal(prefs.startFull, true)
   assert.equal(prefs.side, 'left')
@@ -1036,7 +1040,7 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
     await wait(() => document.querySelector('#changeReason').textContent ===
       (document.documentElement.lang.startsWith('zh') ? '手动调整画质' : 'Manual preset'))
     assert(await loc('#changeReason').isVisible())
-    assert.equal(await loc('#motionEdges').textContent(), '2160 / 320 px')
+    assert.equal(await loc('#motionEdges').textContent(), '3200 / 320 px')
   } catch (error) {
     console.error('Live quality', {
       reason:await loc('#changeReason').textContent(),
@@ -1049,10 +1053,10 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
   await tap('#infoDialog .close')
   await showControls()
   await tap('#moreButton')
-  assert.match(read('events'), /limits (12000000|18000000) 2160/)
+  assert.match(read('events'), /limits 6000000 3200/)
   assert.equal(read('events').split('start ').length - 1, 1)
   await tap('#tuneButton')
-  assert.match(await loc('#tuneLive').textContent(), /2160 px/)
+  assert.match(await loc('#tuneLive').textContent(), /3200 px/)
   if (checkRestore) {
     writeFileSync(join(dir,'avc-only'), '')
     await loc('#tuneCodec').selectOption('av1')

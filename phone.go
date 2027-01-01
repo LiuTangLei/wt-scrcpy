@@ -21,7 +21,7 @@ type profile struct{ size, bitrate int }
 var profiles = map[string]profile{
 	"fast":     {1024, 2_000_000},
 	"balanced": {1600, 4_000_000},
-	"detail":   {2160, 12_000_000},
+	"detail":   {3200, 20_000_000},
 }
 
 type phone struct {

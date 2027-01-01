@@ -136,7 +136,7 @@ func TestEncoderAlternatives(t *testing.T) {
 func TestHardwarePerformancePoints(t *testing.T) {
 	const list = `--video-codec=h265 --video-encoder=hevc (hw) [1024@120] [1600@60]
 --video-codec=av1 --video-encoder=av1 (hw) [1600@60] [1600@120]
---video-codec=h264 --video-encoder=avc (hw) [2160@120]`
+--video-codec=h264 --video-encoder=avc (hw) [3200@120]`
 	offers := []decoderOffer{{"h265", true, true}, {"av1", true, false}, {"h264", true, true}}
 	for _, test := range []struct {
 		quality string
@@ -204,12 +204,12 @@ func TestStartDetailAtFullSizeWithBoundedRate(t *testing.T) {
 	for _, fps := range []int{60, 120} {
 		q := profiles["detail"]
 		r := newRateControl(q, fps)
-		if r.target != (profile{2160, 6_000_000}) || r.limit != q.forFPS(fps) {
+		if r.target != (profile{3200, 6_000_000}) || r.limit != q.forFPS(fps) {
 			t.Fatalf("unexpected start or ceiling: %+v", r)
 		}
 		for _, codec := range []string{"h264", "h265", "av1"} {
 			opts := videoArgs(q, videoEncoder{codec, "fixture", "hw"}, fps)
-			if !slices.Contains(opts, "max_size=2160") || !slices.Contains(opts, "video_bit_rate=6000000") {
+			if !slices.Contains(opts, "max_size=3200") || !slices.Contains(opts, "video_bit_rate=6000000") {
 				t.Fatalf("startup diverges from controller: %v", opts)
 			}
 		}

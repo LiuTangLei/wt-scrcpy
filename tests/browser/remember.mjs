@@ -63,6 +63,10 @@ await run(colors, async ({page, origin, engine, read, token, errors, dir, restar
   await page.reload()
   await connected()
   assert.equal(starts(), 2)
+  // On a first visit and a remembered launch, check the actual capture
+  // request as well as the full-screen layout below.
+  const launches = read('events').split('\n').filter(line => line.startsWith('start '))
+  for (const line of launches) assert.match(line, /^start h264 (60|120) (true|false) 3200 6000000$/)
   await page.evaluate(() => {
     document.body.style.setProperty('--top','59px')
     document.body.style.setProperty('--bottom','34px')

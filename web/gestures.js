@@ -21,7 +21,9 @@ export function readView(handset) {
   let stored
   try { stored = JSON.parse(localStorage.getItem(storageKey)) } catch { /* Storage may be disabled. */ }
   return {
-    quality: Object.keys(qualities).includes(stored?.quality) ? stored.quality : handset ? 'fast' : 'balanced',
+    // The previous defaults were saved after every connection, even if
+    // the user had never picked a quality. Start the new presets on Ultra.
+    preset: Object.keys(qualities).includes(stored?.preset) ? stored.preset : 'detail',
     fps: [0, 60, 120].includes(stored?.fps) ? stored.fps : handset ? 0 : 60,
     codec: Object.keys(names).includes(stored?.codec) ? stored.codec : 'auto',
     startFull: typeof stored?.startFull === 'boolean' ? stored.startFull : handset,
