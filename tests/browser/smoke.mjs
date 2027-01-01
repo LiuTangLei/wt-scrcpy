@@ -141,7 +141,8 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
   await media.evaluate(() => {
     const post = MessagePort.prototype.postMessage
     const log = self.streamLog = []
-    let drawnAt, longestGap = 0, probe
+    let drawnAt, longestGap = 0, probe, lastStats = performance.now()
+    self.unsteadyMs = 0
     const parse = JSON.parse
     JSON.parse = function(...args) {
       const message = parse.apply(this, args)
@@ -174,6 +175,10 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
         if (msg.op === 'stats') {
           const steady = msg.value.fps >= 18 && Number.isFinite(msg.value.rtt) && msg.value.rtt <= 125 &&
             longestGap <= 125 && now - drawnAt <= 125
+          // One bad sample accounts for at most one reporting interval.
+          // A silent or wedged worker cannot keep extending recovery.
+          if (!steady) self.unsteadyMs += Math.min(1000, now - lastStats)
+          lastStats = now
           self.onPlaying?.(steady, msg.metrics.frames)
           longestGap = 0
         }
@@ -1074,20 +1079,27 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
   // change (TestPresetRespectsPressure). Wait for actual encoder recovery.
   const fastRate = Number(read('events').match(/^start \w+ \d+ true 1024 (\d+)$/m)[1])
   const currentRate = () => Number([...read('events').matchAll(/^limits (\d+) \d+$/gm)].at(-1)?.[1] ?? fastRate)
-  const recoveryStart = performance.now()
-  const recoveryWindow = 20_000
-  let recoveryDeadline = recoveryStart + recoveryWindow
   let rate = currentRate()
-  while (rate < fastRate && performance.now() < recoveryDeadline) {
+  const unsteadyMs = () => media.evaluate(() => self.unsteadyMs)
+  let accounted = rate < fastRate ? await unsteadyMs() : 0
+  const recoveryStart = performance.now()
+  let recoveryDeadline = recoveryStart + 20_000
+  while (rate < fastRate && performance.now() < recoveryStart + 40_000) {
     await page.waitForTimeout(100)
     const next = currentRate()
-    // A second stall on the runner can trigger a fresh encoder cut.
-    // Only a measured reduction starts a new window. Bound the total
-    // wait so a stuck or oscillating stream still fails.
+    const now = performance.now()
     if (next < rate) {
-      const now = performance.now()
-      recoveryDeadline = Math.min(now + recoveryWindow, recoveryStart + 2 * recoveryWindow)
+      recoveryDeadline = now + 20_000
+      accounted = await unsteadyMs()
       console.error('Encoder rate cut during recovery', {from:rate, to:next, elapsedMs:Math.round(now - recoveryStart)})
+    } else if (next < fastRate && now >= recoveryDeadline) {
+      // At minimum bitrate another stall cannot cause a cut. Credit only
+      // the measured time below the same playback bar used at startup.
+      const total = await unsteadyMs()
+      if (total <= accounted) break
+      recoveryDeadline += total - accounted
+      console.error('Unsteady playback during recovery (ms)', Math.round(total - accounted))
+      accounted = total
     }
     rate = next
   }
