@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -149,27 +148,34 @@ func TestConfirmationOriginAndDecision(t *testing.T) {
 }
 
 func TestBusyLauncherPort(t *testing.T) {
-	busy, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer busy.Close()
-	addr := busy.Addr().String()
-	var g gateway
-	if tcp, udp, err := g.listen(addr, "", false); err == nil {
-		tcp.Close()
-		udp.Close()
-		t.Fatal("changed an explicit port")
-	}
-	tcp, udp, err := g.listen(addr, "", true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tcp.Close()
-	defer udp.Close()
-	if g.host == addr || g.host != tcp.Addr().String() || g.origin != "http://"+g.host ||
-		g.udpHost != g.host || g.host != udp.LocalAddr().String() || !strings.HasPrefix(g.host, "127.0.0.1:") {
-		t.Fatal("mismatched launcher origin and listeners")
+	for _, network := range []string{"tcp", "udp"} {
+		t.Run(network, func(t *testing.T) {
+			web, media := listenGateway(t)
+			addr := web.Addr().String()
+			if network == "tcp" {
+				media.Close()
+				defer web.Close()
+			} else {
+				web.Close()
+				defer media.Close()
+			}
+			var g gateway
+			if tcp, udp, err := g.listen(addr, "", false); err == nil {
+				tcp.Close()
+				udp.Close()
+				t.Fatal("changed an explicit port")
+			}
+			tcp, udp, err := g.listen(addr, "", true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tcp.Close()
+			defer udp.Close()
+			if g.host == addr || g.host != tcp.Addr().String() || g.origin != "http://"+g.host ||
+				g.udpHost != g.host || g.host != udp.LocalAddr().String() || !strings.HasPrefix(g.host, "127.0.0.1:") {
+				t.Fatal("mismatched launcher origin and listeners")
+			}
+		})
 	}
 }
 

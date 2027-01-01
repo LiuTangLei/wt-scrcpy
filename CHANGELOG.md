@@ -10,6 +10,7 @@
 - 移动和抬手时附带最近 48 毫秒内最多 6 个真实触点。漏收时按顺序补齐，已经处理的触点不会重放。无需等下一帧，也不会拉长滑动距离。
 - 画面内的翻页和惯性滚动仍由安卓应用判断。如果浏览器只提供一个移动点，短划仍可能停在原页。
 - 安卓端的「回到主屏幕」现在会打开系统桌面，避免刚授权后又回到 Shizuku。
+- 电脑快捷启动时，如果默认端口被占用，会先取得可用的 UDP 端口，再绑定同端口的 TCP，减少 Windows 上的启动失败。手动指定的端口保持不变。
 
 **升级方法**　触控传输格式已更改。请同时更新中继和设备端。USB 用户使用压缩包内配套的程序与 JAR，手机直连用户更新 APK。刷新网页，或从 App 切换器划掉主屏幕网页 App 再打开。原地址、密钥和反代配置可继续使用。
 
@@ -19,6 +20,7 @@
 - Moves and lifts carry up to six real samples from the last 48 ms. The host fills missing positions in order, skipping duplicates. Input goes out immediately and the distance stays unchanged.
 - Android apps decide whether to turn a page or start a fling. A short gesture with only one movement sample may still settle on the original page.
 - The Android app’s **Return to home screen** button opens the launcher even when Shizuku was the previous app.
+- If the default desktop port is busy, the shortcut reserves a UDP port before binding TCP there. This avoids Windows startup failures when a TCP port is unavailable for UDP. Explicit ports stay fixed.
 
 **Upgrade the relay and device host together.** The touch packet format has changed. Use the USB executable with the JAR in the same download, or update the Android APK. Reload the page or quit and reopen the Home Screen app. Keep the existing address, keys and proxy settings.
 

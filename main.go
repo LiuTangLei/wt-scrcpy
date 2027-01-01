@@ -169,13 +169,34 @@ func run(ctx context.Context, c config) error {
 func (g *gateway) listen(address, media string, autoPort bool) (net.Listener, net.PacketConn, error) {
 	tcp, udp, err := listenPair(address, media)
 	if err != nil && autoPort {
-		tcp, udp, err = listenPair("127.0.0.1:0", "")
+		tcp, udp, err = listenLoopbackPair()
 		if err == nil {
 			g.host = tcp.Addr().String()
 			g.origin, g.udpHost = "http://"+g.host, g.host
 		}
 	}
 	return tcp, udp, err
+}
+
+// Windows may assign consecutive TCP ports from a range reserved for
+// UDP. Let the UDP stack choose, then claim TCP on the same loopback
+// address while holding the UDP socket. Only the desktop shortcut may
+// change ports. A configured endpoint always uses listenPair directly.
+func listenLoopbackPair() (net.Listener, net.PacketConn, error) {
+	for attempt := 0; ; attempt++ {
+		udp, err := net.ListenPacket("udp4", "127.0.0.1:0")
+		if err != nil {
+			return nil, nil, err
+		}
+		tcp, err := net.Listen("tcp4", udp.LocalAddr().String())
+		if err == nil {
+			return tcp, udp, nil
+		}
+		udp.Close()
+		if attempt == 7 {
+			return nil, nil, err
+		}
+	}
 }
 
 func listenPair(address, media string) (net.Listener, net.PacketConn, error) {
@@ -185,9 +206,6 @@ func listenPair(address, media string) (net.Listener, net.PacketConn, error) {
 	}
 	if media == "" {
 		media = address
-		if strings.HasSuffix(address, ":0") {
-			media = tcp.Addr().String()
-		}
 	}
 	udp, err := net.ListenPacket("udp", media)
 	if err != nil {

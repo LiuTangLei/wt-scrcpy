@@ -18,7 +18,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -151,24 +150,13 @@ func TestPrivateKeyFileAndServerPin(t *testing.T) {
 	}
 }
 
-// A port selected for TCP can already have a UDP owner. Keep both sockets
-// open so the gateway can use the same origin for HTTPS and WebTransport.
 func listenGateway(t *testing.T) (net.Listener, net.PacketConn) {
 	t.Helper()
-	for attempt := 0; ; attempt++ {
-		tcp, err := net.Listen("tcp4", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		udp, err := net.ListenPacket("udp4", tcp.Addr().String())
-		if err == nil {
-			return tcp, udp
-		}
-		tcp.Close()
-		if !errors.Is(err, syscall.EADDRINUSE) || attempt == 7 {
-			t.Fatal(err)
-		}
+	tcp, udp, err := listenLoopbackPair()
+	if err != nil {
+		t.Fatal(err)
 	}
+	return tcp, udp
 }
 
 // Use a process-local trust pool. No system roots, ADB devices or external
