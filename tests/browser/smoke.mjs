@@ -693,6 +693,12 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
   await showControls()
   await checkGutters()
   const longPress = async () => {
+    // A refresh can hide the handle without changing its layout box.
+    // Raw mouse input skips Playwright actionability checks, so wait for
+    // live frames and verify the handle itself before timing a hold.
+    await freshPicture()
+    await loc('#grip').waitFor({state:'visible'})
+    assert(!await loc('#edge').evaluate(el => el.inert))
     const grip = await loc('#grip').boundingBox()
     await page.mouse.move(grip.x + grip.width/2,grip.y + grip.height/2)
     await page.mouse.down()
