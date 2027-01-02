@@ -624,7 +624,7 @@ function connect({released, output, previous, offers, restored, began, restartin
   status(began === undefined ? '正在建立连接' : '正在尝试其他编码')
   $('deviceName').textContent = 'Android'
   $('codecBadge').textContent = '…'
-  for (const field of ['videoFormat', 'encoderKind', 'encoderName', 'decoderMode', 'fpsCap', 'pipeline', 'refreshRate', 'browserRtt', 'deviceRtt']) {
+  for (const field of ['videoFormat', 'encoderKind', 'encoderName', 'decoderMode', 'fpsCap', 'pipeline', 'refreshRate', 'updateGap', 'browserRtt', 'deviceRtt']) {
     $(field).textContent = '–'
   }
   $('stats').classList.remove('still')
@@ -721,7 +721,7 @@ function connect({released, output, previous, offers, restored, began, restartin
     captureLimit() {
       if ($('tuneDialog').open) showStreamSize()
     },
-    stats({fps, still, mbps, rtt, browserRTT, deviceRTT, received, decoded, updates}) {
+    stats({fps, still, mbps, rtt, browserRTT, deviceRTT, received, decoded, updates, updateP95Ms, updateMaxMs}) {
       // A later outage gets a new budget after 30 foreground heartbeats.
       if (retries && attempt.metrics.link.values.length >= 30) retries = 0
       if ($('infoDialog').open) {
@@ -730,8 +730,9 @@ function connect({released, output, previous, offers, restored, began, restartin
       }
       $('pipeline').textContent = [received, decoded, fps].join(' / ') + ' FPS'
       $('refreshRate').textContent = updates + ' FPS'
+      $('updateGap').textContent = updateP95Ms == null ? '–' : updateP95Ms + ' / ' + updateMaxMs + ' ms'
       $('stats').classList.toggle('still', still)
-      $('fpsValue').textContent = still ? t('画面静止') : fps + ' FPS'
+      $('fpsValue').textContent = still ? t('画面静止') : '≈' + updates + ' FPS'
       $('rate').textContent = mbps + ' Mbps'
       $('gatewayRtt').textContent = $('rtt').textContent = (rtt ?? '–') + ' ms'
       $('browserRtt').textContent = (browserRTT ?? '–') + ' ms'

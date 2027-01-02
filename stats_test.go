@@ -152,3 +152,18 @@ func TestSessionStatsCountTargetChanges(t *testing.T) {
 		t.Fatalf("changes=%d triggers=%s resizes=%d", r.changes, r.stats.changes(), r.stats.resizes)
 	}
 }
+
+func TestSessionStatsNear60(t *testing.T) {
+	var w pacingWindow
+	for _, p := range []pacingSample{{1000, 120, 60, 1, 32}, {4000, 60, 50, 8, 33}, {1000, 60, 500, -1, 50}} {
+		w.add(p)
+	}
+	if w.summary() != "" {
+		t.Fatal("invalid or unrelated windows included")
+	}
+	w.add(pacingSample{1000, 60, 52, 6, 49})
+	w.add(pacingSample{1000, 60, 60, 0, 17})
+	if got := w.summary(); got != " near60=2.00s,60.0/56.0fps over25ms=6 max_update_ms=49" {
+		t.Fatal(got)
+	}
+}

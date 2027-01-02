@@ -242,7 +242,7 @@ func runMirror(ctx context.Context, start mirrorStarter, s *wt.Session, stream *
 	}
 	defer m.close()
 	stream.SetWriteDeadline(time.Now().Add(3 * time.Second))
-	if err = json.NewEncoder(stream).Encode(map[string]any{"type": "ready", "name": m.name, "codec": m.encoder.Codec, "encoder": m.encoder.Name, "kind": m.encoder.Kind, "fps": m.fps, "alternatives": m.alternatives, "touchBytes": moveSize}); err != nil {
+	if err = json.NewEncoder(stream).Encode(map[string]any{"type": "ready", "name": m.name, "codec": m.encoder.Codec, "encoder": m.encoder.Name, "kind": m.encoder.Kind, "fps": m.fps, "sessionStats": m.sessionStats, "alternatives": m.alternatives, "touchBytes": moveSize}); err != nil {
 		s.CloseWithError(500, "stream")
 		return false
 	}
@@ -427,6 +427,9 @@ func serveMirror(parent context.Context, s *wt.Session, m *mirror, stream *wt.St
 	// misses its cadence, request one after a single bounded wait.
 	var syncDue <-chan time.Time
 	var syncGroup uint32
+	repairGroup := func() error {
+		return c.requestSync(clock.start.Add(time.Duration(clock.keyAt.Load()) * time.Microsecond))
+	}
 	requestKey := func(repair bool) error {
 		group := clock.group.Load()
 		if delay := clock.repairDelay(m.fps); repair && delay > 0 {
@@ -434,6 +437,9 @@ func serveMirror(parent context.Context, s *wt.Session, m *mirror, stream *wt.St
 				syncGroup, syncDue = group, time.After(delay)
 			}
 			return nil
+		}
+		if repair {
+			return repairGroup()
 		}
 		return c.handle(input{Type: "sync"})
 	}
@@ -463,7 +469,7 @@ func serveMirror(parent context.Context, s *wt.Session, m *mirror, stream *wt.St
 			syncDue = nil
 			if syncGroup == clock.group.Load() {
 				m.control.SetWriteDeadline(time.Now().Add(time.Second))
-				if err := c.handle(input{Type: "sync"}); err != nil {
+				if err := repairGroup(); err != nil {
 					return fmt.Errorf("request video sync: %w", err)
 				}
 			}
@@ -561,8 +567,13 @@ func serveMirror(parent context.Context, s *wt.Session, m *mirror, stream *wt.St
 		}
 		if e.Type == "ping" {
 			now := time.Since(clock.start)
-			if s := rates.stats; s != nil && s.firstProbe == 0 {
-				s.firstProbe = now
+			if s := rates.stats; s != nil {
+				if s.firstProbe == 0 {
+					s.firstProbe = now
+				}
+				if !e.Hidden && e.Pacing != nil {
+					s.pacing.add(*e.Pacing)
+				}
 			}
 			if !e.Hidden && len(c.fingers) == 0 && rates.recoverStill(now, clock, e.StillUS) {
 				m.control.SetWriteDeadline(time.Now().Add(time.Second))

@@ -21,7 +21,7 @@ func TestFeedbackWire(t *testing.T) {
 		0, 0, 0, 0, 0, 16, 0, 6,
 	}
 	want := feedback{
-		delivery: delivery{Mark: 65543, Bytes: 3<<32 + 2, Received: 125, Drawn: 122, HeldMS: 258, RTT: 56, KeyBps: 1 << 20},
+		delivery: delivery{Mark: 65543, Bytes: 3<<32 + 2, Received: 125, Drawn: 122, HeldMS: 258, RTT: 56, TransferBps: 1 << 20},
 		contact:  12, sequence: 9, untilUS: 1<<20 + 6,
 	}
 	if len(packet) != feedbackSize || readFeedback(packet) != want {
@@ -243,7 +243,7 @@ func TestDragRequiresHeadroomAboveInitialBudget(t *testing.T) {
 	if changed, _ := s.step(r, 20*time.Millisecond, 15, true); changed {
 		t.Fatal("speculative probe during fling")
 	}
-	s.report.KeyBps = 20_000_000
+	s.report.TransferBps = 20_000_000
 	if changed, resize := s.step(r, 20*time.Millisecond, 15, true); !changed || resize || r.target.bitrate != 12_000_000 {
 		t.Fatalf("measured bandwidth did not improve the picture: %+v", r.target)
 	}
@@ -456,7 +456,7 @@ func TestFirstRecoveryBetweenSwipeBursts(t *testing.T) {
 	r := newRateControl(profiles["balanced"], 120)
 	r.target = profile{640, 1_000_000}
 	r.stable, r.changed, r.lastCut, r.resized = time.Second, time.Second, time.Second, time.Second
-	r.keyRate, r.keyRateAt = 14_000_000, 1800*time.Millisecond
+	r.transferRate, r.transferRateAt = 14_000_000, 1800*time.Millisecond
 	if got := r.increase(2500*time.Millisecond, 0, true, false); got != 2_000_000 {
 		t.Fatalf("missed a recent transfer during a short pause: %d", got)
 	}
@@ -545,7 +545,7 @@ func TestUltraCombinesRecoveryDuringABandwidthClimb(t *testing.T) {
 	var s motionSample
 	s.now = 8 * time.Second
 	s.clock.longEdge.Store(1024)
-	s.report.KeyBps = 8_000_000
+	s.report.TransferBps = 8_000_000
 	s.step(r, 20*time.Millisecond, 15, true)
 	r.resized, r.stable = time.Second, 4*time.Second
 	r.probeFrom, r.changed = 1_150_000, s.now-probeInterval
@@ -573,7 +573,7 @@ func TestUltraRestoresTheDeliveredDisplayAfterADeepCut(t *testing.T) {
 	s.now = 8 * time.Second
 	s.clock.audio = true
 	s.clock.longEdge.Store(640)
-	s.report.KeyBps = 12_000_000
+	s.report.TransferBps = 12_000_000
 	s.step(r, 20*time.Millisecond, 15, false)
 	r.resized, r.stable, r.changed = time.Second, 4*time.Second, 7*time.Second
 	for _, rate := range []int{3_600_000, 7_200_000} {
@@ -586,7 +586,7 @@ func TestUltraRestoresTheDeliveredDisplayAfterADeepCut(t *testing.T) {
 			}
 		}
 	}
-	s.report.KeyBps = 24_000_000
+	s.report.TransferBps = 24_000_000
 	r.scrollUntil = s.now + 500*time.Millisecond
 	if changed, _ := s.step(r, 20*time.Millisecond, 15, true); changed {
 		t.Fatal("extra probe delayed the ready surface")
@@ -601,7 +601,7 @@ func TestUltraRecoveryNeedsCurrentCapacity(t *testing.T) {
 	r.target = profile{800, 1_400_000}
 	r.limit.size = 2400
 	r.stable, r.resized, r.lastCut = time.Second, time.Second, time.Second
-	r.keyRate, r.keyRateAt = 14_000_000, 1800*time.Millisecond
+	r.transferRate, r.transferRateAt = 14_000_000, 1800*time.Millisecond
 	now := 2 * time.Second
 	if got := r.increase(now, 0, true, false); got != 4_500_000 {
 		t.Fatalf("probe must stop at the native budget, got %d", got)
@@ -615,7 +615,7 @@ func TestUltraRecoveryNeedsCurrentCapacity(t *testing.T) {
 		t.Fatal("accelerated an encoder retry")
 	}
 	r.target = profile{2400, 4_620_000}
-	r.changed, r.keyRate = time.Second, 5_735_000
+	r.changed, r.transferRate = time.Second, 5_735_000
 	if got := r.increase(3*time.Second, 0, true, false); got != r.target.bitrate {
 		t.Fatalf("blind probe near a measured bottleneck, got %d", got)
 	}
@@ -631,7 +631,7 @@ func TestUltraCoalescesAnIdleStepDuringRecovery(t *testing.T) {
 	s.clock.repeatBytes.Store(720)
 	s.step(r, 20*time.Millisecond, 15, true)
 	r.resized, r.stable, r.changed = time.Second, 4*time.Second, 7*time.Second
-	r.keyRateAt, r.keyRate = s.now, 8_596_000
+	r.transferRateAt, r.transferRate = s.now, 8_596_000
 	for range 3 {
 		if changed, _ := s.step(r, 20*time.Millisecond, 15, true); changed {
 			t.Fatal("restarted capture on a repeat during a bandwidth climb")
@@ -649,7 +649,7 @@ func TestUltraKeepsPartialRecoveryWhenRateIsLimited(t *testing.T) {
 	var s motionSample
 	s.now = 8 * time.Second
 	s.clock.longEdge.Store(1024)
-	s.report.KeyBps = 2_000_000
+	s.report.TransferBps = 2_000_000
 	s.step(r, 20*time.Millisecond, 15, true)
 	r.resized, r.stable, r.changed = time.Second, 4*time.Second, s.now-probeInterval
 	if _, resize := s.step(r, 20*time.Millisecond, 15, true); !resize || r.target != (profile{1600, 2_300_000}) {
@@ -741,7 +741,7 @@ func TestRateControlRejectsInvalidReportsAndIgnoresStillFrames(t *testing.T) {
 	r := newRateControl(profiles["detail"], 60)
 	var s motionSample
 	s.step(r, 15*time.Millisecond, 15, true)
-	for _, bad := range []delivery{{Mark: 1 << 55}, {Mark: 248000, Bytes: 1 << 58}, {Mark: 248000, KeyBps: 1 << 28}, {Mark: 248000, Drawn: 500, Received: 50}} {
+	for _, bad := range []delivery{{Mark: 1 << 55}, {Mark: 248000, Bytes: 1 << 58}, {Mark: 248000, TransferBps: 1 << 28}, {Mark: 248000, Drawn: 500, Received: 50}} {
 		if changed, _ := r.observe(time.Second, &s.clock, bad, true); changed || r.previous != s.report {
 			t.Fatal("invalid client sample changed state")
 		}
@@ -1028,9 +1028,9 @@ func TestFirstRateProbeAfterSharpCut(t *testing.T) {
 	if !r.early(s.now, &videoClock{audio: true}) || r.target.bitrate != 600_000 {
 		t.Fatal("missing initial cut")
 	}
-	// Three short key transfers suggest a 1.3 Mbps video budget on a
+	// Three payload windows suggest a 1.3 Mbps video budget on a
 	// constrained link. Keep some headroom until sustained delivery.
-	s.report.KeyBps = 2_000_000
+	s.report.TransferBps = 2_000_000
 	for range 5 {
 		s.step(r, 15*time.Millisecond, 15, false)
 	}
@@ -1039,7 +1039,7 @@ func TestFirstRateProbeAfterSharpCut(t *testing.T) {
 	}
 }
 
-func TestKeyTransferRecoveryWithAudio(t *testing.T) {
+func TestPayloadTransferRecoveryWithAudio(t *testing.T) {
 	r := newRateControl(profiles["balanced"], 120)
 	var s motionSample
 	s.clock.audio = true
@@ -1049,7 +1049,7 @@ func TestKeyTransferRecoveryWithAudio(t *testing.T) {
 	if !r.early(s.now, &videoClock{audio: true}) || r.target.bitrate != 600_000 {
 		t.Fatalf("missing room for audio: %+v", r.target)
 	}
-	s.report.KeyBps = 12_000_000
+	s.report.TransferBps = 12_000_000
 	for range 4 {
 		if changed, _ := s.step(r, 15*time.Millisecond, 15, false); changed {
 			t.Fatal("increased before a full second of healthy feedback")
@@ -1058,7 +1058,7 @@ func TestKeyTransferRecoveryWithAudio(t *testing.T) {
 	if changed, resize := s.step(r, 15*time.Millisecond, 15, false); !changed || resize || r.target.bitrate != 1_200_000 {
 		t.Fatalf("expected one capped probe: %+v", r.target)
 	}
-	s.report.KeyBps = 3_000_000
+	s.report.TransferBps = 3_000_000
 	for range 4 {
 		s.step(r, 15*time.Millisecond, 15, false)
 	}
@@ -1071,14 +1071,14 @@ func TestKeyTransferRecoveryWithAudio(t *testing.T) {
 		}
 	}
 	// An older successful transfer must not undo a new loss.
-	s.report.KeyBps = 14_000_000
+	s.report.TransferBps = 14_000_000
 	s.clock.recordWindow(1_000_000)
 	if changed, resize := s.step(r, 15*time.Millisecond, 15, false); !changed || resize || r.target.bitrate != 600_000 {
 		t.Fatalf("loss did not win: %+v", r.target)
 	}
 	for range 6 {
 		if changed, _ := s.step(r, 15*time.Millisecond, 15, false); changed {
-			t.Fatal("a few quick keys undid a window contraction")
+			t.Fatal("a few quick transfers undid a window contraction")
 		}
 	}
 	for range 8 {
@@ -1468,6 +1468,46 @@ func TestCapturePressureSkipsTiersAfterRelease(t *testing.T) {
 	}
 }
 
+func TestUltraRecoversOneMildCaptureCutAfterNetworkReduction(t *testing.T) {
+	r := newRateControl(profiles["detail"], 60)
+	r.limit.size = 2400
+	r.target = profile{1024, r.limit.bitrate}
+	r.resized = time.Second
+	s := motionSample{now: 2 * time.Second}
+	pressure := func() time.Duration {
+		t.Helper()
+		s.clock.longEdge.Store(uint32(r.target.size))
+		s.clock.captureUS.Store(90_000)
+		for range 9 {
+			if _, resize := s.step(r, 20*time.Millisecond, 15, true); resize {
+				return r.tryLarger - s.now
+			}
+		}
+		t.Fatal("no response to capture backlog")
+		return 0
+	}
+	if wait := pressure(); wait != 5*time.Second || r.target.size != 800 {
+		t.Fatalf("first mild cut: %v at %d", wait, r.target.size)
+	}
+	s.clock.longEdge.Store(800)
+	s.clock.captureUS.Store(45_000)
+	for s.now <= r.tryLarger {
+		if _, resize := s.step(r, 20*time.Millisecond, 15, true); resize {
+			t.Fatal("retried while capture was still delayed")
+		}
+	}
+	s.clock.captureUS.Store(8000)
+	if _, resize := s.step(r, 20*time.Millisecond, 15, false); resize {
+		t.Fatal("retried during a gesture")
+	}
+	if _, resize := s.step(r, 20*time.Millisecond, 15, true); !resize || r.target.size != 1024 {
+		t.Fatalf("wanted a single step up, got %+v", r.target)
+	}
+	if wait := pressure(); wait != 45*time.Second {
+		t.Fatalf("repeated overload needs a longer cooldown, got %v", wait)
+	}
+}
+
 func TestSevereCapturePressureSkipsOneMoreReset(t *testing.T) {
 	for _, tc := range []struct {
 		fps, frames, delayMS, edge int
@@ -1614,6 +1654,36 @@ func TestStallDuringProbeRollback(t *testing.T) {
 	}
 	if r.target.bitrate > 1_000_000 || !s.clock.flush.Load() || r.target.size != r.limit.size {
 		t.Fatalf("cooldown hid a stalled link: %+v", r.target)
+	}
+}
+
+func TestFreezeDuringProbeRollback(t *testing.T) {
+	r := newRateControl(profiles["detail"], 120)
+	r.target.bitrate = 24_000_000
+	var s motionSample
+	s.step(r, 15*time.Millisecond, 15, false)
+	r.probeFrom, r.probeLimit, r.changed = 22_000_000, 24_000_000, s.now
+	if !r.early(s.now, &s.clock) || r.flushed {
+		t.Fatal("expected a rate-only rollback")
+	}
+	// No frame completes after the rollback. A stationary picture
+	// alone must not break prediction.
+	for i := 1; i <= 4; i++ {
+		s.now += 50 * time.Millisecond
+		s.report.HeldMS += 50
+		s.report.TransferBps = 2_500_000
+		s.clock.audio = true
+		if i > 1 {
+			s.clock.latest.Store(s.now.Microseconds())
+			s.clock.frames.Add(6)
+		}
+		r.observe(s.now, &s.clock, s.report, false)
+		if i < 4 && s.clock.flush.Load() {
+			t.Fatal("cut before two consecutive delayed reports")
+		}
+	}
+	if r.target.bitrate != 1_700_000 || !s.clock.flush.Load() || r.target.size != r.limit.size {
+		t.Fatalf("stuck on a pre-rollback picture: %+v", r.target)
 	}
 }
 
@@ -1779,11 +1849,11 @@ func TestLossReportsFromOneFlight(t *testing.T) {
 
 func TestMotionDemandNeedsDeliveryPressure(t *testing.T) {
 	for _, tc := range []struct {
-		preset string
-		delta  uint64
-		lag    int64
-		keyBps int
-		want   int
+		preset      string
+		delta       uint64
+		lag         int64
+		transferBps int
+		want        int
 	}{
 		{"detail", 90000, 15, 14_000_000, 4_200_000},
 		{"detail", 90000, 0, 14_000_000, 6_000_000},
@@ -1799,7 +1869,7 @@ func TestMotionDemandNeedsDeliveryPressure(t *testing.T) {
 			src.frames.Add(6)
 			d := delivery{Mark: now.Microseconds() - 20_000, Received: 6 * (1 + i), Drawn: 6 * (1 + i), RTT: 20}
 			if i == 0 {
-				d.KeyBps = tc.keyBps
+				d.TransferBps = tc.transferBps
 			} else {
 				d.Mark -= tc.lag * 1000
 				src.deltaBytes.Add(tc.delta)
@@ -1832,10 +1902,10 @@ func TestPressureAtNativeKeyKeepsPrediction(t *testing.T) {
 
 func TestLargeRepeatBeforeSwipe(t *testing.T) {
 	for _, tc := range []struct {
-		bytes  uint32
-		keyBps int
-		held   bool
-		want   int
+		bytes       uint32
+		transferBps int
+		held        bool
+		want        int
 	}{
 		{14000, 0, false, 3_000_000},
 		{14000, 16_000_000, false, 4_000_000},
@@ -1850,7 +1920,7 @@ func TestLargeRepeatBeforeSwipe(t *testing.T) {
 		s.clock.repeatBytes.Store(tc.bytes)
 		s.clock.latest.Store(900_000)
 		s.clock.frames.Add(1)
-		d := delivery{Mark: 900_000, Received: 16, Drawn: 16, Bytes: 110000, RTT: 20, KeyBps: tc.keyBps}
+		d := delivery{Mark: 900_000, Received: 16, Drawn: 16, Bytes: 110000, RTT: 20, TransferBps: tc.transferBps}
 		_, resize := r.observe(920*time.Millisecond, &s.clock, d, !tc.held)
 		if resize || r.target.bitrate != tc.want || s.clock.flush.Load() || tc.want < initialVideoRate && r.lastAdjustment != "still" {
 			t.Fatalf("%+v got %+v", tc, r.target)
@@ -1866,7 +1936,7 @@ func TestUltraCanRecoverDuringLowFrameRateMotion(t *testing.T) {
 		now := time.Duration(ms) * time.Millisecond
 		src.latest.Store(now.Microseconds() - 18_000)
 		frames := src.frames.Add(1)
-		r.observe(now, &src, delivery{Mark: src.latest.Load(), RTT: 18, Received: int64(frames), Drawn: int64(frames), KeyBps: 18_000_000}, true)
+		r.observe(now, &src, delivery{Mark: src.latest.Load(), RTT: 18, Received: int64(frames), Drawn: int64(frames), TransferBps: 18_000_000}, true)
 	}
 	for ms := 100; ms <= 3000; ms += 100 {
 		step(ms)
@@ -1886,7 +1956,7 @@ func TestUltraCanRecoverDuringLowFrameRateMotion(t *testing.T) {
 func TestUltraRepeatHeadroom(t *testing.T) {
 	r := newRateControl(profiles["detail"], 120)
 	r.target.bitrate = 10_000_000
-	r.keyRate = 16_000_000
+	r.transferRate = 16_000_000
 	// 8000 bytes takes exactly 4 ms. At 10 Mbps one 120 Hz frame
 	// fits 10416 whole bytes. Only large repeats cut below startup.
 	for _, tc := range []struct {
@@ -1903,7 +1973,7 @@ func TestUltraRepeatHeadroom(t *testing.T) {
 			t.Fatalf("%d byte repeats: got %d, want %d", tc.bytes, got, tc.want)
 		}
 	}
-	r.keyRate = 15_000_000
+	r.transferRate = 15_000_000
 	if r.afterRepeats(time.Second, 10000) != r.target.bitrate {
 		t.Fatal("a normal repeat should retain the boost with 50% headroom")
 	}
@@ -1911,11 +1981,11 @@ func TestUltraRepeatHeadroom(t *testing.T) {
 	if r.afterRepeats(time.Second, 10000) != initialVideoRate {
 		t.Fatal("low cadence allowed a double frame budget")
 	}
-	r.fps, r.keyRate = 120, 14_999_999
+	r.fps, r.transferRate = 120, 14_999_999
 	if r.afterRepeats(time.Second, 10000) != initialVideoRate {
 		t.Fatal("compressed path kept a boost without enough headroom")
 	}
-	r.keyRate = 0
+	r.transferRate = 0
 	if r.afterRepeats(time.Second, 10000) != r.target.bitrate {
 		t.Fatal("ordinary repeats without a path estimate should leave a boost intact")
 	}

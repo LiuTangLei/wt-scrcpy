@@ -110,6 +110,12 @@ class Link {
         if (!value && this.streaming) this.audioEndedAt = performance.now()
         else this.post({op:'sound', value})
       },
+      watchRefresh: () => { if (!this.hidden) this.post({op:'watchRefresh'}) },
+      updated: now => {
+        this.cadence.update(now)
+        if (this.run && now >= this.run.start) this.run.cadence.update(now)
+      },
+      interactive: now => this.hidden || this.contacts.size > 0 || now - this.lastActivity < 300,
       audioReport: stats => this.run?.audioReport(performance.now(), stats),
       arrived: (stamp, now) => {
         this.run?.arrive(stamp, now)
@@ -157,6 +163,7 @@ class Link {
       if (this.closed) return
       if (data.op === 'activity' || data.op === 'visibility' || data.op === 'input') this.lastActivity = performance.now()
       if (data.op === 'close') this.close(data.graceful)
+      if (data.op === 'refresh' && !this.hidden) this.player.refresh(data.ticks)
       if (data.op === 'sound') this.player.audio?.setPaused(data.paused)
       if (data.op === 'measure') {
         this.stopRun()
@@ -171,6 +178,8 @@ class Link {
         }
       }
       if (data.op === 'visibility') {
+        this.player.flush()
+        this.player.resetRefresh()
         this.hidden = data.hidden
         this.focus = data.focus
         if (data.hidden) {
@@ -194,6 +203,7 @@ class Link {
         if (message.type !== 'quality') message.untilUs = this.deadline(data.at - performance.timeOrigin)
       }
       this.send(message)
+      this.player.flush()
       if (this.armed && (message.type === 'down' || message.type === 'scroll')) this.startRun()
     }
   }
@@ -340,6 +350,7 @@ class Link {
         }
         if (msg.type === 'ready' && this.startup.deviceReadyMs == null) {
           if (msg.touchBytes !== moveSize) return this.fail(failures[426])
+          this.reportCadence = msg.sessionStats
           this.alternatives = msg.alternatives
           this.startup.deviceReadyMs = this.startup.preparedMs + Math.round(performance.now() - this.began)
           this.post({op:'device', value:msg})
@@ -530,7 +541,7 @@ class Link {
       view.setBigUint64(24, BigInt(p.frames))
       view.setUint16(32, Math.round(now - p.arrival))
       view.setUint16(34, this.rtt || 0)
-      view.setUint32(36, p.keys.rate(now) || 0)
+      view.setUint32(36, p.transfers.rate(now))
     }
     view.setUint32(44, ++this.sequence)
     if (id) {
@@ -578,8 +589,17 @@ class Link {
       // Only a drawn frame can confirm reading. A tap on the controls,
       // a hardware key or an Android gesture postpones surface changes.
       const reading = stats.still && !this.hidden && !this.contacts.size && now - this.lastActivity >= 2500
-      this.send({type:'ping', id:Math.floor(now) >>> 0, hidden:this.hidden, stillUs:reading ? p.drawnAt : undefined})
-      if (!this.hidden && time >= (this.since || 0)) this.cadence.sample(stats, this.limits, dt)
+      let pacing
+      if (!this.hidden && time >= (this.since || 0)) {
+        const point = this.cadence.sample(stats, this.limits, dt)
+        stats.updateP95Ms = point.updateP95Ms
+        stats.updateMaxMs = point.updateMaxMs
+        if (this.reportCadence && point.updated && point.drawn >= 50 && point.drawn <= 70) {
+          const {durationMs, drawn, updated, over25Ms, updateMaxMs} = point
+          pacing = {durationMs, drawn, updated, over25Ms, updateMaxMs}
+        }
+      }
+      this.send({type:'ping', id:Math.floor(now) >>> 0, hidden:this.hidden, stillUs:reading ? p.drawnAt : undefined, pacing})
       this.post({op:'stats', value:stats, audioSignal:p.audio?.signal(now), metrics:{
         link:this.history.snapshot(), limits:this.limits, cadence:this.cadence.points,
         received:p.received, decoded:p.decoded, frames:p.frames, repairs:this.guard.repairs,

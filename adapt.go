@@ -6,13 +6,13 @@ import "time"
 // the time it held that sample. No wall-clock sync or knowledge of the network
 // topology is required. These are observations, never encoder commands.
 type delivery struct {
-	Mark     int64
-	HeldMS   int
-	Bytes    int64
-	Received int64
-	Drawn    int64
-	RTT      int
-	KeyBps   int
+	Mark        int64
+	HeldMS      int
+	Bytes       int64
+	Received    int64
+	Drawn       int64
+	RTT         int
+	TransferBps int
 }
 
 // Delivery samples can skip or overtake one another. Send cumulative
@@ -31,7 +31,7 @@ func readFeedback(data []byte) feedback {
 			Mark: int64(be.Uint64(data)), Bytes: int64(be.Uint64(data[8:])),
 			Received: int64(be.Uint64(data[16:])), Drawn: int64(be.Uint64(data[24:])),
 			HeldMS: int(be.Uint16(data[32:])), RTT: int(be.Uint16(data[34:])),
-			KeyBps: int(be.Uint32(data[36:])),
+			TransferBps: int(be.Uint32(data[36:])),
 		},
 		contact: be.Uint32(data[40:]), sequence: be.Uint32(data[44:]),
 		untilUS: int64(be.Uint64(data[48:])),
@@ -54,8 +54,8 @@ type rateControl struct {
 	deltaBytes      uint64
 	surgeSince      time.Duration
 	overBudgetAt    time.Duration
-	keyRate         int
-	keyRateAt       time.Duration
+	transferRate    int
+	transferRateAt  time.Duration
 	congestionMark  int64
 	congestionSince time.Duration
 	congestionBytes int64
@@ -355,8 +355,8 @@ func (r *rateControl) directRecovery() bool {
 		}
 		growth = 4
 	}
-	return r.limit.size <= growth*r.target.size && r.keyRateAt > max(r.lastCut, r.resized) &&
-		r.keyRate >= r.limit.initial().bitrate*3/2
+	return r.limit.size <= growth*r.target.size && r.transferRateAt > max(r.lastCut, r.resized) &&
+		r.transferRate >= r.limit.initial().bitrate*3/2
 }
 
 // Scale the Ultra budget from 6 Mbps at 3200 to 4.5 Mbps at 2400.
@@ -416,10 +416,10 @@ func (r *rateControl) recoverStill(now time.Duration, src *videoClock, drawn int
 	return true
 }
 
-// A key frame crosses both hops. Three recent transfers with room
+// Video payloads cross both hops. Three recent samples with room
 // to spare can accelerate recovery without sending a test burst. Probe
 // cautiously near that estimate, and never raise the user's FPS limit.
-func (r *rateControl) increase(now time.Duration, keyBps int, audio, hold bool) int {
+func (r *rateControl) increase(now time.Duration, transferBps int, audio, hold bool) int {
 	rate := r.target.bitrate
 	if rate >= r.limit.bitrate || r.stable == 0 || now-r.changed < probeInterval {
 		return rate
@@ -430,32 +430,32 @@ func (r *rateControl) increase(now time.Duration, keyBps int, audio, hold bool) 
 	// After a pause, a recent estimate can still warn against an
 	// unmeasured increase. Only use it for a fast climb during the
 	// first second and below the initial budget.
-	fresh := keyBps > 0
-	if !fresh && r.keyRateAt > r.lastCut && now-r.keyRateAt < 3*time.Second {
-		keyBps = r.keyRate
-		fresh = rate < r.limit.initial().bitrate && now-r.keyRateAt < time.Second
+	fresh := transferBps > 0
+	if !fresh && r.transferRateAt > r.lastCut && now-r.transferRateAt < 3*time.Second {
+		transferBps = r.transferRate
+		fresh = rate < r.limit.initial().bitrate && now-r.transferRateAt < time.Second
 	}
-	estimate := keyBps * 8 / 10
+	estimate := transferBps * 8 / 10
 	if r.ultra() && estimate > initialVideoRate {
-		estimate = max(initialVideoRate, keyBps*2/3)
+		estimate = max(initialVideoRate, transferBps*2/3)
 	}
 	if audio {
 		estimate -= audioReserve
 	}
-	// Three small keys can overstate the sustained rate immediately
+	// Short bursts can overstate the sustained rate immediately
 	// after a cut. Spend half the measured headroom during cooldown.
 	// A fully recovered path can still support a twofold step.
 	if now < r.resumeProbing && estimate > rate {
 		estimate = rate + (estimate-rate)/2
 	}
 	if fresh && (r.lastWindow == 0 || now-r.lastWindow >= 3*time.Second) && now-r.stable >= time.Second && estimate*4 >= rate*5 {
-		// When three fresh keys can already carry the original display,
+		// When recent transfers can already carry the original display,
 		// allow a larger step up to its budget. Test the rate in place
 		// before replacing the surface. Never accelerate a failed probe.
 		step := 2 * rate
 		if r.ultra() && r.target.size < r.limit.size && r.tryLarger == 0 &&
-			now >= r.resumeProbing && r.keyRateAt > max(r.lastCut, r.resized) {
-			if native := r.nativeRate(); estimate >= native && keyBps >= native*3/2 {
+			now >= r.resumeProbing && r.transferRateAt > max(r.lastCut, r.resized) {
+			if native := r.nativeRate(); estimate >= native && transferBps >= native*3/2 {
 				step = max(step, min(4*rate, native))
 			}
 		}
@@ -465,12 +465,12 @@ func (r *rateControl) increase(now time.Duration, keyBps int, audio, hold bool) 
 	}
 	// Beyond the startup budget, respect a current measurement. Smaller
 	// pictures and a reduced budget can still retry after four seconds.
-	if hold || now-r.stable < 2*time.Second || keyBps > 0 && estimate <= rate && (boost || now-r.changed < 4*time.Second) {
+	if hold || now-r.stable < 2*time.Second || transferBps > 0 && estimate <= rate && (boost || now-r.changed < 4*time.Second) {
 		return rate
 	}
 	r.probeFrom = rate
 	step := max(90000, rate/4)
-	if keyBps > 0 {
+	if transferBps > 0 {
 		r.probeLimit = rate
 	}
 	if r.probeLimit > 0 {
@@ -486,16 +486,16 @@ func (r *rateControl) increase(now time.Duration, keyBps int, audio, hold bool) 
 // Use bytes at the encoder exit. Delivered bytes alone can hide excess
 // demand precisely when packets start to queue. Exclude keys so one large
 // picture cannot qualify, and expire estimates from before a pause.
-func (r *rateControl) surge(now, dt time.Duration, bytes, produced uint64, keyBps int) bool {
-	if keyBps > 0 {
-		r.keyRate, r.keyRateAt = keyBps, now
-	} else if now-r.keyRateAt > 3*time.Second {
-		r.keyRate = 0
+func (r *rateControl) surge(now, dt time.Duration, bytes, produced uint64, transferBps int) bool {
+	if transferBps > 0 {
+		r.transferRate, r.transferRateAt = transferBps, now
+	} else if now-r.transferRateAt > 3*time.Second {
+		r.transferRate = 0
 	}
 	rate := r.target.bitrate
 	bps := float64(bytes) * 8 / dt.Seconds()
 	if !r.ultra() || dt > 125*time.Millisecond || produced < 3 || bps <= float64(rate)*1.25 ||
-		rate >= initialVideoRate/2 && bps < float64(r.keyRate)*0.7 {
+		rate >= initialVideoRate/2 && bps < float64(r.transferRate)*0.7 {
 		r.surgeSince = 0
 		return false
 	}
@@ -511,26 +511,26 @@ func (r *rateControl) surge(now, dt time.Duration, bytes, produced uint64, keyBp
 func (r *rateControl) afterRepeats(now time.Duration, repeatBytes uint32) int {
 	rate := r.target.bitrate
 	if repeatBytes == 0 || !r.ultra() || rate < initialVideoRate ||
-		now-r.changed < 500*time.Millisecond || r.keyRate >= r.limit.bitrate {
+		now-r.changed < 500*time.Millisecond || r.transferRate >= r.limit.bitrate {
 		return rate
 	}
 	// Skip repeats that take at most 4 ms at the measured rate.
 	bits := int64(repeatBytes) * 8
-	if bits*250 <= int64(r.keyRate) {
+	if bits*250 <= int64(r.transferRate) {
 		return rate
 	}
 	// At 120 FPS even an ordinary frame can take over 4 ms to
 	// transfer. Keep its budget when the path has at least 50%
 	// headroom. At 60 FPS the same test would admit twice the burst.
-	if r.fps == 120 && r.keyRate >= rate*3/2 && bits*int64(r.fps) <= int64(rate) {
+	if r.fps == 120 && r.transferRate >= rate*3/2 && bits*int64(r.fps) <= int64(rate) {
 		return rate
 	}
 	// Above 1.5 nominal frame budgets, reserve more headroom. The
 	// cap is one quarter of measured capacity, bounded to 3–6 Mbps.
 	if bits*int64(r.fps)*2 > int64(rate)*3 {
-		return min(initialVideoRate, rate*7/10, max(initialVideoRate/2, r.keyRate/4))
+		return min(initialVideoRate, rate*7/10, max(initialVideoRate/2, r.transferRate/4))
 	}
-	if r.keyRate > 0 {
+	if r.transferRate > 0 {
 		return initialVideoRate
 	}
 	return rate
@@ -544,7 +544,7 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 	latest := src.latest.Load()
 	if dt < 30*time.Millisecond || d.Mark <= 0 || d.Mark > latest ||
 		d.HeldMS < 0 || d.HeldMS > 2000 || d.RTT < 0 || d.RTT > 10000 ||
-		d.KeyBps < 0 || d.KeyBps > maxWindowRate ||
+		d.TransferBps < 0 || d.TransferBps > maxWindowRate ||
 		d.Bytes < 0 || d.Bytes > 1<<50 || d.Received < 0 || d.Received > 1<<44 ||
 		d.Drawn < 0 || d.Drawn > d.Received || d.Mark < r.previous.Mark ||
 		d.Received < r.previous.Received || d.Drawn < r.previous.Drawn || d.Bytes < r.previous.Bytes {
@@ -569,10 +569,16 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 		// ongoing losses prevent a stream at that rate.
 		r.lastWindow = now
 	}
+	// After 100 ms without a completed frame the field describes
+	// partial delivery. Never promote a rate using a stalled frame.
+	partialBps := 0
+	if d.HeldMS >= 100 {
+		partialBps, d.TransferBps = d.TransferBps, 0
+	}
 	total := src.deltaBytes.Load()
 	delta := total - r.deltaBytes
 	r.deltaBytes = total
-	surging := r.surge(now, dt, delta, produced, d.KeyBps)
+	surging := r.surge(now, dt, delta, produced, d.TransferBps)
 	prev := r.previous
 	r.previous, r.captured, r.drops, r.checked = d, frames, drops, now
 	age := now - time.Duration(d.Mark)*time.Microsecond
@@ -714,7 +720,13 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 	advance := time.Duration(max(0, d.Mark-r.congestionMark)) * time.Microsecond
 	// A small rollback delays the next increase, but cannot suppress
 	// evidence that the previous rate also exceeds current capacity.
-	fastDrop := r.slow >= 2 && !r.flushed &&
+	// A complete freeze after a small path rollback has no fresh
+	// transfer sample. Act on the held picture and the advancing
+	// source together, before a decoder probe asks for a full-rate key.
+	blocked := (r.lastAdjustment == "path" || partialBps > 0 && partialBps*2 < next.bitrate) &&
+		!r.flushed && r.slow >= 2 && received == 0 &&
+		d.HeldMS >= 100 && behind >= 130*time.Millisecond && now-r.changed >= 100*time.Millisecond
+	fastDrop := blocked || r.slow >= 2 && !r.flushed &&
 		extra >= 55*time.Millisecond && behind > 70*time.Millisecond && advance < 2*behind && advance*3 < span*2
 	severe = severe || fastDrop
 	urgent := severe && !r.flushed && (r.slow >= 3 || fastDrop)
@@ -742,7 +754,7 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 	// can also wait for its scheduled key. Allow two more 50 ms reports
 	// in either case before restarting capture.
 	waitingForKey := r.flushed && (now < r.scrollUntil || src.flush.Load()) && d.HeldMS < 300
-	oldQueue := (!stalled || waitingForKey) && r.lastCut != 0 &&
+	oldQueue := !blocked && (!stalled || waitingForKey) && r.lastCut != 0 &&
 		now-r.lastCut < 550*time.Millisecond && d.Mark <= r.lastCut.Microseconds()
 	canCut := !settling && (!hold || cooling && now-r.changed >= time.Second)
 	// A loss can reduce the QUIC flight window before RTT rises.
@@ -811,10 +823,19 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 			}
 		}
 		if fastDrop {
-			// Leave headroom for audio and packet overhead. Never reduce
-			// by more than a factor of four on one decision.
+			// Use a fourfold cut at most when only the media timeline
+			// is available. A blocked payload can give a tighter bound.
 			measured := int(float64(next.bitrate) * 0.80 * float64(advance) / float64(advance+behind))
 			rate = min(rate, max(next.bitrate/4, measured))
+		}
+		if blocked && partialBps > 0 {
+			// A key can be several times bigger than the new path's
+			// entire flight window. Budget its replacement on this path.
+			partialBudget := partialBps * 4 / 5
+			if src.audio {
+				partialBudget -= audioReserve
+			}
+			rate = min(rate, max(next.bitrate/16, partialBudget))
 		}
 		next.bitrate = max(minVideoRate, rate/10000*10000)
 		// A new intra frame of the same still picture can be much
@@ -860,7 +881,15 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 			resizeReason = "capture"
 			next.size = r.captureSize(active, captureRate, queueUS)
 			if next.size < active {
-				r.tryLarger = now + 45*time.Second
+				// A network cut already cost Ultra some detail. If capture
+				// still delivered nearly every frame, allow one earlier
+				// step back up. A second overload keeps the full cooldown.
+				wait := 45 * time.Second
+				if r.ultra() && r.tryLarger == 0 && r.target.size < r.limit.size &&
+					queueUS < 150_000 && captureRate >= .95*float64(r.fps) {
+					wait = 5 * time.Second
+				}
+				r.tryLarger = now + wait
 			}
 		} else if overBudget && active > profiles["fast"].size && r.slow >= 3 &&
 			span >= 250*time.Millisecond && backlog && advance*4 < span*3 {
@@ -905,7 +934,8 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 			resizeReason = "decoder"
 			next.size = lowerSize(active)
 		} else if !network && r.decoderSince == 0 && windowRate == 0 && received > 0 && now >= r.tryLarger &&
-			now >= r.scrollUntil && r.resized > 0 && r.stable > 0 && !r.probing(now) {
+			now >= r.scrollUntil && r.resized > 0 && r.stable > 0 && !r.probing(now) &&
+			(r.tryLarger == 0 || queueUS < 30_000 && peak < 65_000) {
 			// Use a proven budget before trying another rate increase. A
 			// link with occasional losses may never reach the full preset.
 			wait := 5 * time.Second
@@ -939,7 +969,7 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 	repeats := r.ultra() && repeatBytes != 0
 	// During a brief pause, let recent evidence for native size survive
 	// until motion can test the rate. Otherwise use the partial step.
-	if partial && repeats && now-r.keyRateAt < time.Second && r.keyRateAt > max(r.lastCut, r.resized) && r.keyRate >= r.nativeRate()*3/2 {
+	if partial && repeats && now-r.transferRateAt < time.Second && r.transferRateAt > max(r.lastCut, r.resized) && r.transferRate >= r.nativeRate()*3/2 {
 		next.size = r.target.size
 	}
 	// Once the full-size budget holds, another probe would postpone
@@ -948,9 +978,9 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 		r.directRecovery() && r.target.bitrate >= r.nativeRate()
 	if !nativePending && (next == r.target || partial) && !network && r.decoderSince == 0 && windowRate == 0 && received > 0 && !repeats {
 		// During a drag or fling, only spend extra bandwidth that recent
-		// key transfers have demonstrated. Keep restoring a reduced budget.
+		// payload transfers have demonstrated. Keep restoring a reduced budget.
 		skipSmallProbe := (!idleHands || now < r.scrollUntil) && r.target.bitrate >= r.limit.initial().bitrate
-		if rate := r.increase(now, d.KeyBps, src.audio, hold || skipSmallProbe); rate > r.target.bitrate {
+		if rate := r.increase(now, d.TransferBps, src.audio, hold || skipSmallProbe); rate > r.target.bitrate {
 			next = profile{size: r.target.size, bitrate: rate}
 		}
 	}

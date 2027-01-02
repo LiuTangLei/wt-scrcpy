@@ -58,43 +58,41 @@ export class PictureGuard {
   }
 }
 
-// Compare the time of a complete key frame with the quickest recent
-// frame. The constant difference between sender and browser clocks
-// cancels out. Three independent samples limit the effect of batching.
-export class KeyTransfers {
+// Count only payload still in flight after the frame header. A long group
+// can carry hundreds of frames before another key arrives. Three separate
+// windows keep one fast batch from qualifying a bigger surface on its own.
+export class VideoTransfers {
   constructor() {
     this.samples = []
+    this.partial = 0
     this.last = -Infinity
   }
 
-  frame(pts, now, bytes, key) {
-    const offset = now - pts / 1000
-    const dt = now - this.last
-    this.last = now
-    if (dt > 300) {
-      this.base = offset
+  frame(now, remaining, elapsed) {
+    if (now - this.last > 300) {
       this.samples.length = 0
-    } else {
-      this.base = Math.min(offset, this.base + dt / 1000)
+      this.start = now
+      this.bytes = this.ms = 0
     }
-    if (!key) return
-    // Small frames tell us little about the bottleneck. Allow 2 ms
-    // for clock precision and the baseline frame's own transmission.
-    const bps = bytes < 2200 ? 0 : Math.min(48e6, Math.floor(bytes * 8000 / (offset - this.base + 2)))
-    this.samples.push({now, bps})
+    this.last = now
+    this.partial = 0
+    if (remaining >= 1200) {
+      this.bytes += remaining
+      this.ms += Math.max(1, elapsed)
+    }
+    if (now - this.start < 200) return
+    this.samples.push(Math.min(48e6, Math.floor(this.bytes * 8000 / (this.ms + 1))))
     if (this.samples.length > 3) this.samples.shift()
+    this.start = now
+    this.bytes = this.ms = 0
   }
 
   rate(now) {
-    const s = this.samples
-    if (s.length !== 3 || now - this.last > 300) return 0
-    const span = s[2].now - s[0].now
-    if (span < 200 || span > 1100) return 0
-    // A 30-frame GOP lasts 500 ms when the display supplies 60 FPS to
-    // a 120 FPS encoder. Keep the estimate through one measured interval
-    // plus a feedback tick, only while new pictures are arriving.
-    if (now - s[2].now >= Math.max(320, span / 2 + 50)) return 0
-    return Math.min(s[0].bps, s[1].bps, s[2].bps)
+    // During a freeze the last healthy estimate can be far too high.
+    // Use bytes already read from the next picture only for a rate cut.
+    const held = Math.round(now - this.last)
+    if (held >= 100) return this.partial >= 2200 ? Math.min(48e6, Math.floor(this.partial * 8000 / held)) : 0
+    return this.samples.length === 3 ? Math.min(...this.samples) : 0
   }
 }
 
@@ -150,12 +148,15 @@ export const adjustmentLabels = {
 export class Cadence {
   constructor(changes) {
     this.gaps = new Uint16Array(240)
+    this.updateGaps = new Uint16Array(240)
     this.reset(changes)
   }
 
   reset(changes) {
     this.changes = changes
     this.points = []
+    this.lastUpdate = null
+    this.updateCount = this.over25 = 0
     this.previous = null
     this.count = 0
     this.long = 0
@@ -170,13 +171,25 @@ export class Cadence {
     this.previous = now
   }
 
+  update(now) {
+    if (this.lastUpdate != null) {
+      const gap = Math.round(now - this.lastUpdate)
+      this.updateGaps[this.updateCount++ % this.updateGaps.length] = Math.min(65535, gap)
+      if (gap > 25) this.over25++
+    }
+    this.lastUpdate = now
+  }
+
   sample(stats, limits, elapsed) {
+    const updates = this.updateGaps.slice(0, Math.min(this.updateCount, this.updateGaps.length)).sort()
     const gaps = this.gaps.slice(0, Math.min(this.count, this.gaps.length)).sort()
     this.points.push({
       durationMs: Math.round(elapsed * 1000),
       source: limits?.fps ?? null, received: stats.received, decoded: stats.decoded, drawn: stats.fps, updated: stats.updates,
       mbps: Number(stats.mbps), targetBps: limits?.bitrate, longEdge: limits?.size, drawnEdge: stats.drawnEdge,
       captureQueueMs: limits?.fps ? limits.captureQueueMs : null,
+      updateP95Ms: updates.length ? updates[Math.ceil(updates.length * .95) - 1] : null,
+      updateMaxMs: updates.at(-1) ?? null, over25Ms: this.over25,
       rttMs: stats.rtt, p95Ms: gaps.length ? gaps[Math.ceil(gaps.length * .95) - 1] : null, over100Ms: this.long,
     })
     if (limits?.changes != null) {
@@ -188,21 +201,26 @@ export class Cadence {
       this.changes = limits.changes
     }
     if (this.points.length > 30) this.points.shift()
-    this.count = this.long = 0
+    this.count = this.long = this.updateCount = this.over25 = 0
+    return this.points.at(-1)
   }
 }
 
-export function counters({frames, received, decoded, updates, bytes}) {
-  return {frames, received, decoded, updates, bytes}
+export function counters({frames, received, decoded, updates, refreshAt, bytes}) {
+  return {frames, received, decoded, updates, refreshAt, bytes}
 }
 
 export function frameRates(p, before, seconds) {
+  // Window timestamps arrive four at a time. Use the measured interval
+  // between batches so a batch crossing a sample doesn't swing the HUD.
+  const span = p.refreshAt != null && before.refreshAt != null ? (p.refreshAt - before.refreshAt) / 1000 : 0
+  const refreshSeconds = Math.abs(span - seconds) < 0.15 && span > 0 ? span : seconds
   return {
     fps: Math.round((p.frames - before.frames) / seconds),
     drawnEdge: p.frames && p.canvas ? Math.max(p.canvas.width, p.canvas.height) : null,
     received: Math.round((p.received - before.received) / seconds),
     decoded: Math.round((p.decoded - before.decoded) / seconds),
-    updates: Math.round((p.updates - before.updates) / seconds),
+    updates: Math.round((p.updates - before.updates) / refreshSeconds),
     mbps: ((p.bytes - before.bytes) * 8 / seconds / 1e6).toFixed(1),
   }
 }

@@ -78,7 +78,39 @@ func (w *activeWindow) summary(name string) string {
 	return fmt.Sprintf(" %s=%.2fs,%sfps,%.2fMbps", name, seconds, w.fps(), float64(w.bytes)*8/(1e6*seconds))
 }
 
+// Foreground windows near 60 draws/s include hands-off video. These
+// browser estimates never feed congestion control or contact expiry.
+type pacingSample struct {
+	DurationMS, Drawn, Updated, Over25MS, UpdateMaxMS int
+}
+
+type pacingWindow struct {
+	ms, drawn, updated, over25, peak int64
+}
+
+func (w *pacingWindow) add(p pacingSample) {
+	if p.DurationMS < 800 || p.DurationMS > 1250 || p.Drawn < 50 || p.Drawn > 70 ||
+		p.Updated < 1 || p.Updated > 120 || p.Over25MS < 0 || p.Over25MS > 60 ||
+		p.UpdateMaxMS < 0 || p.UpdateMaxMS > 65535 {
+		return
+	}
+	w.ms += int64(p.DurationMS)
+	w.drawn += int64(p.Drawn * p.DurationMS)
+	w.updated += int64(p.Updated * p.DurationMS)
+	w.over25 += int64(p.Over25MS)
+	w.peak = max(w.peak, int64(p.UpdateMaxMS))
+}
+
+func (w *pacingWindow) summary() string {
+	if w.ms == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" near60=%.2fs,%.1f/%.1ffps over25ms=%d max_update_ms=%d",
+		float64(w.ms)/1000, float64(w.drawn)/float64(w.ms), float64(w.updated)/float64(w.ms), w.over25, w.peak)
+}
+
 type sessionStats struct {
+	pacing pacingWindow
 	activeWindow
 	fast, balanced, detail  activeWindow
 	drag                    activeWindow
@@ -180,11 +212,11 @@ func (s *sessionStats) report(m *mirror, clock *videoClock, r *rateControl, end 
 	}
 	log.Printf("session stats codec=%s limit=%d duration=%.1fs frames=%d/%d/%d drops=%d burst_drops=%d adjustments=%d active=%.2fs active_fps=%s rtt_ms=%s host_quic_ms=%s frame_loop_ms=%s capture_queue_ms=%s capture_edge_px=%s%s%s%s%s"+
 		" capture_edge_ms=%d/%d/%d triggers=%s resizes=%d source_frames=%d first_source_ms=%s first_probe_ms=%s first_report_ms=%s"+
-		" first_draw_report_ms=%s report_age_ms=%s end=%s hidden=%t hidden_ms=%d activity_signals=%d",
+		" first_draw_report_ms=%s report_age_ms=%s end=%s hidden=%t hidden_ms=%d activity_signals=%d%s",
 		m.encoder.Codec, m.fps, elapsed.Seconds(), r.captured, r.previous.Received, r.previous.Drawn, r.drops, clock.burstDrops.Load(), r.changes,
 		s.active.Seconds(), s.fps(), &s.rtt, &s.hop, &s.loop, &s.queued, s.edges(),
 		s.fast.summary("fast"), s.balanced.summary("balanced"), s.detail.summary("detail"), s.drag.summary("drag"),
 		s.edgeTime[0].Milliseconds(), s.edgeTime[1].Milliseconds(), s.edgeTime[2].Milliseconds(),
 		s.changes(), s.resizes, clock.frames.Load(), observedMS(time.Duration(clock.firstSource.Load())*time.Microsecond),
-		observedMS(s.firstProbe), observedMS(s.firstReport), observedMS(s.firstDraw), lastReport, end, clock.hideAt.Load() != 0, hiddenMS, s.activitySignals)
+		observedMS(s.firstProbe), observedMS(s.firstReport), observedMS(s.firstDraw), lastReport, end, clock.hideAt.Load() != 0, hiddenMS, s.activitySignals, s.pacing.summary())
 }

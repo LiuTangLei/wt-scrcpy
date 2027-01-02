@@ -254,7 +254,7 @@ func videoArgs(q profile, enc videoEncoder, fps int) []string {
 	q = q.forFPS(fps).initial()
 	return []string{
 		"video_codec=" + enc.Codec, "video_encoder=" + enc.Name,
-		"video_codec_options=i-frame-interval:float=0.25,frame-rate=" + rate + ",max-bframes=0,max-pts-gap-to-encoder:long=16667",
+		"video_codec_options=i-frame-interval:float=" + strconv.Itoa(keyIntervalSeconds) + ",frame-rate=" + rate + ",max-bframes=0,max-pts-gap-to-encoder:long=16667",
 		"max_fps=" + rate, "max_size=" + strconv.Itoa(q.size), "video_bit_rate=" + strconv.Itoa(q.bitrate),
 	}
 }

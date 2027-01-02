@@ -455,7 +455,7 @@ func TestRepairWindow(t *testing.T) {
 	}
 	for _, fps := range []int{60, 120} {
 		v.keyFrame.Store(1)
-		next := uint64(1 + fps/4)
+		next := uint64(1 + fps*keyIntervalSeconds)
 		for i := uint64(1); i <= next; i++ {
 			v.frames.Store(i)
 			want := i < next && next-i <= uint64(fps/30)
@@ -472,12 +472,12 @@ func TestRepairWindow(t *testing.T) {
 			t.Fatal("immediate key request would race the rate change")
 		}
 		v.keyAt.Store(1_000_000)
-		v.latest.Store(1_140_000)
-		v.frames.Store(next + uint64(fps/4-fps/8))
+		v.latest.Store(1_000_000 + keyIntervalSeconds*1_000_000 - 125_000)
+		v.frames.Store(next + uint64(fps*keyIntervalSeconds-fps/8))
 		if v.repairDelay(fps) != time.Second/8 {
 			t.Fatal("expected a bounded wait for the upcoming key")
 		}
-		v.latest.Store(1_400_000)
+		v.latest.Store(1_000_000 + keyIntervalSeconds*1_000_000 + 200_000)
 		if v.repairDelay(fps) != time.Second/30 {
 			t.Fatal("waited for motion on a slow or still screen")
 		}

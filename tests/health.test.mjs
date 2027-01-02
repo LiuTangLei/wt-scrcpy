@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { PictureGuard, KeyTransfers, LinkHistory, Cadence, MotionRun, signature } from '../web/health.js'
+import { PictureGuard, VideoTransfers, frameRates, LinkHistory, Cadence, MotionRun, signature } from '../web/health.js'
 import { resultOf, touchSample, sourceNear60 } from '../web/insights.js'
 
 test('the Android refresh hint requires sustained matching capture and draws below a 120 FPS request', () => {
@@ -14,37 +14,40 @@ test('the Android refresh hint requires sustained matching capture and draws bel
   }
 })
 
-test('key-frame transfers need three recent multi-packet samples and reset after an idle screen', () => {
-  const k = new KeyTransfers()
-  const sample = (t, extra = 0, size = 4096) => {
-    // Different clocks. The small preceding frame sets the minimum.
-    k.frame((t - 10) * 1000, t + 190, 500, false)
-    k.frame(t * 1000, t + 200 + extra, size, true)
-    return k.rate(t + 200 + extra)
+test('video transfers require three independent payload windows and forget idle capacity', () => {
+  const t = new VideoTransfers()
+  t.frame(0, 0, 0)
+  for (let i = 1; i <= 3; i++) {
+    t.frame(i * 200 - 100, 8000, 3)
+    t.frame(i * 200, 8000, i === 2 ? 12 : 4)
+    if (i < 3) assert.equal(t.rate(i * 200), 0)
   }
-  assert.equal(sample(100, 6), 0)
-  assert.equal(sample(350, 2), 0)
-  const measured = sample(600, 3)
-  assert(measured >= 4_000_000 && measured < 4_150_000)
-  assert.equal(sample(850, 3, 800), 0)
-  assert.equal(sample(1100, 4), 0)
-  assert.equal(sample(1350, 2), 0)
-  assert(sample(1600, 5) > 0)
-  assert.equal(k.rate(2125), 0)
-  assert.equal(sample(2500, 4), 0)
-  // A retransmission delivered all three at once.
-  for (const pts of [3000,3250,3500]) k.frame(pts*1000, 3700, 16384, true)
-  assert.equal(k.rate(3701), 0)
+  assert.equal(t.rate(600), 8_000_000)
+  assert.equal(t.rate(700), 0)
+  t.partial = 46000
+  assert.equal(t.rate(760), 2_300_000)
+  t.frame(1000, 12000, 5)
+  assert.equal(t.rate(1000), 0)
+  for (let i = 1; i <= 5; i++) t.frame(1000 + i * 200, 1000, 0)
+  assert.equal(t.rate(2000), 0)
+  for (let i = 0; i < 30; i++) t.frame(2100, 100000, 0)
+  assert.equal(t.rate(2100), 0)
 })
 
-test('a 60 Hz display feeding a 120 FPS encoder keeps its key estimate between 30-frame groups', () => {
-  const k = new KeyTransfers()
-  for (let t = 0; t <= 1450; t += 50) {
-    const key = t > 0 && t % 500 === 50
-    k.frame(t * 1000, t + (key ? 20 : 0), key ? 16500 : 400, key)
-  }
-  assert(k.rate(1450) >= 6_000_000 && k.rate(1450) < 6_050_000)
-  assert.equal(k.rate(1620), 0)
+test('batched refreshes use their own interval and count long gaps across samples', () => {
+  const counters = {frames:0, received:0, decoded:0, updates:0, bytes:0, refreshAt:200}
+  const rates = frameRates({...counters, frames:60, updates:56, refreshAt:1133}, counters, 1)
+  assert.equal(rates.updates, 60)
+  const c = new Cadence()
+  for (const t of [0,17,33,67]) c.update(t)
+  const first = c.sample(rates, null, 1)
+  assert.equal(first.updateP95Ms, 34)
+  assert.equal(first.over25Ms, 1)
+  c.update(134)
+  assert.equal(c.sample(rates, null, 1).updateMaxMs, 67)
+  c.reset()
+  c.update(1800)
+  assert.equal(c.sample(rates, null, 1).updateMaxMs, null)
 })
 
 test('cadence captures cross-window stalls without confusing FPS stages or reusing old gaps', () => {
@@ -54,7 +57,8 @@ test('cadence captures cross-window stalls without confusing FPS stages or reusi
   for (let i = 0; i <= 60; i++) c.draw(i * 1000 / 60)
   sample()
   assert.deepEqual(c.points[0], {durationMs:1020, source:60, received:59, decoded:58, drawn:57, updated:56,
-    mbps:1.6, targetBps:2000000, longEdge:1024, drawnEdge:960, captureQueueMs:11, rttMs:28, p95Ms:17, over100Ms:0})
+    mbps:1.6, targetBps:2000000, longEdge:1024, drawnEdge:960, captureQueueMs:11, rttMs:28, p95Ms:17, over100Ms:0,
+    updateP95Ms:null, updateMaxMs:null, over25Ms:0})
   c.draw(1210)
   sample()
   assert.equal(c.points[1].over100Ms, 1)

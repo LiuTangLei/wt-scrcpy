@@ -339,6 +339,7 @@
       </dl>
       <dl class="details">
         <dt>画面更新估计</dt><dd id="refreshRate"></dd>
+        <dt>更新间隔 · P95 / 最大</dt><dd id="updateGap"></dd>
         <dt>连接方式</dt><dd id="route"></dd>
         <dt>控制往返时间</dt><dd id="gatewayRtt"></dd>
         <dt data-relay hidden>浏览器 ↔ 中继</dt><dd data-relay id="browserRtt" hidden></dd>
@@ -347,7 +348,7 @@
         <dt id="signalLabel" hidden>音频信号 · 近 5 秒</dt><dd id="audioSignal" hidden></dd>
       </dl>
     </div>
-    <p><span data-relay hidden>两段往返取自同一次控制消息，不含画面编解码。</span>浏览器自行决定是否启用硬件解码。画面更新按浏览器刷新回调中看到的新帧统计，静止时帧率会下降。</p>
+    <p><span data-relay hidden>两段往返取自同一次控制消息，不含画面编解码。</span>顶部 FPS 估算网页刷新时有新画面的次数。均匀的 60 FPS 每帧约隔 16.7 ms，画面静止时更新会减少。浏览器决定是否使用硬件解码。</p>
     </section>
     <section id="motionPanel" hidden>
       <div>

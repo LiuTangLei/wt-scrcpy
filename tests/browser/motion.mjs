@@ -75,6 +75,10 @@ await run(generateMotion, async ({page,origin,language,engine,codec,relay,read,t
   const first = m.limits[0], latest = m.limits.at(-1)
   assert(m.frames.length && m.decoded && m.audio.length && audioMatches && latest?.clockUs > first?.clockUs, 'incomplete measurement')
   assert.equal(actualHolds.length, holds.length)
+  const [badge, refresh, updateGap] = await page.evaluate(() =>
+    ['fpsValue','refreshRate','updateGap'].map(id => document.getElementById(id).textContent))
+  assert.equal(badge, '≈' + refresh)
+  assert.match(updateGap, /^\d+ \/ \d+ ms$/)
   assert(await page.locator('body.live:not(.recovering)').count())
   if (!busy) {
     // The UI's timer started before our independent observation interval.
@@ -96,6 +100,7 @@ await run(generateMotion, async ({page,origin,language,engine,codec,relay,read,t
     assert(!json.includes(token) && !json.includes(new URL(origin).host))
     assert(!/"(?:audioSignal|signal|lastSignal|lastDecoded)"\s*:/.test(json), 'sound activity in export')
     const {motionTest:report, audioDropped, audioDropReasons} = JSON.parse(json)
+    assert(report.cadence.some(p => p.updateP95Ms > 0 && p.updateMaxMs >= p.updateP95Ms))
     assert(Number.isInteger(audioDropReasons.startupOverflow))
     assert.equal(audioDropped, Object.values(audioDropReasons).reduce((sum,n) => sum+n, 0))
     assert.equal(report.audioDropped, report.cadence.reduce((n,v) => n + v.audioDropped, 0))

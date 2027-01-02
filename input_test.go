@@ -287,6 +287,24 @@ func TestSyncFrameIsCoalescedAndDoesNotInterruptGesture(t *testing.T) {
 	}
 }
 
+func TestRepairAfterDiscardedSync(t *testing.T) {
+	var wire bytes.Buffer
+	c := controller{out: &wire}
+	if err := c.handle(input{Type: "sync"}); err != nil {
+		t.Fatal(err)
+	}
+	key := c.lastSync.Add(-time.Millisecond)
+	c.lastSync = key.Add(-time.Millisecond)
+	for range 2 {
+		if err := c.requestSync(key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !bytes.Equal(wire.Bytes(), []byte{0x71, 0x71}) {
+		t.Fatalf("wanted one replacement for the broken key, got %x", wire.Bytes())
+	}
+}
+
 func TestForegroundActivity(t *testing.T) {
 	var wire bytes.Buffer
 	c := controller{out: &wire, stats: &sessionStats{}}

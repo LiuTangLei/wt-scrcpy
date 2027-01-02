@@ -1,5 +1,5 @@
 import { AudioSink } from './audio.js'
-import { KeyTransfers } from './health.js'
+import { VideoTransfers } from './health.js'
 import { decoderConfig, retire } from './codecs.js'
 
 const codecText = new TextDecoder()
@@ -11,7 +11,7 @@ class Bytes {
     this.tail = null
   }
 
-  async take(size) {
+  async take(size, transfers) {
     let result, offset = 0
     while (offset < size) {
       if (!this.tail) {
@@ -27,6 +27,7 @@ class Bytes {
       } else {
         this.tail = null
       }
+      if (transfers) transfers.partial += part.length
       if (part.length === size) return part
       result ??= new Uint8Array(size)
       result.set(part, offset)
@@ -56,6 +57,52 @@ function waitForRoom(decoder) {
   })
 }
 
+// Follow a steady 60 FPS source across short bursts. Worker animation
+// callbacks can run at a different rate from the page, so never clock
+// video off them. A late frame moves the deadline forward immediately.
+class Pacer {
+  constructor() {
+    this.stamps = new Float64Array(12)
+    this.reset()
+  }
+
+  reset() {
+    this.count = 0
+    this.tick = -Infinity
+    this.due = 0
+  }
+
+  clock(ticks) {
+    const last = ticks.at(-1)
+    if (ticks.length === 4 && Math.abs(last - ticks[0] - 50) <= 4) {
+      this.tick = last - performance.timeOrigin
+    } else {
+      this.tick = -Infinity
+    }
+  }
+
+  delay(stamp, now, lastPaint, interactive) {
+    if (now - lastPaint > 50) this.count = 0
+    const slot = this.count % this.stamps.length
+    const span = (stamp - this.stamps[slot]) / 1000
+    this.stamps[slot] = stamp
+    if (++this.count <= this.stamps.length || interactive || span < 180 || span > 220) {
+      this.due = now
+      return 0
+    }
+    const step = 1000 / 60
+    let target = this.due + step
+    if (now - this.tick < 150) {
+      // Aim a few ms past a window tick, leaving the compositor time
+      // to pick up the new canvas before the following refresh.
+      const slot = this.tick + 5
+      target = slot + Math.round((lastPaint + step - slot) / step) * step
+    }
+    this.due = Math.min(now + 12, Math.max(now, target))
+    return Math.round(this.due - now)
+  }
+}
+
 export class Player {
   constructor(canvas, audioPort, callbacks) {
     this.canvas = canvas
@@ -63,7 +110,9 @@ export class Player {
     this.audio = audioPort ? new AudioSink(audioPort, callbacks.soundChanged, callbacks.audioReport) : null
     this.callbacks = callbacks
     this.group = 0
-    this.keys = new KeyTransfers()
+    this.transfers = new VideoTransfers()
+    this.pacer = new Pacer()
+    this.resetRefresh()
     this.lastPaint = -Infinity
     this.frames = 0
     this.received = 0
@@ -121,7 +170,9 @@ export class Player {
       }
       const size = record.getUint32(8)
       if (!size || size > 9 * 1024 * 1024) throw new Error('视频数据长度异常')
-      const data = await reader.take(size)
+      const remaining = size - (reader.tail?.length || 0)
+      const started = performance.now()
+      const data = await reader.take(size, this.transfers)
       if (!data || this.closed) break
       const pts = (record.getUint32(0) & 0x1fffffff) * 4294967296 + record.getUint32(4)
       this.bytes += size
@@ -130,7 +181,7 @@ export class Player {
         this.receivedAt = pts
         this.arrival = performance.now()
         this.callbacks.arrived?.(pts, this.arrival)
-        this.keys.frame(pts, this.arrival, size, key)
+        this.transfers.frame(this.arrival, remaining, this.arrival - started)
       }
       if (group < this.group || (group !== this.group && !key)) continue
       if (!key && !this.waitForKey && this.decoder?.decodeQueueSize >= queueLimit) {
@@ -138,6 +189,7 @@ export class Player {
         if (this.closed || group !== this.group) continue
       }
       if (!this.waitForKey && this.decoder?.decodeQueueSize >= queueLimit) {
+        this.discardPending()
         this.decoder.reset()
         this.waitForKey = true
         if (!key) {
@@ -169,6 +221,7 @@ export class Player {
     if (this.closed || group !== this.group) return
     if (!settings) throw new Error('浏览器无法解码设备输出的格式，请更换编码或降低画质')
     this.callbacks.decoder?.(settings)
+    this.discardPending()
     retire(this.decoder)
     this.config = config
     this.waitForKey = false
@@ -177,32 +230,27 @@ export class Player {
         try {
           if (this.closed || this.decoder !== decoder) return
           this.decoded++
-          if (frame.timestamp <= this.drawnAt) return
-          const resize = this.canvas.width !== width || this.canvas.height !== height
-          // A decoder can keep several inputs queued for a whole swipe.
-          // Skip stale outputs in the same 120 Hz interval, but keep
-          // painting as it drains. The newest image never waits.
+          if (frame.timestamp <= (this.pending?.timestamp ?? this.drawnAt)) return
           const now = performance.now()
+          const resize = this.canvas.width !== width || this.canvas.height !== height
           if (!resize && decoder.decodeQueueSize > 1 && now - this.lastPaint < 8) return
           if (resize) {
             this.canvas.width = width
             this.canvas.height = height
           }
           if (resize || !this.frames) this.callbacks.resize(width, height)
-          this.ctx.drawImage(frame, 0, 0, width, height)
-          this.lastPaint = now
-          this.drawnAt = frame.timestamp
-          this.frames++
-          this.callbacks.drawn?.(frame.timestamp)
-          // Draw immediately. rAF measures how many refresh callbacks saw
-          // a new frame and never gates the decoder or the input path.
-          if (!this.refreshTick) this.refreshTick = requestAnimationFrame(() => {
-            this.refreshTick = 0
-            this.updates++
-          })
-          if (this.frames === 1) this.callbacks.firstFrame()
+          const wait = this.pacer.delay(frame.timestamp, now, this.lastPaint, resize || this.callbacks.interactive?.(now))
+          // Only one decoder surface may be held. An earlier deadline
+          // cannot keep a newer frame waiting for an extra tick.
+          if (this.pending) this.flush()
+          if (wait > 0) {
+            this.pending = frame
+            this.paintTimer = setTimeout(() => this.flush(), wait)
+          } else {
+            this.paint(frame)
+          }
         } finally {
-          frame.close()
+          if (this.pending !== frame) frame.close()
         }
       },
       error: () => {
@@ -211,6 +259,62 @@ export class Player {
     })
     this.decoder = decoder
     decoder.configure(settings)
+  }
+
+  paint(frame) {
+    this.ctx.drawImage(frame, 0, 0, this.canvas.width, this.canvas.height)
+    this.lastPaint = performance.now()
+    this.drawnAt = frame.timestamp
+    this.frames++
+    this.callbacks.drawn?.(frame.timestamp)
+    if (this.paints.length >= 240) this.paints.splice(0, 120)
+    this.paints.push(this.lastPaint)
+    if (this.lastPaint >= this.watchAt) {
+      this.watchAt = this.lastPaint + 1000
+      this.callbacks.watchRefresh?.()
+    }
+    if (this.frames === 1) this.callbacks.firstFrame()
+  }
+
+  resetRefresh() {
+    this.paints = []
+    this.watchAt = -Infinity
+    this.refreshAt = null
+    this.pacer.reset()
+  }
+
+  refresh(ticks) {
+    this.pacer.clock(ticks)
+    let seen = 0
+    for (const tick of ticks) {
+      this.refreshAt = tick - performance.timeOrigin
+      const start = seen
+      while (this.paints[seen] <= this.refreshAt) seen++
+      if (seen > start) {
+        this.updates++
+        this.callbacks.updated?.(this.refreshAt)
+      }
+    }
+    this.paints.splice(0, seen)
+  }
+
+  flush() {
+    if (!this.pending) return
+    clearTimeout(this.paintTimer)
+    const frame = this.pending
+    this.pending = null
+    try {
+      this.paint(frame)
+    } finally {
+      frame.close()
+    }
+  }
+
+  discardPending() {
+    clearTimeout(this.paintTimer)
+    this.pending?.close()
+    this.pending = null
+    this.pacer.reset()
   }
 
   async soundPackets(datagrams) {
@@ -254,7 +358,7 @@ export class Player {
   close() {
     this.closed = true
     clearTimeout(this.recovery)
-    cancelAnimationFrame(this.refreshTick)
+    this.discardPending()
     retire(this.decoder)
     this.audio?.close()
   }

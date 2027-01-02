@@ -176,8 +176,8 @@ func (q *captureQueue) sample(now time.Time, pts int64) int64 {
 	return q.extra
 }
 
-// Video is presented as soon as it decodes. Use a session-local time for its
-// WebCodecs timestamp, independent of device clocks and encoder restarts.
+// Use a session-local WebCodecs timestamp independent of device clocks
+// and encoder restarts. The browser uses its intervals to pace playback.
 // Publish even a frame we skip: the last frame on an idle screen can be lost.
 type videoClock struct {
 	start         time.Time
@@ -254,18 +254,22 @@ func (v *videoClock) breakGroup(group uint32) {
 	}
 }
 
+// Large periodic keys compete with the frames immediately behind them.
+// Loss, a slow writer and decoder recovery can request a key on demand.
+const keyIntervalSeconds = 4
+
 // A forced key immediately after a deep cut can still be encoded at
 // the old bitrate. Give the hardware two 60 Hz ticks to apply it.
-// During fresh motion, a scheduled key in the second half of the
-// quarter-second group can replace the request. Bound the wait even
+// During fresh motion, a scheduled key in the last 125 ms of the
+// group can replace the request. Bound the wait even
 // if motion stops or the encoder misses its cadence.
 func (v *videoClock) repairDelay(fps int) time.Duration {
 	const brief = time.Second / 30
 	key := v.keyFrame.Load()
-	left := int64(key) + int64(fps/4) - int64(v.frames.Load())
+	left := int64(key) + int64(fps*keyIntervalSeconds) - int64(v.frames.Load())
 	upcoming := key > 0 && left > 0
 	if v.recoveryRate.Load() != 0 {
-		if upcoming && left <= int64(fps/8) && v.latest.Load()-v.keyAt.Load() < 250_000 {
+		if upcoming && left <= int64(fps/8) && v.latest.Load()-v.keyAt.Load() < keyIntervalSeconds*1_000_000 {
 			due := time.Duration(left+2) * time.Second / time.Duration(fps)
 			return min(time.Second/8, max(brief, due))
 		}

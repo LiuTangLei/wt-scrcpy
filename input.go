@@ -14,6 +14,7 @@ type input struct {
 	ID, Seq    uint32
 	Order      uint32
 	Hidden     bool
+	Pacing     *pacingSample
 	StillUS    int64
 	UntilUS    int64
 	AtMS       uint32
@@ -242,6 +243,18 @@ func scroll(v float64) uint16 {
 	return uint16(int16(max(-32768, min(32767, math.Round(v*2048)))))
 }
 
+// Coalesce duplicate requests for the same picture. If the encoder
+// already answered but that new group was itself discarded, the host
+// must be able to request its replacement immediately.
+func (c *controller) requestSync(brokenKey time.Time) error {
+	if !brokenKey.After(c.lastSync) && time.Since(c.lastSync) < 250*time.Millisecond {
+		return nil
+	}
+	c.lastSync = time.Now()
+	_, err := c.out.Write([]byte{0x71})
+	return err
+}
+
 func (c *controller) handle(e input) error {
 	var packet []byte
 	switch e.Type {
@@ -362,12 +375,7 @@ func (c *controller) handle(e input) error {
 	case "notifications":
 		packet = []byte{5}
 	case "sync":
-		// Coalesce simultaneous network and decoder recovery requests.
-		if time.Since(c.lastSync) < 250*time.Millisecond {
-			return nil
-		}
-		c.lastSync = time.Now()
-		packet = []byte{0x71}
+		return c.requestSync(time.Time{})
 	case "refresh":
 		if time.Since(c.lastReset) < time.Second {
 			return nil

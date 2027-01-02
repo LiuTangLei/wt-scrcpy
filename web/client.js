@@ -150,6 +150,26 @@ export class Session {
     })
   }
 
+  // A worker may tick at a different rate from this window. Batch only
+  // timestamps for the media worker. Let the loop stop on still pictures.
+  watchRefresh() {
+    this.watchUntil = performance.now() + 1250
+    if (this.refresh != null) return
+    let ticks = []
+    const sample = () => {
+      this.refresh = null
+      if (this.closed || document.hidden) return
+      const now = performance.now()
+      ticks.push(performance.timeOrigin + now)
+      if (ticks.length === 4 || now >= this.watchUntil) {
+        this.port.postMessage({op:'refresh', ticks})
+        ticks = []
+      }
+      if (now < this.watchUntil) this.refresh = requestAnimationFrame(sample)
+    }
+    this.refresh = requestAnimationFrame(sample)
+  }
+
   receive(msg) {
     if (msg.op === 'closed') return this.finish?.()
     if (this.closed) return
@@ -191,6 +211,7 @@ export class Session {
         break
       case 'paste': ui.paste(msg); break
       case 'target': this.onTarget?.(msg); break
+      case 'watchRefresh': this.watchRefresh(); break
       case 'checkInput': this.activity(); break
       case 'captureLimit':
         this.targetSize = msg.value
@@ -233,6 +254,8 @@ export class Session {
     // A change during decoder probing has no live transport to gate.
     if (!this.port) return
     this.locked = true
+    cancelAnimationFrame(this.refresh)
+    this.refresh = null
     this.port.postMessage({op:'visibility', hidden, focus:++this.focus})
   }
 
@@ -267,6 +290,7 @@ export class Session {
     this.streaming = false
     clearTimeout(this.timer)
     cancelAnimationFrame(this.paint)
+    cancelAnimationFrame(this.refresh)
     this.abort?.abort()
     this.audio?.close()
     const port = this.port

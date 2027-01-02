@@ -218,7 +218,6 @@ test('an occupied decoder still paints while a burst drains', async t => {
     drawImage(frame) { painted.push(frame.timestamp) },
   })}
   const player = new Player(surface, null, {resize() {}, firstFrame() {}})
-  player.refreshTick = 1
   await player.configure('av01.0.08M.08', 1080, 2400, 0)
   const output = timestamp => emit({timestamp, close() { closed++ }})
   output(1)
@@ -236,4 +235,61 @@ test('an occupied decoder still paints while a burst drains', async t => {
   assert.equal(closed, 7)
   assert.deepEqual(painted, [1, 3, 4, 6])
   assert.equal(player.drawnAt, 6)
+})
+
+
+test('page callbacks count a burst once and leave later draws for their own tick', () => {
+  const changed = []
+  const player = new Player({getContext() {}}, null, {updated:t => changed.push(t)})
+  player.paints.push(20, 26, 44, 81)
+  player.refresh([17, 33, 50, 67].map(t => performance.timeOrigin + t))
+  assert.deepEqual(changed, [33, 50])
+  assert.deepEqual(player.paints, [81])
+  player.resetRefresh()
+  player.refresh([1300 + performance.timeOrigin])
+  assert.equal(player.updates, 2)
+})
+
+test('60 FPS pacing holds at most one early frame, clears on contact and releases on close', async t => {
+  t.mock.timers.enable({apis:['setTimeout']})
+  let now = 0, emit, active = false, released = 0
+  t.mock.method(performance, 'now', () => now)
+  t.after(() => { delete globalThis.VideoDecoder })
+  globalThis.VideoDecoder = class {
+    static async isConfigSupported() { return {supported:true} }
+    constructor({output}) { emit = output }
+    configure() {}
+    close() {}
+    decodeQueueSize = 0
+  }
+  const painted = []
+  const canvas = {width:1080, height:2400, getContext:() => ({drawImage:f => painted.push(f.timestamp)})}
+  const player = new Player(canvas, null, {resize() {}, firstFrame() {}, interactive:() => active})
+  await player.configure('av01.0.08M.08', 1080, 2400, 0)
+  const output = (n, ms) => {
+    now = ms
+    emit({timestamp:Math.round(n*1e6/60), close() { released++ }})
+  }
+  for (let i = 1; i <= 12; i++) output(i, i*1000/60)
+  player.refresh([150,167,183,200].map(t => t + performance.timeOrigin))
+  output(13, 207)
+  assert.equal(painted.length, 12)
+  now = 219
+  t.mock.timers.tick(12)
+  assert.equal(painted.length, 13)
+  output(14, 226)
+  assert.equal(released, 13)
+  output(15, 228)
+  assert.equal(released, 14)
+  active = true
+  player.flush()
+  output(16, 232)
+  assert.equal(released, 16)
+  assert.equal(painted.length, 16)
+  active = false
+  output(17, 235)
+  player.close()
+  t.mock.timers.tick(50)
+  assert.equal(released, 17)
+  assert.equal(painted.length, 16)
 })
