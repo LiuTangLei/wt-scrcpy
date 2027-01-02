@@ -69,6 +69,7 @@ class Pacer {
   reset() {
     this.count = 0
     this.tick = -Infinity
+    this.phase = 0
     this.due = 0
   }
 
@@ -81,27 +82,47 @@ class Pacer {
   }
 
   delay(stamp, now, lastPaint, interactive) {
-    if (now - lastPaint > 50) this.count = 0
-    const slot = this.count % this.stamps.length
+    if (now - lastPaint > 65) this.count = 0
+    const length = this.stamps.length
+    const slot = this.count % length
     const span = (stamp - this.stamps[slot]) / 1000
     this.stamps[slot] = stamp
     const live = now - this.tick < 150
-    // Only pace 120 FPS when the page itself has a recent 120 Hz clock.
-    const fast = live && this.highRefresh && span >= 90 && span <= 110
-    if (++this.count <= this.stamps.length || interactive || (!fast && (span < 180 || span > 220))) {
+    let fps = 0
+    if (span >= 180 && span <= 220) fps = 60
+    if (live && span < 180) {
+      // Detect the end of a 120 FPS fling while the long window still
+      // includes fast frames. One missing frame can't stretch both pairs.
+      const mid = this.stamps[(slot + length - 2) % length]
+      const earlier = mid - this.stamps[(slot + length - 4) % length]
+      const later = stamp - mid
+      if (earlier >= 26000 && earlier <= 41000 && later >= 26000 && later <= 41000) fps = 60
+      else if (span >= 90 && span <= 110) fps = 120
+    }
+    if (live && span >= 370 && span <= 430) fps = 30
+    if (live && span >= 460 && span <= 520) fps = span >= 490 ? 24 : 25
+    const hz = this.highRefresh ? 120 : 60
+    // On a slower page, only space closely paired outputs. After a gap,
+    // publish the newest frame as soon as it is ready.
+    if (++this.count <= length || interactive || !fps || (fps > hz && now - lastPaint > 7)) {
+      this.phase = 0
       this.due = now
       return 0
     }
-    const step = 1000 / (fast ? 120 : 60)
-    if (live && fast === this.highRefresh) {
-      // Keep the previous draw through its first available page tick.
-      // A late draw may miss composition even if it precedes the
-      // callback. Leave room on both sides of the predicted refresh.
-      const margin = fast ? 2 : 3
-      const next = this.tick + Math.ceil((lastPaint + margin - this.tick) / step) * step
-      this.due = Math.min(now + (fast ? 6 : step), Math.max(now, next + margin))
+    if (live) {
+      const step = 1000 / hz
+      const margin = this.highRefresh ? 2 : 3
+      // Keep the previous picture through its first available refresh.
+      // Carry fractional ticks so 24 FPS on a 60 Hz page alternates 2/3.
+      const first = this.tick + Math.ceil((lastPaint + margin - this.tick) / step) * step
+      const cadence = Math.min(hz, fps)
+      const ticks = Math.floor((hz + this.phase) / cadence)
+      this.phase = (hz + this.phase) % cadence
+      const next = first + (ticks - 1) * step
+      const limit = fps > hz ? 10 : fps === 120 ? 6 : 1000 / 60
+      this.due = Math.min(now + limit, Math.max(now, next + margin))
     } else {
-      this.due = Math.min(now + 12, Math.max(now, this.due + step))
+      this.due = Math.min(now + 12, Math.max(now, this.due + 1000 / 60))
     }
     return Math.round(this.due - now)
   }

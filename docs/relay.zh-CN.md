@@ -119,7 +119,7 @@ location / {
 
 ### 不留电脑，直接用 Android 11 及以上手机
 
-1. 在 64 位 ARM 或 x86 安卓设备安装 [APK](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.13/wt-scrcpy-v0.6.13-android.apk)，核对[签名指纹](../SECURITY.md#android-release-identity)。按 [Shizuku 指南](https://shizuku.rikka.app/zh-hans/guide/setup/)通过无线调试配对、启动。这里使用普通 shell 权限，不接受 root 模式。
+1. 在 64 位 ARM 或 x86 安卓设备安装 [APK](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.14/wt-scrcpy-v0.6.14-android.apk)，核对[签名指纹](../SECURITY.md#android-release-identity)。按 [Shizuku 指南](https://shizuku.rikka.app/zh-hans/guide/setup/)通过无线调试配对、启动。这里使用普通 shell 权限，不接受 root 模式。
 2. 打开 [wt-scrcpy](android.zh-CN.png) 并授权，点 **导入配置** 选择 `device.wt-device`，也可复制完整文件内容，点 **粘贴配置**。清除剪贴板里的副本，核对网页和设备端地址。反代部署必须使用完整配置，仅填地址和密钥不足以验证中继。
 3. 允许通知，点 **开始连接**。个人手机可选择在本机加密保存。设备密钥和配对信息或私有 CA 用 Android Keystore 保护，地址仍可见。保存或下次解锁时需验证锁屏凭据或强生物识别。也可随时移除保存的副本。
 4. 上线待命时，浏览器通过验证后才开始投屏。在 App 或通知中点 **停止远控** 可让手机离线。从最近任务移除也会停止。重启手机后需要再次启动 Shizuku 和共享。外出前先实测锁屏、切换网络、后台省电策略对连接的影响。

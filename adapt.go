@@ -453,7 +453,14 @@ func (r *rateControl) bitrateLimit(size int) int {
 // cautiously near that estimate, and never raise the user's FPS limit.
 func (r *rateControl) increase(now time.Duration, transferBps int, audio, hold bool) int {
 	rate, limit := r.target.bitrate, r.bitrateLimit(r.target.size)
-	if rate >= limit || r.stable == 0 || now-r.changed < probeInterval {
+	wait := probeInterval
+	// Let a clean first transfer establish full-size quality sooner.
+	// Keep the entire observation window for every subsequent probe.
+	if r.ultra() && r.target.size == r.limit.size && rate == initialVideoRate &&
+		r.changes == 0 && r.lastWindow == 0 && !hold && transferBps >= 2*rate {
+		wait /= 2
+	}
+	if rate >= limit || r.stable == 0 || now-r.changed < wait {
 		return rate
 	}
 	// Native motion can briefly spend much more than its target. Keep
@@ -480,7 +487,7 @@ func (r *rateControl) increase(now time.Duration, transferBps int, audio, hold b
 	if now < r.resumeProbing && estimate > rate {
 		estimate = rate + (estimate-rate)/2
 	}
-	if fresh && (r.lastWindow == 0 || now-r.lastWindow >= 3*time.Second) && now-r.stable >= time.Second && estimate*4 >= rate*5 {
+	if fresh && (r.lastWindow == 0 || now-r.lastWindow >= 3*time.Second) && now-r.stable >= wait && estimate*4 >= rate*5 {
 		// When recent transfers can already carry the original display,
 		// allow a larger step up to its budget. Test the rate in place
 		// before replacing the surface. Never accelerate a failed probe.
@@ -532,14 +539,13 @@ func (r *rateControl) increase(now time.Duration, transferBps int, audio, hold b
 // Use bytes at the encoder exit. Delivered bytes alone can hide excess
 // demand precisely when packets start to queue. Exclude keys so one large
 // picture cannot qualify, and expire estimates from before a pause.
-func (r *rateControl) surge(now, dt time.Duration, bytes, produced uint64, transferBps int) bool {
+func (r *rateControl) surge(now, dt time.Duration, bps float64, produced uint64, transferBps int) bool {
 	if transferBps > 0 {
 		r.transferRate, r.transferRateAt = transferBps, now
 	} else if now-r.transferRateAt > 3*time.Second {
 		r.transferRate = 0
 	}
 	rate := r.target.bitrate
-	bps := float64(bytes) * 8 / dt.Seconds()
 	if !r.ultra() || dt > 125*time.Millisecond || produced < 3 || bps <= float64(rate)*1.25 ||
 		rate >= initialVideoRate/2 && bps < float64(r.transferRate)*0.7 {
 		r.surgeSince = 0
@@ -663,7 +669,8 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 	total := src.deltaBytes.Load()
 	delta := total - r.deltaBytes
 	r.deltaBytes = total
-	surging := r.surge(now, dt, delta, produced, d.TransferBps)
+	encoderBps := float64(delta) * 8 / dt.Seconds()
+	surging := r.surge(now, dt, encoderBps, produced, d.TransferBps)
 	r.trackMotion(dt, produced, delta, idleHands && !lost && src.keyAt.Load() <= r.checked.Microseconds())
 	prev := r.previous
 	r.previous, r.captured, r.drops, r.checked = d, frames, drops, now
@@ -898,6 +905,11 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 	} else if produced >= 3 && !network && r.stable > 0 && now-r.stable >= 200*time.Millisecond {
 		r.overBudgetAt = 0
 	}
+	// A late acknowledgement may describe a queue that has already
+	// drained. Below one 60 Hz frame, require both a growing delay
+	// and enough encoder traffic to fill the estimated path.
+	burstPressure := behind >= 16*time.Millisecond ||
+		behind >= 8*time.Millisecond && extra >= 8*time.Millisecond && encoderBps >= float64(r.transferRate)
 	// Report the signal that changed the target, not a diagnosis of
 	// the device. When both limits change, identify the resize trigger.
 	reason := "delivery"
@@ -918,8 +930,7 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 		reason = "capture"
 		next.bitrate = max(initialVideoRate, next.bitrate*3/4)
 		r.probeFrom, r.stable = 0, 0
-	case surging && next.bitrate >= initialVideoRate/2 && !severe && (resumed || now-r.changed >= 500*time.Millisecond) &&
-		(extra >= 8*time.Millisecond || behind >= 16*time.Millisecond):
+	case surging && burstPressure && next.bitrate >= initialVideoRate/2 && !severe && (resumed || now-r.changed >= 500*time.Millisecond):
 		// Check delivery as well as demand. A busy encoder on a fast
 		// link should retain its full rate.
 		reason = "burst"
@@ -1114,11 +1125,16 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 	if next == r.target && r.lastAdjustment == "contact" && now-r.changed >= 200*time.Millisecond &&
 		now-r.changed < probeInterval && canRecover && progressing && !surging && !repeats &&
 		d.Mark > r.lastCut.Microseconds() && d.TransferBps > 0 {
-		budget := d.TransferBps * 3 / 4
-		if src.audio {
-			budget -= audioReserve
+		// Once Android reaches 120 FPS, a sparse report can understate
+		// demand. Apply the same 25% surge allowance per picture before
+		// restoring the pre-contact budget.
+		if src.fastAt.Load() < r.pressAt || produced > 0 && delta*8*uint64(r.fps)*4 <= produced*uint64(r.target.bitrate)*5 {
+			budget := d.TransferBps * 3 / 4
+			if src.audio {
+				budget -= audioReserve
+			}
+			next.bitrate = max(next.bitrate, min(r.beforePress, budget))
 		}
-		next.bitrate = max(next.bitrate, min(r.beforePress, budget))
 	}
 	// Once the full-size budget holds, another probe would postpone
 	// the resize by a second, often missing the gap between gestures.

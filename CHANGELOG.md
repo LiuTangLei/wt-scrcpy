@@ -1,5 +1,23 @@
 # Release notes
 
+## v0.6.14
+
+[Downloads](README.md#downloads) · [中文下载](README.zh-CN.md#下载) · [Session summary](docs/design.md#usb-session-summary)
+
+### 连续滑动与视频播放
+
+- Android 10 及以上请求 120 FPS 时，支持当前分辨率和处理速率的 H.265 硬件编码器可以提前申请更多处理能力。保持原有帧率上限和分辨率，实际耗电和温度取决于设备。
+- 连续滑动时，主机根据每帧数据量判断何时恢复画质。网络已经追上时，迟到的回执不会单独引发一次突发降码率。链路充足时，超清模式最快在稳定传输半秒后首次提升画质。
+- 播放器根据网页刷新节奏安排 24、25、30、60 和 120 FPS 画面。最多暂存一帧，触摸会立即结束等待。松手后从 120 回落到 60 FPS 时能更快恢复均匀显示。
+- 更新 USB 主机及配套采集文件，或更新独立 APK。使用中继时也请更新中继，再重新打开网页。无需重新配对。
+
+### Continuous motion and video
+
+- At 120 FPS on Android 10 or later, eligible HEVC hardware encoders request extra processing capacity for the current resolution. The capture limit and resolution stay the same. Power use and heat can vary by device.
+- During swipes the host checks per-frame demand before restoring quality. A late acknowledgement alone no longer triggers a burst cut after the queue drains. Ultra can raise quality after half a second of stable delivery on a fast link.
+- The player uses the page refresh clock to space 24, 25, 30, 60 and 120 FPS sources. It holds at most one frame and releases it on touch. It also detects the return to 60 FPS sooner after a fling.
+- Update the USB host together with its capture server or install the updated standalone APK. Update any relay and reopen the page. Your pairing stays in place.
+
 ## v0.6.13
 
 [Downloads](README.md#downloads) · [中文下载](README.zh-CN.md#下载) · [Session summary](docs/design.md#usb-session-summary)

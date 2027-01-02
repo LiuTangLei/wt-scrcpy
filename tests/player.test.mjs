@@ -307,21 +307,61 @@ test('a draw just before composition survives the next refresh without buffering
   assert.equal(frame(15, 252, 236), 1)
 })
 
-test('120 FPS pacing requires a live matching page clock and never delays contact', () => {
+test('120 FPS on a slower page only holds nearby frames, and contact always paints immediately', () => {
   const player = new Player({getContext() {}}, null, {})
   const clock = ticks => player.refresh(ticks.map(t => t + performance.timeOrigin))
   const frame = (i, time, last, active = false) => player.pacer.delay(Math.round(i * 1e6 / 120), time, last, active)
   for (let i = 1; i <= 12; ++i) assert.equal(frame(i, i * 1000 / 120, (i - 1) * 1000 / 120), 0)
   clock([50, 67, 83, 100])
-  assert.equal(frame(13, 102, 100), 0)
-  clock([75, 83, 92, 100])
-  assert.equal(frame(14, 104, 102), 6)
-  assert.equal(frame(15, 112, 110, true), 0)
-  // A previous draw already had a slot at 116.7 ms.
-  assert.equal(frame(16, 121, 112), 0)
-  assert.equal(frame(17, 127, 126), 6)
-  assert.equal(frame(18, 270, 268), 0)
-  clock([250, 258, 267, 275])
+  assert.equal(frame(13, 102, 100), 10)
+  assert.equal(frame(14, 111, 102), 0)
+  clock([92, 100, 108, 117])
+  assert.equal(frame(15, 120, 118), 6)
+  assert.equal(frame(16, 128, 126, true), 0)
+  // A previous draw already had a slot at 133.7 ms.
+  assert.equal(frame(17, 138, 128), 0)
+  assert.equal(frame(18, 144, 143), 6)
+  assert.equal(frame(19, 280, 278), 0)
+  clock([266, 275, 283, 291])
   player.resetRefresh()
-  assert.equal(frame(19, 278, 275), 0)
+  assert.equal(frame(20, 295, 292), 0)
+})
+
+test('video follows page refreshes, and contact or an expired clock cancels the wait', () => {
+  for (const [fps, hz, ticks] of [
+    [30, 60, [2, 2]], [24, 60, [2, 3, 2, 3]], [25, 60, [2, 2, 3, 2, 3]],
+    [60, 120, [2, 2]], [30, 120, [4, 4]], [24, 120, [5, 5]],
+  ]) {
+    const { pacer } = new Player({getContext() {}}, null, {})
+    const interval = 1000 / fps, step = 1000 / hz
+    let count = 0
+    const frame = (now, last, touch = false) =>
+      pacer.delay(Math.round(++count * interval * 1000), now, last, touch)
+    for (let i = 1; i <= 12; i++) frame(i * interval, (i - 1) * interval)
+    let tick = 12 * interval
+    for (const n of ticks) {
+      pacer.clock([3, 2, 1, 0].map(i => performance.timeOrigin + tick - i * step))
+      // The previous picture first becomes available one tick from here.
+      const arrival = tick + n * step - 4
+      assert.equal(frame(arrival, tick + 4), hz === 120 ? 6 : 7, fps + ' FPS on ' + hz + ' Hz')
+      tick += n * step
+    }
+    assert.equal(frame(tick + 8, tick + 4, true), 0)
+    if (fps < 60) assert.equal(frame(tick + 160, tick + 150), 0)
+  }
+})
+
+test('pace the return to 60 FPS after a fling without mistaking a single missed frame for a cadence change', () => {
+  const { pacer } = new Player({getContext() {}}, null, {})
+  pacer.clock([50, 67, 83, 100].map(t => performance.timeOrigin + t))
+  let pts = 0
+  const frame = step => {
+    pts += step
+    return pacer.delay(Math.round(pts * 1000), pts - 7, pts - step, false)
+  }
+  for (let i = 0; i < 12; i++) frame(1000 / 120)
+  assert.equal(frame(1000 / 60), 0)
+  assert.equal(frame(1000 / 120), 10) // A close pair still uses the 120 FPS limit.
+  for (let i = 0; i < 3; i++) assert.equal(frame(1000 / 60), 0)
+  assert.ok(frame(1000 / 60) > 0)
 })

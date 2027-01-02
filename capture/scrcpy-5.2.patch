@@ -688,7 +688,7 @@ new file mode 100644
  import android.view.Surface;
  
  import java.io.IOException;
-@@ -63,12 +67,39 @@
+@@ -63,12 +67,51 @@
          this.streamer = streamer;
          this.videoBitRate = options.getVideoBitRate();
          this.maxSize = options.getMaxSize();
@@ -726,10 +726,22 @@ new file mode 100644
 +            }
 +        }
 +        return requested;
++    }
++
++    // Reserve throughput to drain 120 FPS HEVC input without changing
++    // the presentation rate, quantizer budget or surface size.
++    private static void setProcessingRate(MediaFormat format, MediaCodecInfo.VideoCapabilities caps, Size size) {
++        final int operatingRate = 240;
++        if (caps.areSizeAndRateSupported(size.getWidth(), size.getHeight(), operatingRate)) {
++            format.setInteger(MediaFormat.KEY_OPERATING_RATE, operatingRate);
++        } else {
++            // The same format is reused after a resize or rotation.
++            format.removeKey(MediaFormat.KEY_OPERATING_RATE);
++        }
      }
  
      private void streamCapture() throws IOException, ConfigurationException {
-@@ -82,7 +113,13 @@
+@@ -82,7 +125,13 @@
              caps = null;
              alignment = 1;
          } else {
@@ -744,10 +756,12 @@ new file mode 100644
              assert caps != null; // caps cannot be null for a video codec
              alignment = Math.max(caps.getWidthAlignment(), caps.getHeightAlignment());
              Ln.d("Video codec size alignment requirement: " + alignment + "px");
-@@ -106,9 +143,11 @@
+@@ -106,9 +155,13 @@
              streamer.writeVideoHeader();
  
              int retainedResetReasons = 0;
++            boolean fastHevc = Build.VERSION.SDK_INT >= AndroidVersions.API_29_ANDROID_10 && caps != null && codec == VideoCodec.H265
++                    && format.getInteger(MediaFormat.KEY_FRAME_RATE) == 120 && mediaCodec.getCodecInfo().isHardwareAccelerated();
 +            boolean limitAvailable = Build.VERSION.SDK_INT >= AndroidVersions.API_29_ANDROID_10 && mediaCodec.getCodecInfo().isSoftwareOnly();
  
              do {
@@ -756,7 +770,7 @@ new file mode 100644
                  if ((resetReasons & CaptureControl.RESET_REASON_TERMINATED) != 0) {
                      break;
                  }
-@@ -118,12 +157,29 @@
+@@ -118,12 +171,32 @@
                      retainedResetReasons = 0;
                  }
  
@@ -778,7 +792,11 @@ new file mode 100644
  
                  format.setInteger(MediaFormat.KEY_WIDTH, size.getWidth());
                  format.setInteger(MediaFormat.KEY_HEIGHT, size.getHeight());
- 
+-
++                if (fastHevc) {
++                    setProcessingRate(format, caps, size);
++                }
++
 +                // 512 is reserved for persistent capture pressure. Keep the
 +                // direct input surface on hardware and at all larger sizes.
 +                boolean limitInput = limitAvailable && videoConstraints.getMaxSize() == 512;
@@ -786,7 +804,7 @@ new file mode 100644
                  Surface surface = null;
                  boolean mediaCodecStarted = false;
                  boolean captureStarted = false;
-@@ -131,14 +187,16 @@
+@@ -131,14 +204,16 @@
                      mediaCodec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
                      surface = mediaCodec.createInputSurface();
  
@@ -806,7 +824,7 @@ new file mode 100644
  
                      if (stopped.get()) {
                          alive = false;
-@@ -149,8 +207,7 @@
+@@ -149,8 +224,7 @@
                                      && (resetReasons & CaptureControl.RESET_REASON_DISPLAY_PROPERTIES_CHANGED) == 0;
                              streamer.writeSessionMeta(size.getWidth(), size.getHeight(), isClientResize);
  
@@ -816,7 +834,7 @@ new file mode 100644
                          }
  
                          // The capture might have been closed internally (for example if the camera is disconnected)
-@@ -161,17 +218,31 @@
+@@ -161,17 +235,31 @@
                          // Do not retry on broken pipe (expected on close) or on send timeout (EAGAIN)
                          throw e;
                      }
@@ -852,7 +870,7 @@ new file mode 100644
                      }
                      if (mediaCodecStarted) {
                          try {
-@@ -211,6 +282,16 @@
+@@ -211,6 +299,16 @@
  
          if (caps != null && videoConstraints.getEncoderCapabilities() == null) {
              assert !ignoreVideoEncoderConstraints : "caps != null implies !ignoreVideoEncoderConstraints";
@@ -869,7 +887,7 @@ new file mode 100644
              Ln.i("Applying video encoder constraints");
              videoConstraints = videoConstraints.withCapabilities(caps);
              boolean accepted = capture.applyNewVideoConstraints(videoConstraints);
-@@ -233,10 +314,11 @@
+@@ -233,10 +331,11 @@
              return false;
          }
  
@@ -883,7 +901,7 @@ new file mode 100644
  
          // Retry with a smaller size
          Ln.i("Retrying with -m" + newMaxSize + "...");
-@@ -255,19 +337,30 @@
+@@ -255,19 +354,30 @@
          return 0;
      }
  
@@ -921,7 +939,7 @@ new file mode 100644
                          firstFrameSent = true;
                          consecutiveErrors = 0;
                      }
-@@ -275,12 +368,13 @@
+@@ -275,12 +385,13 @@
                      ByteBuffer codecBuffer = codec.getOutputBuffer(outputBufferId);
                      streamer.writePacket(codecBuffer, bufferInfo);
                  }

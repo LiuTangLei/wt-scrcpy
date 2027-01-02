@@ -2184,17 +2184,21 @@ func TestLossReportsFromOneFlight(t *testing.T) {
 
 func TestMotionDemandNeedsDeliveryPressure(t *testing.T) {
 	for _, tc := range []struct {
-		preset      string
-		delta       uint64
-		lag         int64
-		transferBps int
-		want        int
+		preset       string
+		delta        uint64
+		lag, backlog int64
+		transferBps  int
+		want         int
 	}{
-		{"detail", 90000, 15, 14_000_000, 4_200_000},
-		{"detail", 90000, 0, 14_000_000, 6_000_000},
-		{"detail", 90000, 15, 24_000_000, 6_000_000},
-		{"detail", 0, 15, 14_000_000, 6_000_000},
-		{"balanced", 90000, 15, 14_000_000, 6_000_000},
+		{"detail", 90000, 15, 15, 14_000_000, 4_200_000},
+		{"detail", 90000, 15, 0, 14_000_000, 6_000_000},
+		{"detail", 90000, 15, 7, 14_000_000, 6_000_000},
+		{"detail", 90000, 15, 15, 16_000_000, 6_000_000},
+		{"detail", 90000, 17, 17, 16_000_000, 4_200_000},
+		{"detail", 90000, 0, 0, 14_000_000, 6_000_000},
+		{"detail", 90000, 15, 15, 24_000_000, 6_000_000},
+		{"detail", 0, 15, 15, 14_000_000, 6_000_000},
+		{"balanced", 90000, 15, 15, 14_000_000, 6_000_000},
 	} {
 		r := newRateControl(profiles[tc.preset], 120)
 		var src videoClock
@@ -2207,6 +2211,7 @@ func TestMotionDemandNeedsDeliveryPressure(t *testing.T) {
 				d.TransferBps = tc.transferBps
 			} else {
 				d.Mark -= tc.lag * 1000
+				src.latest.Store(now.Microseconds() - (tc.lag-tc.backlog)*1000)
 				src.deltaBytes.Add(tc.delta)
 			}
 			changed, resize := r.observe(now, &src, d, false)
@@ -2378,6 +2383,19 @@ func TestMotionReservationAtFirstContact(t *testing.T) {
 	if !r.startMotion(s.now, &s.clock) {
 		t.Fatal("did not rearm after the source reached 120 FPS")
 	}
+	reserve := r.target
+	s.clock.fastAt.Store(s.now.Microseconds() + 1)
+	for range 4 {
+		// 18.88 Mbps over 50 ms, but 28.32 Mbps at full cadence.
+		step(4, 118000, false)
+	}
+	if r.target != reserve {
+		t.Fatal("sparse feedback released the reserve while pictures were still too large")
+	}
+	step(6, 95000, false)
+	if r.target.bitrate <= reserve.bitrate || r.lastAdjustment != "recovery" {
+		t.Fatal("failed to restore quality once pictures fit at 120 FPS")
+	}
 }
 
 func TestMotionReservationYieldsToPathWarning(t *testing.T) {
@@ -2422,5 +2440,24 @@ func TestMotionReservationRequiresDemand(t *testing.T) {
 		if r.startMotion(r.checked+tc.age, &videoClock{}) {
 			t.Errorf("%s should retain the current quality", tc.name)
 		}
+	}
+}
+
+func TestUltraFirstQualityStep(t *testing.T) {
+	r := newRateControl(profiles["detail"], 120)
+	r.stable = time.Second
+	now := r.stable + probeInterval/2
+	const capacity = 2 * initialVideoRate
+	if r.increase(now-time.Millisecond, capacity, false, false) != initialVideoRate ||
+		r.increase(now, capacity-1, false, false) != initialVideoRate ||
+		r.increase(now, capacity, false, true) != initialVideoRate {
+		t.Fatal("unproven or held path spent the initial reserve")
+	}
+	if next := r.increase(now, capacity, false, false); next != 8_000_000 || r.probeFrom != initialVideoRate {
+		t.Fatalf("first step did not retain rollback rate, got %d", next)
+	}
+	r.recordChange("recovery", false)
+	if r.increase(now, capacity, false, false) != initialVideoRate {
+		t.Fatal("shortened a subsequent observation window")
 	}
 }
