@@ -654,7 +654,8 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 	// or while recovering from a failed one.
 	base := r.base
 	rtt := time.Duration(d.RTT) * time.Millisecond
-	if !lost && now >= r.resumeProbing && !r.probing(now) && received > 0 && uint64(received)*2 >= produced &&
+	progressing := received > 0 && uint64(received)*2 >= produced
+	if !lost && now >= r.resumeProbing && !r.probing(now) && progressing &&
 		rtt > base+20*time.Millisecond && lag-base < 120*time.Millisecond &&
 		lag >= rtt-12*time.Millisecond && lag <= rtt+30*time.Millisecond {
 		base = min(rtt, lag)
@@ -683,12 +684,15 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 	// all subsequent progress, and keep acting immediately on real loss.
 	behind := time.Duration(latest-max(d.Mark, r.clearThrough, src.queueStart.Load()))*time.Microsecond - base
 	// On lightly changing pictures a scheduling slip can outlast a frame.
-	// If the new and delivered deltas each fit in one packet, tolerate one
-	// feedback interval of jitter. Do not earn a higher rate on that sample.
+	// Allow one feedback interval of jitter if even the minimum bitrate
+	// covers the video in 50 ms and at least half the frames arrive.
+	// A pending key still counts as pressure. A completed small key
+	// need not count as a second late report.
+	const lightBytes = minVideoRate / 8 / 20
 	late := extra > 30*time.Millisecond
 	light := late && extra <= 50*time.Millisecond && behind <= 50*time.Millisecond &&
-		windowRate == 0 && delta <= 1200 && received > 0 && d.Mark > prev.Mark &&
-		d.Bytes > prev.Bytes && d.Bytes-prev.Bytes <= 1200 && d.Mark >= src.keyAt.Load()
+		windowRate == 0 && delta <= lightBytes && progressing && d.Mark > prev.Mark &&
+		d.Bytes > prev.Bytes && d.Bytes-prev.Bytes <= lightBytes && d.Mark >= src.keyAt.Load()
 	network := lost || late && !light || behind > 110*time.Millisecond
 	severe := lost || extra > 120*time.Millisecond || behind > 200*time.Millisecond
 	if network {

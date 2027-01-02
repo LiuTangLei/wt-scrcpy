@@ -802,13 +802,16 @@ func TestRecoveryThroughLightPlaybackJitter(t *testing.T) {
 	var clock videoClock
 	for ms := 1050; ms <= 15000; ms += 50 {
 		delay := 3
-		if phase := (ms - 1000) % 3000; phase >= 2200 && phase < 2450 {
+		// Once a second, delay the report immediately before a key
+		// and the one that confirms its 2.5 kB payload arrived.
+		if phase := ms % 1000; phase >= 900 || phase < 150 {
 			delay = 38
 		}
 		captured := ms * 24 / 1000
 		delivered := (ms - delay) * 24 / 1000
 		clock.frames.Store(uint64(captured))
 		clock.latest.Store(int64(captured * 1_000_000 / 24))
+		clock.keyAt.Store(int64(captured / 24 * 1_000_000))
 		clock.deltaBytes.Store(uint64(captured * 40))
 		d := delivery{
 			Mark: int64(delivered * 1_000_000 / 24), HeldMS: ms - delay - delivered*1000/24,
@@ -831,7 +834,7 @@ func TestRecoveryThroughLightPlaybackJitter(t *testing.T) {
 }
 
 func TestLightPlaybackDoesNotMaskPressure(t *testing.T) {
-	for _, cause := range []string{"delta burst", "pending key", "loss", "backlog"} {
+	for _, cause := range []string{"delta burst", "large completion", "pending key", "loss", "backlog"} {
 		t.Run(cause, func(t *testing.T) {
 			r := newRateControl(profiles["fast"], 120)
 			r.target.bitrate = 1_000_000
@@ -853,6 +856,8 @@ func TestLightPlaybackDoesNotMaskPressure(t *testing.T) {
 				switch cause {
 				case "delta burst":
 					s.clock.deltaBytes.Add(12_000)
+				case "large completion":
+					s.report.Bytes += 12_000
 				case "pending key":
 					s.clock.keyAt.Store(s.clock.latest.Load())
 				case "loss":
