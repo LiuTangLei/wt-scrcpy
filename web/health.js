@@ -147,7 +147,7 @@ export class LinkHistory {
 export const adjustmentLabels = {
   startup: '首帧传输较慢',
   capture: '采集排队', decoder: '解码或绘制落后', delivery: '传输延迟或丢帧',
-  burst: '编码码率突增', still: '为下次滑动预留带宽',
+  burst: '编码码率突增', contact: '为滑动提速预留带宽', still: '为下次滑动预留带宽',
   path: '往返耗时上升', loss: '丢包后窗口收缩', recovery: '尝试恢复画质', preset: '手动调整画质',
 }
 

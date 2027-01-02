@@ -201,6 +201,7 @@ type videoClock struct {
 	deltaBytes    atomic.Uint64
 	repeatBytes   atomic.Uint32 // smaller of two consecutive 100 ms repeats
 	keyAt         atomic.Int64
+	fastAt        atomic.Int64 // high-rate motion after a press, in host µs
 	capturePeak   atomic.Int64
 	queueStart    atomic.Int64 // earliest host marker that can still be queued
 	burstDrops    atomic.Uint64
@@ -309,7 +310,7 @@ func (v *videoClock) visibility(hidden bool, now time.Duration) string {
 func readVideo(ctx context.Context, r io.Reader, codec string, q chan videoFrame, clock *videoClock) error {
 	v := videoSource{codec: codec}
 	var group uint32
-	var repeated int
+	var repeated, fast int
 	var opening bool
 	skip := true
 	for {
@@ -367,6 +368,16 @@ func readVideo(ctx context.Context, r io.Reader, codec string, q chan videoFrame
 			clock.capturePeak.Store(queued)
 		}
 		mark := clock.mark(frame, captured, opening)
+		// A fixed 60 FPS source needs at most one press reservation. Only
+		// Android timestamps can distinguish faster motion from an ADB burst.
+		if !opening && deltaUS > 0 && deltaUS <= 1_000_000/90 {
+			fast++
+			if fast == 6 {
+				clock.fastAt.Store(mark)
+			}
+		} else {
+			fast = 0
+		}
 		if key {
 			opening = false
 			clock.keyAt.Store(mark)

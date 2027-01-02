@@ -4,7 +4,7 @@
 
 Control your Android phone from Safari or Chrome. A [modified capture server](capture/scrcpy-5.2.patch) based on [scrcpy 5.2](https://github.com/Genymobile/scrcpy/releases/tag/v5.2) captures the screen and optional device audio. WebTransport carries media and input. **No public IP at home is required.** Have the phone connect to your relay on its own, or connect over USB to an always-on computer.
 
-[**Choose a download**](#downloads) · [v0.6.12](https://github.com/LiuTangLei/wt-scrcpy/releases/tag/v0.6.12) · [Android APK](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.12/wt-scrcpy-v0.6.12-android.apk) · [APK signer](SECURITY.md#android-release-identity) · [Checksums](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.12/SHA256SUMS)
+[**Choose a download**](#downloads) · [v0.6.13](https://github.com/LiuTangLei/wt-scrcpy/releases/tag/v0.6.13) · [Android APK](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.13/wt-scrcpy-v0.6.13-android.apk) · [APK signer](SECURITY.md#android-release-identity) · [Checksums](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.13/SHA256SUMS)
 
 Each relay handles one Android phone and one operator at a time. Automatic mode prefers hardware codecs. H.265, AV1 and H.264, capture limits up to 120 FPS, AAC playback, multi-touch and an immersive phone interface are supported.
 
@@ -29,14 +29,14 @@ The iPhone needs only a browser. **Keep your existing HTTPS site.** [Set up a re
 
 | System | Download | Start |
 | --- | --- | --- |
-| Windows | [Intel / AMD x64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.12/wt-scrcpy-v0.6.12-windows-amd64.zip) · [ARM64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.12/wt-scrcpy-v0.6.12-windows-arm64.zip) | `Start.cmd` |
-| macOS | [Apple silicon](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.12/wt-scrcpy-v0.6.12-darwin-arm64.zip) · [Intel](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.12/wt-scrcpy-v0.6.12-darwin-amd64.zip) | `Start.command` |
-| Linux | [Intel / AMD x64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.12/wt-scrcpy-v0.6.12-linux-amd64.zip) · [ARM64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.12/wt-scrcpy-v0.6.12-linux-arm64.zip) | `./start.sh` |
-| Android 11+ | [APK · arm64-v8a / x86_64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.12/wt-scrcpy-v0.6.12-android.apk) | Install on the phone being controlled |
+| Windows | [Intel / AMD x64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.13/wt-scrcpy-v0.6.13-windows-amd64.zip) · [ARM64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.13/wt-scrcpy-v0.6.13-windows-arm64.zip) | `Start.cmd` |
+| macOS | [Apple silicon](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.13/wt-scrcpy-v0.6.13-darwin-arm64.zip) · [Intel](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.13/wt-scrcpy-v0.6.13-darwin-amd64.zip) | `Start.command` |
+| Linux | [Intel / AMD x64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.13/wt-scrcpy-v0.6.13-linux-amd64.zip) · [ARM64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.13/wt-scrcpy-v0.6.13-linux-arm64.zip) | `./start.sh` |
+| Android 11+ | [APK · arm64-v8a / x86_64](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.13/wt-scrcpy-v0.6.13-android.apk) | Install on the phone being controlled |
 
-Download the ZIP matching the computer or server running wt-scrcpy. Compare the SHA-256 with [SHA256SUMS](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.12/SHA256SUMS). Windows builds are unsigned and macOS builds are unnotarized. You can [build from source](#build-from-source). Verify the [APK signer](SECURITY.md#android-release-identity) before granting access. The APK is optional for USB, where it provides touch, sound and motion tests.
+Download the ZIP matching the computer or server running wt-scrcpy. Compare the SHA-256 with [SHA256SUMS](https://github.com/LiuTangLei/wt-scrcpy/releases/download/v0.6.13/SHA256SUMS). Windows builds are unsigned and macOS builds are unnotarized. You can [build from source](#build-from-source). Verify the [APK signer](SECURITY.md#android-release-identity) before granting access. The APK is optional for USB, where it provides touch, sound and motion tests.
 
-**Upgrading to v0.6.12** aligns continuous playback with the page clock and keeps touch responsive. Replace the complete USB host package including the new capture JAR or update the standalone APK. Update any relay you run and reopen the page. Saved pairing stays in place.
+**Upgrading to v0.6.13** improves the first swipe when motion speeds up. Update the USB host or standalone APK and any relay you use, then reopen the page. Saved pairing stays in place.
 
 ## Try a direct connection on a computer
 
@@ -150,7 +150,7 @@ For single-packet loss protection, each audio datagram repeats the preceding fra
 
 **Ultra** requests the phone’s native resolution up to a 3200 px long edge. A 1080 × 2400 display can stream at 1080 × 2400. Smaller displays stay at their original size. Check **FPS → Video** for the dimensions in use. On a metered connection, **Balanced** or **Fast** can save data.
 
-Since v0.6.0, the default is **Ultra**. The browser remembers any preset you select. Updating to v0.6.12 keeps your preset, key, codec, frame rate and full screen preferences.
+Since v0.6.0, the default is **Ultra**. The browser remembers any preset you select. Updating to v0.6.13 keeps your preset, key, codec, frame rate and full screen preferences.
 
 Use **Auto** to pick a codec. Both video menus flag formats the browser cannot decode before you connect. The actual size and Android encoder are checked during connection. The gateway ranks encoders reported by Android and the browser's supported codecs. On Android 10 and later, a hardware encoder gets priority when its [performance points](https://developer.android.com/media/optimize/performance/codec) cover the requested size and FPS. When hardware paths are tied, Ultra prefers AV1 if the browser accepts a hardware preference and reports smooth, power-efficient decoding. Other ties favor HEVC, then AV1, then AVC. If Android only offers software encoders, AVC usually costs less CPU. You can explicitly select a codec.
 
@@ -173,6 +173,8 @@ Start the **USB host** with `-session-stats` to print one [local summary](docs/d
 Presses, lifts and text share a reliable input stream. Losing a heartbeat no longer makes a tap wait for its retransmission. About 18 ms after a press or lift, the client sends one extra copy by datagram. It can fill only the next gap in the command sequence. A delayed original cannot trigger it again. Motion and delivery feedback use datagrams. While a finger is down, the browser confirms it every 50 ms. After 400 ms without a valid confirmation, the host cancels the gesture. You can [measure input during a short outage](CONTRIBUTING.md#measure-input-during-packet-loss) and check the final drag position locally.
 
 The table shows target ceilings. Starting in **Ultra** or switching to it uses an initial budget of up to 6 Mbps at the requested resolution. On a clear link the target can rise to 20 Mbps at 60 FPS or 30 Mbps at 120 FPS. The media worker receives, decodes and draws independently of the page controls. During motion it sends delivery counters up to 20 times a second. On either relay leg, rising QUIC round-trip times or a shrinking send window after loss can trigger an earlier response. If the network falls behind, wt-scrcpy asks the Android encoder for fewer bits first. Sustained pressure can reduce the long edge after you lift your fingers. The selected FPS limit stays in place. As the link clears, the browser measures payload delivery over three consecutive windows. For 750 ms after you lift your finger or scroll, bitrate can rise while increases in capture size wait. With sufficient bandwidth, Ultra can skip intermediate sizes and return to native resolution. Both frame rates can drop to a video target of 550 kbps on a very slow link. Text may look softer at that rate. The actual stream can exceed a target or fall short of the selected size.
+
+With **Ultra at 120 FPS**, a swipe can double the rate of a 60 FPS source before the encoder adapts. The host forwards the touch immediately. If recent frames would fill the link at the higher rate, it can briefly reduce the bitrate while keeping the same resolution. Quality can start recovering after 200 ms of the reservation. Another reservation requires evidence that the source sped up.
 
 The browser reports the first complete frame before decoding. A slow transfer can reduce the initial bitrate. If the path is very narrow and even repeated still frames remain large, the host can reduce resolution before the first swipe.
 

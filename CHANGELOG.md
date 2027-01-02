@@ -1,5 +1,23 @@
 # Release notes
 
+## v0.6.13
+
+[Downloads](README.md#downloads) · [中文下载](README.zh-CN.md#下载) · [Session summary](docs/design.md#usb-session-summary)
+
+### 滑动开始时的响应
+
+- 有些画面平时以 60 FPS 播放，手指一滑就提速到 120 FPS。编码器来不及缩小每帧的数据量时，刚滑出的几帧会在网络里排队。
+- 超清模式请求 120 FPS 时，主机先把按下事件发给安卓。只有在最近几帧的数据量显示提速可能占满链路时，才临时降低码率。分辨率和帧率上限保持不变。
+- 200 毫秒后，送达情况良好且数据量回稳时，主机就可以提前恢复画质。固定帧率的视频不会因连续点击反复预留带宽。主机根据安卓画面时间戳判断是否真的提速，避免把 USB 集中到达的帧误认为高帧率。
+- 更新 USB 主机或独立 APK。使用中继时也请更新中继并重新打开网页，以便在统计信息里查看调整原因。已保存的配对和偏好继续有效。
+
+### Swipe response
+
+- Some apps switch from 60 to 120 FPS on touch. The first frames can fill a network queue before the encoder adjusts its output per frame.
+- In Ultra at 120 FPS, the host forwards the press first. It trims bitrate temporarily if recent frame sizes indicate the faster stream could fill the link. Resolution and the FPS ceiling stay unchanged.
+- After 200 ms, healthy delivery and a settled encoder can restore quality early. Android frame timestamps have to confirm faster motion before another reservation. This keeps repeated taps on a fixed-rate video or a burst of delayed USB reads from triggering repeated cuts.
+- Update the USB host or standalone APK. If you use a relay, update it and reopen the page to see the new adjustment reason. Saved pairing and preferences stay in place.
+
 ## v0.6.12
 
 [Downloads](README.md#downloads) · [中文下载](README.zh-CN.md#下载) · [Session summary](docs/design.md#usb-session-summary)

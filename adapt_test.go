@@ -2325,3 +2325,81 @@ func TestUltraRepeatHeadroom(t *testing.T) {
 		t.Fatal("ordinary repeats without a path estimate should leave a boost intact")
 	}
 }
+
+func TestMotionReservationAtFirstContact(t *testing.T) {
+	r := newRateControl(profiles["detail"], 120)
+	r.target.bitrate = 26_000_000
+	var s motionSample
+	s.clock.audio = true
+	s.clock.longEdge.Store(2400)
+	s.now = time.Second
+	step := func(count uint64, bytes uint64, idle bool) {
+		s.now += 50 * time.Millisecond
+		s.clock.frames.Add(count)
+		s.clock.deltaBytes.Add(bytes)
+		s.clock.latest.Store(s.now.Microseconds())
+		s.report.Mark = (s.now - 20*time.Millisecond).Microseconds()
+		s.report.Bytes += int64(bytes)
+		s.report.Received += int64(count)
+		s.report.Drawn += int64(count)
+		s.report.TransferBps = 32_000_000
+		if _, resize := r.observe(s.now, &s.clock, s.report, idle); resize || s.clock.flush.Load() {
+			t.Fatal("contact must keep the surface and prediction chain")
+		}
+	}
+	for range 3 {
+		step(3, 158000, true)
+	}
+	if !r.startMotion(s.now, &s.clock) || r.target.bitrate != 16_000_000 || r.lastAdjustment != "contact" {
+		t.Fatalf("60 FPS above available 120 FPS budget: %+v", r.target)
+	}
+	for i := 1; i <= 4; i++ {
+		step(3, 95000, false)
+		if i < 4 && r.target.bitrate != 16_000_000 {
+			t.Fatal("released the bitrate reserve during the initial burst")
+		}
+	}
+	if r.target.bitrate != 23_700_000 || r.lastAdjustment != "recovery" {
+		t.Fatalf("expected measured recovery with room for audio: %+v", r.target)
+	}
+	for range 12 {
+		step(3, 145000, true)
+	}
+	if r.startMotion(s.now, &s.clock) {
+		t.Fatal("kept cutting a constant 60 FPS video")
+	}
+	step(6, 145000, false)
+	step(3, 145000, true)
+	if r.startMotion(s.now, &s.clock) {
+		t.Fatal("a batch of buffered frames must not rearm motion detection")
+	}
+	s.clock.fastAt.Store(s.now.Microseconds())
+	r.changed = s.now // an upward probe must not block a fresh press
+	if !r.startMotion(s.now, &s.clock) {
+		t.Fatal("did not rearm after the source reached 120 FPS")
+	}
+}
+
+func TestMotionReservationRequiresDemand(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		fps, capacity int
+		frames, bytes uint64
+		age           time.Duration
+	}{
+		{"60 FPS ceiling", 60, 32_000_000, 3, 150000, 0},
+		{"already fast", 120, 32_000_000, 6, 150000, 0},
+		{"spare bandwidth", 120, 44_000_000, 3, 120000, 0},
+		{"measurement ceiling", 120, maxWindowRate, 3, 180000, 0},
+		{"stale", 120, 32_000_000, 3, 150000, 150 * time.Millisecond},
+	} {
+		r := newRateControl(profiles["detail"], tc.fps)
+		r.target.bitrate = 20_000_000
+		r.checked = time.Second
+		r.previous.TransferBps = tc.capacity
+		r.trackMotion(50*time.Millisecond, tc.frames, tc.bytes, true)
+		if r.startMotion(r.checked+tc.age, &videoClock{}) {
+			t.Errorf("%s should retain the current quality", tc.name)
+		}
+	}
+}

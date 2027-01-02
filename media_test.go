@@ -387,6 +387,25 @@ func TestRepairOnlyTheCurrentPredictionChain(t *testing.T) {
 	}
 }
 
+func TestPressRearmUsesAndroidFrameIntervals(t *testing.T) {
+	for _, step := range []uint32{16667, 8333} {
+		var wire videoWire
+		wire.record(0x80000000, 460, 1024, "")
+		wire.record(0x40000000, 0, 7, "\x00\x00\x01\x67\x42\xe0\x28")
+		wire.record(0x20000000, 1, 3, "idr")
+		for i := uint32(1); i <= 6; i++ {
+			wire.record(0, 1+i*step, 1, "p")
+		}
+		src := &videoClock{start: time.Now()}
+		if err := readVideo(t.Context(), &wire, "h264", make(chan videoFrame, 8), src); err != io.EOF {
+			t.Fatal(err)
+		}
+		if (src.fastAt.Load() > 0) != (step == 8333) {
+			t.Errorf("interval %d µs, marker %d", step, src.fastAt.Load())
+		}
+	}
+}
+
 func TestSyncWhenMotionEnds(t *testing.T) {
 	var wire videoWire
 	wire.record(0x80000000, 460, 1024, "")

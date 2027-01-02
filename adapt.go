@@ -71,7 +71,10 @@ type rateControl struct {
 	provenEdge              int
 	captureStall            bool
 	producing               bool
-	scrollUntil             time.Duration
+
+	pressDemand, beforePress int
+	pressAt                  int64
+	scrollUntil              time.Duration
 
 	// A failed bandwidth probe should not repeatedly disrupt a good picture.
 	probeFrom, probeLimit int
@@ -148,7 +151,7 @@ func (r *rateControl) ultra() bool {
 // the measured recovery window just because the user selected more detail.
 func (r *rateControl) preset(q profile, now time.Duration) (changed, resize bool) {
 	next := q.forFPS(r.fps)
-	r.overBudgetAt, r.provenEdge = 0, 0
+	r.overBudgetAt, r.provenEdge, r.pressDemand = 0, 0, 0
 	limited := r.target.bitrate < r.limit.bitrate
 	// A smaller preset can coincide with the temporary surface. Preserve
 	// the encoder's recovery deadline through a quick down-and-up change.
@@ -542,6 +545,43 @@ func (r *rateControl) surge(now, dt time.Duration, bytes, produced uint64, trans
 	return now-r.surgeSince >= 90*time.Millisecond
 }
 
+// A 120 FPS encoder may keep the last 60 FPS byte budget per picture
+// for the first few frames of a swipe. Estimate that load from deltas
+// before contact. A key, a sparse source or stale feedback cannot arm it.
+func (r *rateControl) trackMotion(dt time.Duration, produced, bytes uint64, idle bool) {
+	if r.fps != 120 || !r.ultra() || dt > 125*time.Millisecond {
+		r.pressDemand = 0
+		return
+	}
+	hz := produced * uint64(time.Second) / uint64(dt)
+	if !idle || produced < 2 || hz < 40 || hz > 84 {
+		r.pressDemand = 0
+		return
+	}
+	load := int(min(2*maxWindowRate, bytes*8*120/produced))
+	if r.pressDemand != 0 {
+		load = (2*r.pressDemand + load) / 3
+	}
+	r.pressDemand = load
+}
+
+// Reserve headroom only after the first down is on the control socket.
+// A saturated measurement gives no upper bound on the path.
+func (r *rateControl) startMotion(now time.Duration, src *videoClock) bool {
+	rate, capacity := r.target.bitrate, r.previous.TransferBps
+	if r.pressDemand <= rate*3/2 || capacity <= 0 || capacity >= maxWindowRate || r.pressDemand < capacity ||
+		rate <= initialVideoRate || r.target.size != r.limit.size || r.slow != 0 || r.flushed ||
+		now-r.checked > 100*time.Millisecond || now-max(r.lastCut, r.resized) < 500*time.Millisecond ||
+		now < r.scrollUntil || now < r.resumeProbing || src.fastAt.Load() < r.pressAt {
+		return false
+	}
+	r.beforePress, r.pressDemand, r.pressAt = rate, 0, now.Microseconds()
+	r.target.bitrate = max(initialVideoRate, rate/2, min(rate*7/10, capacity/2))
+	r.changed, r.lastCut, r.stable, r.probeFrom = now, now, 0, 0
+	r.recordChange("contact", false)
+	return true
+}
+
 // Two large 100 ms repeats can precede an oversized first frame when
 // motion resumes. Keep the current picture and adjust only the bitrate.
 func (r *rateControl) afterRepeats(now time.Duration, repeatBytes uint32) int {
@@ -617,6 +657,7 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 	delta := total - r.deltaBytes
 	r.deltaBytes = total
 	surging := r.surge(now, dt, delta, produced, d.TransferBps)
+	r.trackMotion(dt, produced, delta, idleHands && !lost && src.keyAt.Load() <= r.checked.Microseconds())
 	prev := r.previous
 	r.previous, r.captured, r.drops, r.checked = d, frames, drops, now
 	age := now - time.Duration(d.Mark)*time.Microsecond
@@ -1060,6 +1101,17 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 	// until motion can test the rate. Otherwise use the partial step.
 	if partial && repeats && now-r.transferRateAt < time.Second && r.transferRateAt > max(r.lastCut, r.resized) && r.transferRate >= r.nativeRate()*3/2 {
 		next.size = r.target.size
+	}
+	// Restore a temporary reservation without waiting a full probe interval.
+	// Any intervening cut or resize takes priority and cancels this return.
+	if next == r.target && r.lastAdjustment == "contact" && now-r.changed >= 200*time.Millisecond &&
+		now-r.changed < probeInterval && canRecover && progressing && !surging && !repeats &&
+		d.Mark > r.lastCut.Microseconds() && d.TransferBps > 0 {
+		budget := d.TransferBps * 3 / 4
+		if src.audio {
+			budget -= audioReserve
+		}
+		next.bitrate = max(next.bitrate, min(r.beforePress, budget))
 	}
 	// Once the full-size budget holds, another probe would postpone
 	// the resize by a second, often missing the gap between gestures.

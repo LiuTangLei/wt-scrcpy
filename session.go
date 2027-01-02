@@ -606,6 +606,11 @@ func serveMirror(parent context.Context, s *wt.Session, m *mirror, stream *wt.St
 			if err := c.handle(e); err != nil {
 				return fmt.Errorf("device input: %w", err)
 			}
+			if e.Type == "down" && len(c.fingers) == 1 && c.fingers[e.ID].ID != 0 && rates.startMotion(time.Since(clock.start), clock) {
+				if err := c.setVideoLimits(rates.target, false); err != nil {
+					return fmt.Errorf("video limits: %w", err)
+				}
+			}
 			// A fling continues after lift. Keep upgrades out of that
 			// motion without delaying rate changes or emergency cuts.
 			if e.Type == "up" || e.Type == "scroll" {
