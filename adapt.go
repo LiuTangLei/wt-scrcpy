@@ -682,7 +682,14 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 	// establish a network backlog during that capture gap. Count
 	// all subsequent progress, and keep acting immediately on real loss.
 	behind := time.Duration(latest-max(d.Mark, r.clearThrough, src.queueStart.Load()))*time.Microsecond - base
-	network := lost || extra > 30*time.Millisecond || behind > 110*time.Millisecond
+	// On lightly changing pictures a scheduling slip can outlast a frame.
+	// If the new and delivered deltas each fit in one packet, tolerate one
+	// feedback interval of jitter. Do not earn a higher rate on that sample.
+	late := extra > 30*time.Millisecond
+	light := late && extra <= 50*time.Millisecond && behind <= 50*time.Millisecond &&
+		windowRate == 0 && delta <= 1200 && received > 0 && d.Mark > prev.Mark &&
+		d.Bytes > prev.Bytes && d.Bytes-prev.Bytes <= 1200 && d.Mark >= src.keyAt.Load()
+	network := lost || late && !light || behind > 110*time.Millisecond
 	severe := lost || extra > 120*time.Millisecond || behind > 200*time.Millisecond
 	if network {
 		// A stalled network can deliver several frames at once. Dropping
@@ -848,6 +855,7 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 	}
 	// Surface replacement is more expensive. Defer it until there's no
 	// active pointer, and avoid repeated changes during transient spikes.
+	canRecover := !network && !late && r.decoderSince == 0 && windowRate == 0 && received > 0
 	settled := r.resized == 0 || now-r.resized >= 5*time.Second
 	if idleHands && !windowCut && (settled || captureRate > 0 && now-r.resized >= time.Second) {
 		// Android can start below the requested size, e.g. after an encoder
@@ -933,7 +941,7 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 		} else if r.decoderSince != 0 && now-r.decoderSince >= time.Second {
 			resizeReason = "decoder"
 			next.size = lowerSize(active)
-		} else if !network && r.decoderSince == 0 && windowRate == 0 && received > 0 && now >= r.tryLarger &&
+		} else if canRecover && now >= r.tryLarger &&
 			now >= r.scrollUntil && r.resized > 0 && r.stable > 0 && !r.probing(now) &&
 			(r.tryLarger == 0 || queueUS < 30_000 && peak < 65_000) {
 			// Use a proven budget before trying another rate increase. A
@@ -976,7 +984,7 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 	// the resize by a second, often missing the gap between gestures.
 	nativePending := r.ultra() && edge == r.target.size && r.target.size < r.limit.size &&
 		r.directRecovery() && r.target.bitrate >= r.nativeRate()
-	if !nativePending && (next == r.target || partial) && !network && r.decoderSince == 0 && windowRate == 0 && received > 0 && !repeats {
+	if !nativePending && (next == r.target || partial) && canRecover && !repeats {
 		// During a drag or fling, only spend extra bandwidth that recent
 		// payload transfers have demonstrated. Keep restoring a reduced budget.
 		skipSmallProbe := (!idleHands || now < r.scrollUntil) && r.target.bitrate >= r.limit.initial().bitrate

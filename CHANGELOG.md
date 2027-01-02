@@ -9,6 +9,7 @@
 - 顶部的 ≈ FPS 按网页刷新时的新画面估算。同一次刷新之前的多次绘制只计一次。点开视频详情可以比较接收、解码、绘制、更新间隔 P95 和最大值。
 - 在接近 60 FPS 的连续画面中，播放器最多暂存一张提前到达的帧，计划等待不超过 12 毫秒。触控、刚操作过的画面和持续 120 FPS 的视频直接绘制。
 - 减少周期性大关键帧。浏览器利用普通帧估算带宽，大帧传到一半遇到拥塞时也能反馈进度。如果补出的关键帧再次丢失，主机可以立即请求替换。
+- 画面变化很小时，短暂的反馈延迟不会轻易打断码率恢复。出现丢包、关键帧堵塞或持续积压时仍会降档。
 - 超清在网络降档后遇到首次轻度采集积压，且帧率仍接近上限时，最快 5 秒可尝试恢复一档。USB 主机的可选会话摘要新增 `near60`，涵盖没有触控的连续播放。
 - 更新 USB 主机或独立版 APK 和所用的中继，重新打开网页即可。采集 JAR 与 v0.6.10 相同，无需重新配对。
 
@@ -17,6 +18,7 @@
 - The ≈ FPS badge estimates page refreshes with a new frame. Several draws before the same refresh count once. Tap it for receive, decode and draw rates plus P95 and maximum update gaps.
 - For playback near 60 FPS, the player can hold one early frame with a scheduled wait of up to 12 ms. Touch, recent input and sustained 120 FPS streams bypass pacing.
 - Fewer periodic keys reduce delivery spikes. The browser measures ordinary video transfers and reports progress during a stalled frame. The host can replace a newly discarded repair key immediately.
+- During light playback, brief feedback jitter is less likely to reverse bitrate recovery. Loss, queued keys and growing backlogs still trigger congestion control.
 - When a network reduction precedes a mild capture backlog near the requested FPS, Ultra can retry one size step after five seconds. Optional USB summaries include `near60` windows during hands-off playback.
 - Update the USB host or standalone APK and any relay, then reopen the page. The capture JAR is unchanged from v0.6.10. Saved pairing stays in place.
 

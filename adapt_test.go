@@ -794,6 +794,82 @@ func TestRecoveryBetweenPictures(t *testing.T) {
 	}
 }
 
+// Short scheduling delays can cover a whole frame at 24 FPS. Even on a
+// clean path, the probe then sees consecutive late delivery reports.
+func TestRecoveryThroughLightPlaybackJitter(t *testing.T) {
+	r := newRateControl(profiles["fast"], 120)
+	r.target.bitrate = minVideoRate
+	var clock videoClock
+	for ms := 1050; ms <= 15000; ms += 50 {
+		delay := 3
+		if phase := (ms - 1000) % 3000; phase >= 2200 && phase < 2450 {
+			delay = 38
+		}
+		captured := ms * 24 / 1000
+		delivered := (ms - delay) * 24 / 1000
+		clock.frames.Store(uint64(captured))
+		clock.latest.Store(int64(captured * 1_000_000 / 24))
+		clock.deltaBytes.Store(uint64(captured * 40))
+		d := delivery{
+			Mark: int64(delivered * 1_000_000 / 24), HeldMS: ms - delay - delivered*1000/24,
+			RTT: 3, Bytes: int64(delivered*40 + delivered/24*2500), Received: int64(delivered), Drawn: int64(delivered),
+		}
+		if d.Mark == r.previous.Mark {
+			d.HeldMS = r.previous.HeldMS + 50
+		}
+		prev := r.target
+		if _, resize := r.observe(time.Duration(ms)*time.Millisecond, &clock, d, true); resize || r.target.bitrate < prev.bitrate {
+			t.Fatalf("small updates rolled back at %d ms: %+v to %+v", ms, prev, r.target)
+		}
+		if delay == 38 && r.target != prev {
+			t.Fatal("late reports should not increase the bitrate")
+		}
+	}
+	if r.target != r.limit {
+		t.Fatalf("24 FPS stream still limited after 14s: %+v", r.target)
+	}
+}
+
+func TestLightPlaybackDoesNotMaskPressure(t *testing.T) {
+	for _, cause := range []string{"delta burst", "pending key", "loss", "backlog"} {
+		t.Run(cause, func(t *testing.T) {
+			r := newRateControl(profiles["fast"], 120)
+			r.target.bitrate = 1_000_000
+			var s motionSample
+			for range 10 {
+				s.step(r, 3*time.Millisecond, 15, true)
+			}
+			if r.probeFrom == 0 {
+				t.Fatal("expected an active probe")
+			}
+			for range 2 {
+				s.now += 75 * time.Millisecond
+				s.clock.latest.Store(s.now.Microseconds())
+				s.clock.frames.Add(2)
+				s.report.Mark = s.now.Microseconds() - 38_000
+				s.report.Received += 2
+				s.report.Drawn += 2
+				s.report.Bytes += 80
+				switch cause {
+				case "delta burst":
+					s.clock.deltaBytes.Add(12_000)
+				case "pending key":
+					s.clock.keyAt.Store(s.clock.latest.Load())
+				case "loss":
+					s.clock.recordWindow(800_000)
+				case "backlog":
+					s.report.Mark -= 30_000
+					s.report.HeldMS = 30
+				}
+				r.observe(s.now, &s.clock, s.report, true)
+			}
+			if r.target.bitrate >= 1_000_000 {
+				t.Fatalf("small completions concealed %s: %+v", cause, r.target)
+			}
+		})
+	}
+}
+
 func TestIdleFeedbackCannotEarnAProbe(t *testing.T) {
 	r := newRateControl(profiles["fast"], 120)
 	var s motionSample
