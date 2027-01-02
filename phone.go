@@ -249,12 +249,14 @@ func (m *mirror) readMetadata(ctx context.Context) error {
 // A long gap on a still screen can inflate the first moving frame.
 // Cap the time used for encoder rate control at one 60 Hz interval even
 // with a 120 FPS ceiling. MediaCodec preserves the output timestamps.
+// Ask for sync frames on demand. A periodic key can occupy several
+// refreshes at native resolution even when every delta fits in one.
 func videoArgs(q profile, enc videoEncoder, fps int) []string {
 	rate := strconv.Itoa(fps)
 	q = q.forFPS(fps).initial()
 	return []string{
 		"video_codec=" + enc.Codec, "video_encoder=" + enc.Name,
-		"video_codec_options=i-frame-interval:float=" + strconv.Itoa(keyIntervalSeconds) + ",frame-rate=" + rate + ",max-bframes=0,max-pts-gap-to-encoder:long=16667",
+		"video_codec_options=i-frame-interval:float=-1,frame-rate=" + rate + ",max-bframes=0,max-pts-gap-to-encoder:long=16667",
 		"max_fps=" + rate, "max_size=" + strconv.Itoa(q.size), "video_bit_rate=" + strconv.Itoa(q.bitrate),
 	}
 }

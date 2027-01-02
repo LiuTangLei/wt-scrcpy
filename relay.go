@@ -176,11 +176,14 @@ func (r *relay) forward(browser *wt.Session, control *wt.Stream, input *bufio.Sc
 	}
 	defer device.CloseWithError(0, "detached")
 
-	go relayMedia(ctx, device, browser)
-	go relayDatagrams(ctx, browser, device, func(n int) bool { return n == moveSize || n == feedbackSize || n == edgeSize })
-	if h.Audio {
-		go relayDatagrams(ctx, device, browser, func(n int) bool { return n >= 13 && n <= audioDatagram })
-	}
+	var video relayVideo
+	go video.forward(ctx, device, browser)
+	go relayDatagrams(ctx, browser, device, func(data []byte) bool {
+		return len(data) == moveSize || len(data) == feedbackSize || len(data) == edgeSize
+	})
+	go relayDatagrams(ctx, device, browser, func(data []byte) bool {
+		return video.fromDevice(data, h.Audio)
+	})
 	// Only the device responds to pings, so the displayed RTT includes
 	// both network legs. A FIN reaches the operator after scrcpy cleanup.
 	timing := relayTiming{pending: make(map[uint32]time.Time)}
@@ -252,26 +255,51 @@ func relayMessages(from, to *wt.Stream, lines *bufio.Scanner, timeout time.Durat
 	}
 }
 
-func relayDatagrams(ctx context.Context, from, to *wt.Session, allowed func(int) bool) {
+func relayDatagrams(ctx context.Context, from, to *wt.Session, allowed func([]byte) bool) {
 	for {
 		data, err := from.ReceiveDatagram(ctx)
 		if err != nil {
 			return
 		}
-		if allowed(len(data)) {
+		if allowed(data) {
 			_ = to.SendDatagram(data)
 		}
 	}
 }
 
-func relayMedia(ctx context.Context, from, to *wt.Session) {
+// Each relay session owns a small set of outgoing video writes. A
+// retirement hint is consumed here and never reaches the browser.
+type relayVideo struct {
+	writes sync.Map // device stream ID → cancel browser write
+}
+
+const retireHint byte = 0x74
+
+func retirePacket(id uint64) []byte {
+	var packet [9]byte
+	packet[0] = retireHint
+	be.PutUint64(packet[1:], id)
+	return packet[:]
+}
+
+func (v *relayVideo) fromDevice(data []byte, audio bool) bool {
+	if len(data) == 9 && data[0] == retireHint {
+		if stop, ok := v.writes.LoadAndDelete(be.Uint64(data[1:])); ok {
+			stop.(func())()
+		}
+	}
+	return audio && len(data) >= 13 && len(data) <= audioDatagram
+}
+
+func (v *relayVideo) forward(ctx context.Context, from, to *wt.Session) {
 	// Two independent video lanes and AAC. Bound resets in flight too.
 	slots := make(chan struct{}, 4)
 	path := mediaPath(to.Context())
 	signal := func() {
+		start := time.Now()
 		if rising, rate := path.inspect(ctx); rising {
 			_ = from.SendDatagram([]byte{queueHint})
-			pauseVideo(ctx, burstPause)
+			pauseVideo(ctx, burstPause-time.Since(start))
 		} else if rate != 0 {
 			var b [5]byte
 			b[0] = windowHint
@@ -288,7 +316,7 @@ func relayMedia(ctx context.Context, from, to *wt.Session) {
 		case slots <- struct{}{}:
 			go func() {
 				defer func() { <-slots }()
-				relayLane(ctx, in, to, signal)
+				v.lane(ctx, in, to, signal)
 			}()
 		case <-ctx.Done():
 			in.CancelRead(1)
@@ -297,7 +325,7 @@ func relayMedia(ctx context.Context, from, to *wt.Session) {
 	}
 }
 
-func relayLane(ctx context.Context, in *wt.ReceiveStream, to *wt.Session, signal func()) {
+func (v *relayVideo) lane(ctx context.Context, in *wt.ReceiveStream, to *wt.Session, signal func()) {
 	setup, stop := context.WithTimeout(ctx, time.Second)
 	out, err := to.OpenUniStreamSync(setup)
 	stop()
@@ -314,6 +342,11 @@ func relayLane(ctx context.Context, in *wt.ReceiveStream, to *wt.Session, signal
 		if n > 0 {
 			if kind == 0 {
 				kind = buf[0]
+				if kind == 1 {
+					id := uint64(in.StreamID())
+					v.writes.Store(id, func() { out.CancelWrite(1) })
+					defer v.writes.Delete(id)
+				}
 			}
 			if kind == 1 { // A video burst must never pause the audio lane.
 				signal()

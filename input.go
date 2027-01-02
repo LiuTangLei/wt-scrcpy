@@ -99,7 +99,7 @@ type controller struct {
 	fingers      map[uint32]input
 	lastPress    uint32
 	early        [maxContacts]input
-	lastReset    time.Time
+	refreshAfter time.Time
 	lastSync     time.Time
 	nextActivity time.Duration
 }
@@ -377,11 +377,11 @@ func (c *controller) handle(e input) error {
 	case "sync":
 		return c.requestSync(time.Time{})
 	case "refresh":
-		if time.Since(c.lastReset) < time.Second {
+		now := time.Now()
+		if now.Before(c.refreshAfter) {
 			return nil
 		}
-		c.lastReset = time.Now()
-		c.lastSync = c.lastReset
+		c.lastSync, c.refreshAfter = now, now.Add(time.Second)
 		packet = []byte{17}
 	default:
 		return nil

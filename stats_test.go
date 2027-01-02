@@ -153,17 +153,31 @@ func TestSessionStatsCountTargetChanges(t *testing.T) {
 	}
 }
 
-func TestSessionStatsNear60(t *testing.T) {
+func TestSessionStatsNear60And120(t *testing.T) {
 	var w pacingWindow
-	for _, p := range []pacingSample{{1000, 120, 60, 1, 32}, {4000, 60, 50, 8, 33}, {1000, 60, 500, -1, 50}} {
+	sample := pacingSample{DurationMS: 1000, Drawn: 60, Ticks: 60, Updated: 52, HostGaps: 1, ReceiveGaps: 3,
+		DrawGaps: 2, TickGaps: 1, Over25MS: 6, Over42MS: 1, UpdateMaxMS: 49}
+	for _, change := range []func(*pacingSample){
+		func(p *pacingSample) { p.Drawn = 80 },
+		func(p *pacingSample) { p.DurationMS = 4000 },
+		func(p *pacingSample) { p.Updated = 500 },
+		func(p *pacingSample) { p.HostGaps = -1 },
+		func(p *pacingSample) { p.Over42MS = 7 },
+		func(p *pacingSample) { p.Ticks = 0 },
+	} {
+		p := sample
+		change(&p)
 		w.add(p)
 	}
 	if w.summary() != "" {
 		t.Fatal("invalid or unrelated windows included")
 	}
-	w.add(pacingSample{1000, 60, 52, 6, 49})
-	w.add(pacingSample{1000, 60, 60, 0, 17})
-	if got := w.summary(); got != " near60=2.00s,60.0/56.0fps over25ms=6 max_update_ms=49" {
+	w.add(sample)
+	w.add(pacingSample{DurationMS: 1000, Drawn: 60, Ticks: 60, Updated: 60, UpdateMaxMS: 17})
+	w.add(pacingSample{DurationMS: 1200, Drawn: 120, Ticks: 72, Updated: 59, Over25MS: 1, UpdateMaxMS: 33})
+	want := " near60=2.00s,60.0/60.0/56.0fps gaps60_25ms=1/3/2/1/6 gaps60_42ms=1 peak60_ms=49" +
+		" near120=1.20s,120.0/60.0/59.0fps gaps120_25ms=0/0/0/0/1 gaps120_42ms=0 peak120_ms=33"
+	if got := w.summary(); got != want {
 		t.Fatal(got)
 	}
 }

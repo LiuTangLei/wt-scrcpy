@@ -240,7 +240,7 @@ test('an occupied decoder still paints while a burst drains', async t => {
 
 test('page callbacks count a burst once and leave later draws for their own tick', () => {
   const changed = []
-  const player = new Player({getContext() {}}, null, {updated:t => changed.push(t)})
+  const player = new Player({getContext() {}}, null, {tick:(t, update) => { if (update) changed.push(t) }})
   player.paints.push(20, 26, 44, 81)
   player.refresh([17, 33, 50, 67].map(t => performance.timeOrigin + t))
   assert.deepEqual(changed, [33, 50])
@@ -276,6 +276,9 @@ test('60 FPS pacing holds at most one early frame, clears on contact and release
   assert.equal(painted.length, 12)
   now = 219
   t.mock.timers.tick(12)
+  assert.equal(painted.length, 12)
+  now = 220
+  t.mock.timers.tick(1)
   assert.equal(painted.length, 13)
   output(14, 226)
   assert.equal(released, 13)
@@ -292,4 +295,33 @@ test('60 FPS pacing holds at most one early frame, clears on contact and release
   t.mock.timers.tick(50)
   assert.equal(released, 17)
   assert.equal(painted.length, 16)
+})
+
+test('a draw just before composition survives the next refresh without buffering a second frame', () => {
+  const player = new Player({getContext() {}}, null, {})
+  const frame = (i, now, last) => player.pacer.delay(Math.round(i * 1e6 / 60), now, last, false)
+  for (let i = 1; i <= 12; ++i) frame(i, i * 1000 / 60, (i - 1) * 1000 / 60)
+  player.refresh([150, 167, 183, 200].map(t => t + performance.timeOrigin))
+  assert.equal(frame(13, 202, 198), 17)
+  assert.equal(frame(14, 226, 219), 10)
+  assert.equal(frame(15, 252, 236), 1)
+})
+
+test('120 FPS pacing requires a live matching page clock and never delays contact', () => {
+  const player = new Player({getContext() {}}, null, {})
+  const clock = ticks => player.refresh(ticks.map(t => t + performance.timeOrigin))
+  const frame = (i, time, last, active = false) => player.pacer.delay(Math.round(i * 1e6 / 120), time, last, active)
+  for (let i = 1; i <= 12; ++i) assert.equal(frame(i, i * 1000 / 120, (i - 1) * 1000 / 120), 0)
+  clock([50, 67, 83, 100])
+  assert.equal(frame(13, 102, 100), 0)
+  clock([75, 83, 92, 100])
+  assert.equal(frame(14, 104, 102), 6)
+  assert.equal(frame(15, 112, 110, true), 0)
+  // A previous draw already had a slot at 116.7 ms.
+  assert.equal(frame(16, 121, 112), 0)
+  assert.equal(frame(17, 127, 126), 6)
+  assert.equal(frame(18, 270, 268), 0)
+  clock([250, 258, 267, 275])
+  player.resetRefresh()
+  assert.equal(frame(19, 278, 275), 0)
 })

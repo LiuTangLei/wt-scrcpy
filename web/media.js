@@ -57,7 +57,7 @@ function waitForRoom(decoder) {
   })
 }
 
-// Follow a steady 60 FPS source across short bursts. Worker animation
+// Follow steady media across short bursts. Worker animation
 // callbacks can run at a different rate from the page, so never clock
 // video off them. A late frame moves the deadline forward immediately.
 class Pacer {
@@ -74,11 +74,10 @@ class Pacer {
 
   clock(ticks) {
     const last = ticks.at(-1)
-    if (ticks.length === 4 && Math.abs(last - ticks[0] - 50) <= 4) {
-      this.tick = last - performance.timeOrigin
-    } else {
-      this.tick = -Infinity
-    }
+    const span = last - ticks[0]
+    this.highRefresh = ticks.length === 4 && Math.abs(span - 25) <= 2
+    this.tick = ticks.length === 4 && (this.highRefresh || Math.abs(span - 50) <= 4)
+      ? last - performance.timeOrigin : -Infinity
   }
 
   delay(stamp, now, lastPaint, interactive) {
@@ -86,19 +85,24 @@ class Pacer {
     const slot = this.count % this.stamps.length
     const span = (stamp - this.stamps[slot]) / 1000
     this.stamps[slot] = stamp
-    if (++this.count <= this.stamps.length || interactive || span < 180 || span > 220) {
+    const live = now - this.tick < 150
+    // Only pace 120 FPS when the page itself has a recent 120 Hz clock.
+    const fast = live && this.highRefresh && span >= 90 && span <= 110
+    if (++this.count <= this.stamps.length || interactive || (!fast && (span < 180 || span > 220))) {
       this.due = now
       return 0
     }
-    const step = 1000 / 60
-    let target = this.due + step
-    if (now - this.tick < 150) {
-      // Aim a few ms past a window tick, leaving the compositor time
-      // to pick up the new canvas before the following refresh.
-      const slot = this.tick + 5
-      target = slot + Math.round((lastPaint + step - slot) / step) * step
+    const step = 1000 / (fast ? 120 : 60)
+    if (live && fast === this.highRefresh) {
+      // Keep the previous draw through its first available page tick.
+      // A late draw may miss composition even if it precedes the
+      // callback. Leave room on both sides of the predicted refresh.
+      const margin = fast ? 2 : 3
+      const next = this.tick + Math.ceil((lastPaint + margin - this.tick) / step) * step
+      this.due = Math.min(now + (fast ? 6 : step), Math.max(now, next + margin))
+    } else {
+      this.due = Math.min(now + 12, Math.max(now, this.due + step))
     }
-    this.due = Math.min(now + 12, Math.max(now, target))
     return Math.round(this.due - now)
   }
 }
@@ -239,10 +243,9 @@ export class Player {
             this.canvas.height = height
           }
           if (resize || !this.frames) this.callbacks.resize(width, height)
-          const wait = this.pacer.delay(frame.timestamp, now, this.lastPaint, resize || this.callbacks.interactive?.(now))
-          // Only one decoder surface may be held. An earlier deadline
-          // cannot keep a newer frame waiting for an extra tick.
+          // Publish a pending surface before assigning the next frame a slot.
           if (this.pending) this.flush()
+          const wait = this.pacer.delay(frame.timestamp, now, this.lastPaint, resize || this.callbacks.interactive?.(now))
           if (wait > 0) {
             this.pending = frame
             this.paintTimer = setTimeout(() => this.flush(), wait)
@@ -290,10 +293,9 @@ export class Player {
       this.refreshAt = tick - performance.timeOrigin
       const start = seen
       while (this.paints[seen] <= this.refreshAt) seen++
-      if (seen > start) {
-        this.updates++
-        this.callbacks.updated?.(this.refreshAt)
-      }
+      const changed = seen > start
+      if (changed) this.updates++
+      this.callbacks.tick?.(this.refreshAt, changed)
     }
     this.paints.splice(0, seen)
   }

@@ -1,5 +1,33 @@
 # Release notes
 
+## v0.6.12
+
+[Downloads](README.md#downloads) · [中文下载](README.zh-CN.md#下载) · [Session summary](docs/design.md#usb-session-summary)
+
+### 连续画面和触控
+
+- 在连续播放时，播放器根据网页刷新节奏安排绘制。视频和网页都接近 120 Hz 时也能平滑提前到达的帧。触控期间立即绘制，输入优先发送。
+- 大帧可以边读边发。采集端请求按需关键帧，减少定时大帧带来的停顿。编码器仍可能自行发送关键帧。
+- 发送端会在短暂等待期间复核网络抖动，减少误降码率和不必要的补帧。如果发送已经失败且画面持续落后，先降低补帧码率，避免反复发送大帧。
+- 主机取消旧视频流时会通知中继，减少中继等待阻塞写入超时的时间。
+- 连续六个音频包的波形都稳定且周期相同时，播放器可用剩余的音频缓冲弥补更长的间断。短促音效不会获得额外延长。
+- 超清在带宽恢复后优先补回分辨率。请求 120 FPS 时，如果编码持续积压，主机可以先降低码率，让编码器在原分辨率下赶上。帧率上限不变。
+- 修复调整分辨率时画面恢复请求被合并的问题。控制连接确认画面仍然缺失时，可以在原有断线时限内再请求一次重置。
+- USB 主机可选的会话摘要分别统计接近 60 和 120 FPS 的时间段。可以对照主机时间戳、收帧、绘制、网页刷新和画面更新的长间隔。
+- 请将 USB 主机和随附的采集 JAR 一起更新，或安装新版独立 APK。使用中继时也需更新中继。重新打开网页即可，已保存的配对和偏好继续有效。
+
+### Continuous playback and touch
+
+- The player uses page refresh timing to pace early frames, including when both the source and page run near 120 Hz. Touch bypasses pacing and input goes out before a pending draw.
+- Large pictures can start streaming while the host is still reading from Android. Both hosts request key frames on demand to avoid periodic bursts. Encoders can still send keys independently.
+- Before a sharp bitrate cut, the sender checks whether delayed acknowledgments have caught up. A large queue or fresh loss bypasses this check. If a write fails while delivery is falling behind, the host trims the bitrate before requesting a replacement key.
+- A relay can interrupt a blocked write as soon as the host retires its video stream.
+- Six sustained audio units with the same period can use the remaining concealment reserve during a longer gap. This adds no startup delay.
+- Ultra restores pixels before spending extra bandwidth on a reduced picture. With a 120 FPS cap, sustained capture pressure can first lower the bitrate in place. The requested frame rate stays unchanged.
+- A resize no longer blocks recovery for a full second. If the host confirms that the picture is still missing, the browser can retry one reset within the original disconnect deadline.
+- Optional USB summaries separate playback near 60 and 120 draws per second. Compare gaps in host timestamps, frame arrivals, draws, page callbacks and estimated updates.
+- Replace the complete USB host package with its matching capture JAR or install the updated standalone APK. Update any relay and reopen the page. Saved pairing and preferences stay in place.
+
 ## v0.6.11
 
 [Downloads](README.md#downloads) · [中文下载](README.zh-CN.md#下载) · [Session summary](docs/design.md#usb-session-summary)

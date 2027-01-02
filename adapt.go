@@ -68,7 +68,9 @@ type rateControl struct {
 	fps                     int
 	captureSince, tryLarger time.Duration
 	captureStart            uint64
+	provenEdge              int
 	captureStall            bool
+	producing               bool
 	scrollUntil             time.Duration
 
 	// A failed bandwidth probe should not repeatedly disrupt a good picture.
@@ -146,7 +148,7 @@ func (r *rateControl) ultra() bool {
 // the measured recovery window just because the user selected more detail.
 func (r *rateControl) preset(q profile, now time.Duration) (changed, resize bool) {
 	next := q.forFPS(r.fps)
-	r.overBudgetAt = 0
+	r.overBudgetAt, r.provenEdge = 0, 0
 	limited := r.target.bitrate < r.limit.bitrate
 	// A smaller preset can coincide with the temporary surface. Preserve
 	// the encoder's recovery deadline through a quick down-and-up change.
@@ -199,11 +201,13 @@ func (c *controller) setVideoLimits(q profile, resize bool) error {
 	}
 	_, err := c.out.Write(cmd[:])
 	if err == nil && resize {
-		// The new surface starts with a key frame. A browser watching
-		// the old picture can request a repair while this one is in
-		// flight. Count the resize against the same reset cooldown.
-		c.lastReset = time.Now()
-		c.lastSync = c.lastReset
+		// Give a resize one picture-repair window. Holding off for the
+		// full reset cooldown can swallow the first real recovery after
+		// a lost resize key. Never shorten a previous explicit reset.
+		c.lastSync = time.Now()
+		if ready := c.lastSync.Add(450 * time.Millisecond); ready.After(c.refreshAfter) {
+			c.refreshAfter = ready
+		}
 	}
 	return err
 }
@@ -223,6 +227,20 @@ const probeInterval = time.Second
 
 func (r *rateControl) probing(now time.Duration) bool {
 	return r.probeFrom > 0 && now-r.changed < probeInterval
+}
+
+// Reserve room for audio and a new key frame. The 120 FPS quality
+// premium cannot be assumed on a newly congested path.
+func (r *rateControl) repairBudget(audio bool) int {
+	cut := 4
+	if r.fps == 120 {
+		cut = 6
+	}
+	budget := r.target.bitrate / cut
+	if audio {
+		budget = budget*9/10 - audioReserve
+	}
+	return max(minVideoRate, budget)
 }
 
 // A sharp rise on either outgoing hop calls for a rate-only update.
@@ -263,18 +281,8 @@ func (r *rateControl) early(now time.Duration, src *videoClock) bool {
 		if r.probeFrom == 0 && now-r.changed < probeInterval && (r.lastAdjustment != "still" || src.repeatBytes.Load() != 0) {
 			return false
 		}
-		// Reserve room for audio and a new key frame. The 120 FPS
-		// quality premium cannot be assumed on a newly congested path.
-		cut := 4
-		if r.fps == 120 {
-			cut = 6
-		}
 		prior := r.target.bitrate
-		budget := prior / cut
-		if src.audio {
-			budget = budget*9/10 - audioReserve
-		}
-		r.target.bitrate = max(minVideoRate, budget)
+		r.target.bitrate = r.repairBudget(src.audio)
 		r.probeLimit = r.target.bitrate * 5 / 4
 		r.resumeProbing = now + 3*time.Second
 		r.flushed = r.target.bitrate*2 <= prior
@@ -346,7 +354,11 @@ func (r *rateControl) refineStill(now time.Duration, src *videoClock, idle bool)
 // direct return from 640 to 2400. Keep encoder retries gradual.
 func (r *rateControl) directRecovery() bool {
 	if r.tryLarger != 0 {
-		return false
+		// A smaller surface can have worse capture latency. On the
+		// first mild retry, skip that tier only if the original display
+		// ran at speed and fresh payloads have room for it again.
+		return r.provenEdge == r.limit.size && r.limit.size <= 4*r.target.size &&
+			r.transferRateAt > max(r.lastCut, r.resized) && r.transferRate >= initialVideoRate*3/2
 	}
 	growth := 3
 	if r.ultra() {
@@ -371,8 +383,8 @@ func (r *rateControl) nativeRate() int {
 
 func (r *rateControl) recoverySize() int {
 	// A clear network need not mean that a busy encoder can immediately
-	// sustain a fourfold jump in pixel count. After an encoder overload,
-	// try only the next larger tier.
+	// sustain a fourfold jump in pixel count. Use a single tier when
+	// the larger display has no recent track record.
 	size := r.limit.size
 	fullSizeRate := r.nativeRate()
 	if r.tryLarger != 0 && r.target.bitrate < fullSizeRate {
@@ -416,12 +428,22 @@ func (r *rateControl) recoverStill(now time.Duration, src *videoClock, drawn int
 	return true
 }
 
+// A small surface can build a deep encoder queue when the network
+// recovers and admits native bitrates. The initial budget already
+// covers a full-size retry. Spend additional capacity on pixels first.
+func (r *rateControl) bitrateLimit(size int) int {
+	if size < r.limit.size && size < profiles["balanced"].size {
+		return r.limit.initial().bitrate
+	}
+	return r.limit.bitrate
+}
+
 // Video payloads cross both hops. Three recent samples with room
 // to spare can accelerate recovery without sending a test burst. Probe
 // cautiously near that estimate, and never raise the user's FPS limit.
 func (r *rateControl) increase(now time.Duration, transferBps int, audio, hold bool) int {
-	rate := r.target.bitrate
-	if rate >= r.limit.bitrate || r.stable == 0 || now-r.changed < probeInterval {
+	rate, limit := r.target.bitrate, r.bitrateLimit(r.target.size)
+	if rate >= limit || r.stable == 0 || now-r.changed < probeInterval {
 		return rate
 	}
 	// Native motion can briefly spend much more than its target. Keep
@@ -460,8 +482,22 @@ func (r *rateControl) increase(now time.Duration, transferBps int, audio, hold b
 			}
 		}
 		r.probeFrom, r.resumeProbing = rate, 0
-		r.probeLimit = min(r.limit.bitrate, step, estimate/50_000*50_000)
+		r.probeLimit = min(limit, step, estimate/50_000*50_000)
 		return r.probeLimit
+	}
+	// At native size a healthy, measured path can support one smaller
+	// step above the initial burst reserve. Keep a quarter for variation
+	// and never test the smaller reserve under a finger or after a cut.
+	if boost && fresh && !hold && estimate <= rate && r.target.size == r.limit.size &&
+		now-r.stable >= 2*time.Second && now-max(r.lastCut, r.lastWindow) >= 3*time.Second {
+		budget := transferBps * 3 / 4
+		if audio {
+			budget -= audioReserve
+		}
+		if budget >= rate+rate/20 {
+			r.probeFrom, r.probeLimit = rate, rate
+			return min(limit, rate+rate/10, budget/50_000*50_000)
+		}
 	}
 	// Beyond the startup budget, respect a current measurement. Smaller
 	// pictures and a reduced budget can still retry after four seconds.
@@ -480,7 +516,7 @@ func (r *rateControl) increase(now time.Duration, transferBps int, audio, hold b
 			step = max(80000, rate/10)
 		}
 	}
-	return min(r.limit.bitrate, rate+step)
+	return min(limit, rate+step)
 }
 
 // Use bytes at the encoder exit. Delivered bytes alone can hide excess
@@ -558,6 +594,8 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 	}
 	frames, drops := src.frames.Load(), src.drops.Load()
 	produced, lost := frames-r.captured, drops != r.drops
+	continued := r.producing && produced >= 2 && dt <= 300*time.Millisecond
+	r.producing = r.previous.Mark != 0 && produced >= 2 && dt <= 300*time.Millisecond
 	edge := int(src.longEdge.Load())
 	queueUS := src.captureUS.Load()
 	peak := src.capturePeak.Swap(0)
@@ -670,6 +708,11 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 		progress := time.Duration(d.Mark-r.renderBase.Mark) * time.Microsecond
 		if framesIn >= 5 && progress >= now-r.renderStart-15*time.Millisecond {
 			r.base = base
+			if r.ultra() && r.target.size == r.limit.size && r.tryLarger == 0 && r.stable > 0 &&
+				now-r.stable >= time.Second && !lost && peak < 65_000 && queueUS < 30_000 &&
+				float64(framesIn)*8 >= (now-r.renderStart).Seconds()*7*float64(r.fps) {
+				r.provenEdge = edge
+			}
 		}
 		if framesIn < 5 || (d.Drawn-r.renderBase.Drawn)*4 >= framesIn*3 {
 			r.decoderSince = 0
@@ -693,7 +736,14 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 	light := late && extra <= 50*time.Millisecond && behind <= 50*time.Millisecond &&
 		windowRate == 0 && delta <= lightBytes && progressing && d.Mark > prev.Mark &&
 		d.Bytes > prev.Bytes && d.Bytes-prev.Bytes <= lightBytes && d.Mark >= src.keyAt.Load()
-	network := lost || late && !light || behind > 110*time.Millisecond
+	// At high rates two consecutive reports can already show a
+	// blocked frame. Require new pictures at the source and either
+	// a recent path warning or a very slow incomplete payload.
+	warned := r.lastAdjustment == "path" && now-r.changed <= 300*time.Millisecond
+	starved := !r.flushed && r.target.bitrate > initialVideoRate && continued && received == 0 &&
+		prev.HeldMS >= 40 && d.HeldMS >= 80 && behind >= 80*time.Millisecond &&
+		(warned || partialBps > 0 && partialBps*4 < r.target.bitrate)
+	network := lost || starved || late && !light || behind > 110*time.Millisecond
 	severe := lost || extra > 120*time.Millisecond || behind > 200*time.Millisecond
 	if network {
 		// A stalled network can deliver several frames at once. Dropping
@@ -729,12 +779,17 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 	// to the growing queue. One 50 ms read can be dominated by an IDR.
 	span := now - r.congestionSince
 	advance := time.Duration(max(0, d.Mark-r.congestionMark)) * time.Microsecond
+	// When a local video write has already failed, prediction is
+	// broken. If delivery also fell behind by a full report, cut before
+	// requesting a large replacement, even during a probe rollback.
+	failedWrite := lost && !r.flushed && next.bitrate > initialVideoRate && !progressing &&
+		behind >= 50*time.Millisecond && (late || d.HeldMS >= 50)
 	// A small rollback delays the next increase, but cannot suppress
 	// evidence that the previous rate also exceeds current capacity.
 	// A complete freeze after a small path rollback has no fresh
 	// transfer sample. Act on the held picture and the advancing
 	// source together, before a decoder probe asks for a full-rate key.
-	blocked := (r.lastAdjustment == "path" || partialBps > 0 && partialBps*2 < next.bitrate) &&
+	blocked := starved || failedWrite || (r.lastAdjustment == "path" || partialBps > 0 && partialBps*2 < next.bitrate) &&
 		!r.flushed && r.slow >= 2 && received == 0 &&
 		d.HeldMS >= 100 && behind >= 130*time.Millisecond && now-r.changed >= 100*time.Millisecond
 	fastDrop := blocked || r.slow >= 2 && !r.flushed &&
@@ -761,10 +816,11 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 	// The marker is in the sender's clock domain. An observation of a
 	// frame captured before the last cut cannot show that it failed.
 	// Bound this wait even if no more complete frames arrive.
-	// A swipe can end while a smaller key frame is in flight. An encoder
-	// can also wait for its scheduled key. Allow two more 50 ms reports
-	// in either case before restarting capture.
-	waitingForKey := r.flushed && (now < r.scrollUntil || src.flush.Load()) && d.HeldMS < 300
+	// A swipe can end while a smaller key is in flight. Partial
+	// progress buys it two more reports before a surface restart.
+	repairPending := r.flushed && d.Mark <= r.lastCut.Microseconds() && src.keyAt.Load() > r.lastCut.Microseconds()
+	inFlightKey := repairPending && partialBps > 0 && now-r.lastCut < 300*time.Millisecond
+	waitingForKey := inFlightKey || r.flushed && (now < r.scrollUntil || src.flush.Load()) && d.HeldMS < 300
 	oldQueue := !blocked && (!stalled || waitingForKey) && r.lastCut != 0 &&
 		now-r.lastCut < 550*time.Millisecond && d.Mark <= r.lastCut.Microseconds()
 	canCut := !settling && (!hold || cooling && now-r.changed >= time.Second)
@@ -806,6 +862,14 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 		reason = "still"
 		next.bitrate = idleRate
 		r.probeFrom, r.stable = 0, 0
+	case !network && windowRate == 0 && progressing && r.fps == 120 && next.bitrate > initialVideoRate &&
+		r.captureSince > r.changed && now-r.captureSince >= 200*time.Millisecond && frames-r.captureStart >= 9:
+		// A high-rate encoder can queue a dozen pictures even on a
+		// clean path. Trim once in place while it can still catch up.
+		// Do not restart the surface or ask for a new key during a drag.
+		reason = "capture"
+		next.bitrate = max(initialVideoRate, next.bitrate*3/4)
+		r.probeFrom, r.stable = 0, 0
 	case surging && next.bitrate >= initialVideoRate/2 && !severe && (resumed || now-r.changed >= 500*time.Millisecond) &&
 		(extra >= 8*time.Millisecond || behind >= 16*time.Millisecond):
 		// Check delivery as well as demand. A busy encoder on a fast
@@ -839,6 +903,12 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 			measured := int(float64(next.bitrate) * 0.80 * float64(advance) / float64(advance+behind))
 			rate = min(rate, max(next.bitrate/4, measured))
 		}
+		if failedWrite || starved {
+			rate = min(rate, r.repairBudget(src.audio))
+			if received > 0 {
+				partialBps = r.lastBps
+			}
+		}
 		if blocked && partialBps > 0 {
 			// A key can be several times bigger than the new path's
 			// entire flight window. Budget its replacement on this path.
@@ -846,7 +916,11 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 			if src.audio {
 				partialBudget -= audioReserve
 			}
-			rate = min(rate, max(next.bitrate/16, partialBudget))
+			if starved {
+				rate = min(rate, partialBudget)
+			} else {
+				rate = min(rate, max(next.bitrate/16, partialBudget))
+			}
 		}
 		next.bitrate = max(minVideoRate, rate/10000*10000)
 		// A new intra frame of the same still picture can be much
@@ -859,7 +933,7 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 	}
 	// Surface replacement is more expensive. Defer it until there's no
 	// active pointer, and avoid repeated changes during transient spikes.
-	canRecover := !network && !late && r.decoderSince == 0 && windowRate == 0 && received > 0
+	canRecover := !network && !late && r.captureSince == 0 && r.decoderSince == 0 && windowRate == 0 && received > 0
 	settled := r.resized == 0 || now-r.resized >= 5*time.Second
 	if idleHands && !windowCut && (settled || captureRate > 0 && now-r.resized >= time.Second) {
 		// Android can start below the requested size, e.g. after an encoder
@@ -894,16 +968,18 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 			next.size = r.captureSize(active, captureRate, queueUS)
 			if next.size < active {
 				// A network cut already cost Ultra some detail. If capture
-				// still delivered nearly every frame, allow one earlier
-				// step back up. A second overload keeps the full cooldown.
+				// still sustained 7/8 of the target and the queue stayed
+				// below a quarter second, allow one earlier step back up.
 				wait := 45 * time.Second
 				if r.ultra() && r.tryLarger == 0 && r.target.size < r.limit.size &&
-					queueUS < 150_000 && captureRate >= .95*float64(r.fps) {
+					queueUS < 250_000 && captureRate*8 >= 7*float64(r.fps) {
 					wait = 5 * time.Second
+				} else {
+					r.provenEdge = 0
 				}
 				r.tryLarger = now + wait
 			}
-		} else if overBudget && active > profiles["fast"].size && r.slow >= 3 &&
+		} else if overBudget && !inFlightKey && active > profiles["fast"].size && r.slow >= 3 &&
 			span >= 250*time.Millisecond && backlog && advance*4 < span*3 {
 			// Continuous flings can prevent even a single repeat. Only
 			// bypass the pause when the encoder is still overshooting
@@ -969,6 +1045,7 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 				next.size = r.target.size // This resize would save no pixels.
 			} else {
 				reason = resizeReason
+				next.bitrate = min(next.bitrate, r.bitrateLimit(next.size))
 				r.limit.size = ceiling // Recover only to a size the device delivered.
 			}
 		}
@@ -1001,12 +1078,16 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 	}
 	if next.size != r.target.size {
 		resize = true
+		if next.size > r.target.size || reason == "decoder" {
+			r.provenEdge = 0
+		}
 		r.overBudgetAt = 0
 		if network {
 			// A repair key can still reach the browser during the surface
 			// restart. Stop sending deltas now and retire that group when
-			// the replacement arrives. Broken or frozen groups cannot wait.
-			if r.flushed && !lost && !stalled && d.Mark <= r.lastCut.Microseconds() && src.keyAt.Load() > r.lastCut.Microseconds() {
+			// the replacement arrives. A held frame with partial delivery
+			// can still finish during the restart, even after the grace period.
+			if repairPending && !lost && (!stalled || partialBps > 0) {
 				src.drainGroup.Store(src.group.Load())
 			}
 			src.flush.Store(true)

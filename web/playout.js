@@ -3,7 +3,7 @@
 const capacity = 5760 // 120 ms
 const minLead = 1152 // 24 ms
 const maxLead = 3072 // 64 ms
-const unitLimit = 1920 // 40 ms per matched tail
+const unitLimit = 1920 // 40 ms for an isolated matched tail
 const unitFrames = 1024 // One AAC-LC unit
 const fade = 64
 
@@ -27,7 +27,7 @@ class Playout extends AudioWorkletProcessor {
     this.splicing = false
     this.start = this.gapAt = null
     this.head = this.length = this.gain = 0
-    this.period = this.budget = this.dry = 0
+    this.period = this.budget = this.dry = this.steady = 0
     this.reserve = 2 * unitLimit
     this.refill = currentFrame
     this.lead = minLead
@@ -36,14 +36,18 @@ class Playout extends AudioWorkletProcessor {
 
   push(pcm, period, stable) {
     const n = pcm.length / 2
+    this.steady = stable && period && this.start !== null
+      ? (period === this.period ? this.steady + 1 : 1) : 0
     this.period = this.start === null ? 0 : period
-    // Replenish 80 ms per second on the audio clock. A pair of close
-    // bursts can share the reserve, but a single tail cannot use it all.
+    // Replenish 80 ms per second on the audio clock. Six sustained
+    // packets matching the same period may use the remaining reserve.
+    // All other tails leave room for a second nearby burst.
     const elapsed = currentFrame - this.refill
     this.reserve = Math.min(2 * unitLimit, this.reserve + elapsed * .08)
     this.refill = currentFrame
     this.budget = Math.min(unitLimit, this.reserve)
     this.extra = stable ? unitFrames : 0
+    if (this.steady >= 6) this.extra += this.reserve - this.budget
     if (this.start === null) {
       if (this.gapAt !== null) {
         const gap = this.dry = currentFrame - this.gapAt
@@ -175,9 +179,8 @@ class Playout extends AudioWorkletProcessor {
     if (this.splicing) this.spliceOverflow()
     const needed = left.length - offset
     while (this.period && this.length < needed + minLead / 2) {
-      // Only a sustained waveform can borrow one more AAC unit, and
-      // only within one crossfade of running dry. extend() debits the
-      // shared reserve too, so the next packet inherits any shortfall.
+      // Spend the extra allowance only within one crossfade of
+      // running dry. The next packet inherits any shortfall.
       if (this.budget < this.period &&
           (this.budget + this.extra < this.period || this.length >= needed + 128)) break
       this.extend()

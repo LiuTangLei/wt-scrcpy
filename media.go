@@ -18,6 +18,7 @@ const (
 	configFlag  byte = 0x40
 	keyFlag     byte = 0x20
 	maxPacket        = 8 << 20
+	videoChunk       = 12 << 10
 )
 
 type videoSource struct {
@@ -26,10 +27,12 @@ type videoSource struct {
 	config        []byte
 	queue         captureQueue
 	tail          motionTail
+	unread        int
 }
 
 // A nil record with no error begins a new capture session. Surface
-// creation and the first usable picture can be far apart.
+// creation and the first usable picture can be far apart. On a split
+// packet the caller fills the unread suffix before advancing the stream.
 func (v *videoSource) next(r io.Reader) ([]byte, bool, error) {
 	var h [12]byte
 	for {
@@ -75,9 +78,17 @@ func (v *videoSource) next(r io.Reader) ([]byte, bool, error) {
 		}
 		buf := make([]byte, reserve+n)
 		payload := buf[reserve:]
-		if _, err := io.ReadFull(r, payload); err != nil {
+		// Start the network write with the first useful part from ADB.
+		// An in-band parameter set may require searching the entire key.
+		first := min(n, max(videoChunk, len(prefix)))
+		if key && v.codec != "av1" && len(prefix) == 0 {
+			first = n
+		}
+		read, err := io.ReadAtLeast(r, payload, first)
+		if err != nil {
 			return nil, false, err
 		}
+		v.unread = n - read
 		var name string
 		if key {
 			params := v.config
@@ -141,6 +152,7 @@ type videoFrame struct {
 	key      bool
 	data     []byte
 	captured time.Time
+	ready    <-chan int // published ends of the immutable prefix, nil for a complete packet
 }
 
 // Compare intervals, never absolute clocks. If Android presentation times
@@ -189,7 +201,6 @@ type videoClock struct {
 	deltaBytes    atomic.Uint64
 	repeatBytes   atomic.Uint32 // smaller of two consecutive 100 ms repeats
 	keyAt         atomic.Int64
-	keyFrame      atomic.Uint64
 	capturePeak   atomic.Int64
 	queueStart    atomic.Int64 // earliest host marker that can still be queued
 	burstDrops    atomic.Uint64
@@ -252,33 +263,6 @@ func (v *videoClock) breakGroup(group uint32) {
 			return
 		}
 	}
-}
-
-// Large periodic keys compete with the frames immediately behind them.
-// Loss, a slow writer and decoder recovery can request a key on demand.
-const keyIntervalSeconds = 4
-
-// A forced key immediately after a deep cut can still be encoded at
-// the old bitrate. Give the hardware two 60 Hz ticks to apply it.
-// During fresh motion, a scheduled key in the last 125 ms of the
-// group can replace the request. Bound the wait even
-// if motion stops or the encoder misses its cadence.
-func (v *videoClock) repairDelay(fps int) time.Duration {
-	const brief = time.Second / 30
-	key := v.keyFrame.Load()
-	left := int64(key) + int64(fps*keyIntervalSeconds) - int64(v.frames.Load())
-	upcoming := key > 0 && left > 0
-	if v.recoveryRate.Load() != 0 {
-		if upcoming && left <= int64(fps/8) && v.latest.Load()-v.keyAt.Load() < keyIntervalSeconds*1_000_000 {
-			due := time.Duration(left+2) * time.Second / time.Duration(fps)
-			return min(time.Second/8, max(brief, due))
-		}
-		return brief
-	}
-	if upcoming && left <= int64(fps/30) {
-		return brief
-	}
-	return 0
 }
 
 func (v *videoClock) needsKey() bool {
@@ -386,7 +370,6 @@ func readVideo(ctx context.Context, r io.Reader, codec string, q chan videoFrame
 		if key {
 			opening = false
 			clock.keyAt.Store(mark)
-			clock.keyFrame.Store(clock.frames.Load())
 		} else {
 			clock.deltaBytes.Add(uint64(len(frame)))
 		}
@@ -395,11 +378,22 @@ func readVideo(ctx context.Context, r io.Reader, codec string, q chan videoFrame
 		if cutoff := clock.hideAt.Load(); cutoff < 0 || cutoff > 0 && mark >= cutoff && clock.hideAt.CompareAndSwap(cutoff, -1) {
 			skip = true
 		}
+		filled := len(data) - v.unread
 		if skip {
+			if _, err := io.ReadFull(r, data[filled:]); err != nil {
+				return err
+			}
 			continue
 		}
+		var ready chan int
+		if v.unread > 0 {
+			// A slow or retired writer must never block the ADB reader.
+			// Each update publishes at least videoChunk except the last.
+			ready = make(chan int, 1+(v.unread+videoChunk-1)/videoChunk)
+			ready <- filled
+		}
 		select {
-		case q <- videoFrame{group, key, data, captured}:
+		case q <- videoFrame{group, key, data, captured, ready}:
 			if refine {
 				clock.refine.Store(mark)
 			}
@@ -416,6 +410,15 @@ func readVideo(ctx context.Context, r io.Reader, codec string, q chan videoFrame
 			}
 			skip = true // do not deliver deltas after a dropped reference
 		}
+		for filled < len(data) {
+			n, err := io.ReadAtLeast(r, data[filled:], min(videoChunk, len(data)-filled))
+			if err != nil {
+				close(ready)
+				return err
+			}
+			filled += n
+			ready <- filled
+		}
 	}
 }
 
@@ -426,12 +429,29 @@ func sendVideo(ctx context.Context, s *wt.Session, r io.Reader, codec string, fp
 	done := make(chan error, 1)
 	go func() { done <- readVideo(ctx, r, codec, q, clock) }()
 	var lanes [2]*wt.SendStream
+	var sending [2]atomic.Bool
+	cancelLane := func(i int) {
+		out := lanes[i]
+		if out == nil {
+			return
+		}
+		lanes[i] = nil
+		out.CancelWrite(1)
+		// Only a host dialling a relay opens client-initiated (even)
+		// streams. A relay blocked writing to the browser cannot read
+		// this reset yet. Let it interrupt that write immediately.
+		id := uint64(out.StreamID())
+		if id&1 == 0 && ctx.Err() == nil && sending[i].CompareAndSwap(false, true) {
+			// A full QUIC datagram queue must not delay a new key.
+			go func() {
+				defer sending[i].Store(false)
+				_ = s.SendDatagram(retirePacket(id))
+			}()
+		}
+	}
 	abandon := func() {
-		for i, out := range lanes {
-			if out != nil {
-				out.CancelWrite(1)
-				lanes[i] = nil
-			}
+		for i := range lanes {
+			cancelLane(i)
 		}
 	}
 	defer abandon()
@@ -544,8 +564,7 @@ func sendVideo(ctx context.Context, s *wt.Session, r io.Reader, codec string, fp
 		out.SetWriteDeadline(deadline)
 		if err := recovery.write(ctx, out, f); err != nil {
 			clock.drop(f.group)
-			out.CancelWrite(1)
-			lanes[i] = nil
+			cancelLane(int(i))
 			current = 0
 		}
 	}
@@ -567,9 +586,29 @@ func newBurstPacer(at time.Time, bps uint32) burstPacer {
 }
 
 func (p *burstPacer) write(ctx context.Context, out io.Writer, f videoFrame) error {
-	data := f.data
-	if f.captured.Before(p.until) {
-		stop := f.captured.Add(36 * time.Millisecond)
+	if f.ready == nil {
+		return p.writePart(ctx, out, f.captured, f.data)
+	}
+	for sent := 0; sent < len(f.data); {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case end, ok := <-f.ready:
+			if !ok {
+				return io.ErrUnexpectedEOF
+			}
+			if err := p.writePart(ctx, out, f.captured, f.data[sent:end:end]); err != nil {
+				return err
+			}
+			sent = end
+		}
+	}
+	return nil
+}
+
+func (p *burstPacer) writePart(ctx context.Context, out io.Writer, captured time.Time, data []byte) error {
+	if captured.Before(p.until) {
+		stop := captured.Add(36 * time.Millisecond)
 		for p.next.Before(stop) && time.Now().Before(stop) {
 			if wait := time.Until(p.next); wait > 0 {
 				pauseVideo(ctx, wait)

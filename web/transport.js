@@ -111,13 +111,14 @@ class Link {
         else this.post({op:'sound', value})
       },
       watchRefresh: () => { if (!this.hidden) this.post({op:'watchRefresh'}) },
-      updated: now => {
-        this.cadence.update(now)
-        if (this.run && now >= this.run.start) this.run.cadence.update(now)
+      tick: (now, changed) => {
+        this.cadence.tick(now, changed)
+        if (this.run && now >= this.run.start) this.run.cadence.tick(now, changed)
       },
-      interactive: now => this.hidden || this.contacts.size > 0 || now - this.lastActivity < 300,
+      interactive: now => this.hidden || this.contacts.size > 0 || now - this.lastActivity < 120,
       audioReport: stats => this.run?.audioReport(performance.now(), stats),
       arrived: (stamp, now) => {
+        this.cadence.arrive(stamp, now)
         this.run?.arrive(stamp, now)
         // Report the first complete key before decoder setup and later
         // frames can hide its transfer time. No extra timer or round trip.
@@ -518,6 +519,14 @@ class Link {
       return this.resume(Math.min(1800, Math.max(1200, 3 * this.rtt)))
     }
     const p = this.player
+    // Check an unconfirmed final frame without waiting a full heartbeat.
+    // Repeat only once if a blocked picture outlasts the reset cooldown.
+    // A confirmed still screen needs no more probes between heartbeats.
+    const check = this.guard.goal ? this.guard.retryAt : this.source?.id < p.arrival && p.arrival + 450
+    if (this.streaming && check && now >= check && this.checkedAt !== check) {
+      this.checkedAt = check
+      this.send({type:'ping', id:Math.floor(now)})
+    }
     const fresh = p.receivedAt && now - p.arrival <= 1250
     const id = this.contacts.keys().next().value
     if (!fresh && !id) return
@@ -594,9 +603,10 @@ class Link {
         const point = this.cadence.sample(stats, this.limits, dt)
         stats.updateP95Ms = point.updateP95Ms
         stats.updateMaxMs = point.updateMaxMs
-        if (this.reportCadence && point.updated && point.drawn >= 50 && point.drawn <= 70) {
-          const {durationMs, drawn, updated, over25Ms, updateMaxMs} = point
-          pacing = {durationMs, drawn, updated, over25Ms, updateMaxMs}
+        const {drawn, updated} = point
+        if (this.reportCadence && updated && ((drawn >= 50 && drawn <= 70) || (drawn >= 100 && drawn <= 140))) {
+          const {durationMs, ticks, hostGaps, receiveGaps, drawGaps, tickGaps, over25Ms, over42Ms, updateMaxMs} = point
+          pacing = {durationMs, drawn, ticks, updated, hostGaps, receiveGaps, drawGaps, tickGaps, over25Ms, over42Ms, updateMaxMs}
         }
       }
       this.send({type:'ping', id:Math.floor(now) >>> 0, hidden:this.hidden, stillUs:reading ? p.drawnAt : undefined, pacing})

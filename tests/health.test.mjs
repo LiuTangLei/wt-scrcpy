@@ -39,14 +39,19 @@ test('batched refreshes use their own interval and count long gaps across sample
   const rates = frameRates({...counters, frames:60, updates:56, refreshAt:1133}, counters, 1)
   assert.equal(rates.updates, 60)
   const c = new Cadence()
-  for (const t of [0,17,33,67]) c.update(t)
+  for (const t of [0,17,33,67]) c.tick(t, true)
   const first = c.sample(rates, null, 1)
   assert.equal(first.updateP95Ms, 34)
   assert.equal(first.over25Ms, 1)
-  c.update(134)
-  assert.equal(c.sample(rates, null, 1).updateMaxMs, 67)
+  c.tick(100, false)
+  c.tick(134, true)
+  const second = c.sample(rates, null, 1)
+  assert.equal(second.updateMaxMs, 67)
+  assert.equal(second.over42Ms, 1)
+  assert.equal(second.ticks, 2)
+  assert.equal(second.tickGaps, 2)
   c.reset()
-  c.update(1800)
+  c.tick(1800, true)
   assert.equal(c.sample(rates, null, 1).updateMaxMs, null)
 })
 
@@ -58,10 +63,17 @@ test('cadence captures cross-window stalls without confusing FPS stages or reusi
   sample()
   assert.deepEqual(c.points[0], {durationMs:1020, source:60, received:59, decoded:58, drawn:57, updated:56,
     mbps:1.6, targetBps:2000000, longEdge:1024, drawnEdge:960, captureQueueMs:11, rttMs:28, p95Ms:17, over100Ms:0,
-    updateP95Ms:null, updateMaxMs:null, over25Ms:0})
+    updateP95Ms:null, updateMaxMs:null, over25Ms:0, over42Ms:0,
+    ticks:0, hostGaps:0, receiveGaps:0, drawGaps:0, tickGaps:0})
+  c.arrive(10000, 1001)
+  c.arrive(26000, 1033)
+  c.arrive(58000, 1060)
   c.draw(1210)
   sample()
   assert.equal(c.points[1].over100Ms, 1)
+  assert.equal(c.points[1].hostGaps, 1)
+  assert.equal(c.points[1].receiveGaps, 2)
+  assert.equal(c.points[1].drawGaps, 1)
   assert.equal(c.points[1].p95Ms, 210)
   for (let i = 0; i < 29; i++) sample()
   assert.equal(c.points.length, 30)
@@ -301,6 +313,29 @@ test('a missing tail frame locks once, refreshes and unlocks only on a new frame
   guard.draw(310)
   advance(5000)
   assert.deepEqual(events, ['sync', 'lock', 'refresh', 'unlock'])
+  assert.equal(guard.repairs, 1)
+})
+
+test('a reset lost during resize gets one confirmed retry without extending the deadline', t => {
+  const {guard, events, advance} = watch(t)
+  let now = 450
+  t.mock.method(performance, 'now', () => now)
+  guard.draw(100)
+  guard.probe(200, 20)
+  advance(450)
+  now += 999
+  advance(999)
+  guard.probe(300, 20)
+  assert.deepEqual(events, ['sync', 'lock', 'refresh'])
+  now += 501
+  advance(501)
+  guard.probe(400, 20)
+  now += 1000
+  advance(1000)
+  guard.probe(500, 20)
+  assert.deepEqual(events, ['sync', 'lock', 'refresh', 'refresh'])
+  advance(500)
+  assert.equal(events.at(-1), 'expired')
   assert.equal(guard.repairs, 1)
 })
 

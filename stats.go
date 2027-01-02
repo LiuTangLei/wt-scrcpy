@@ -78,35 +78,65 @@ func (w *activeWindow) summary(name string) string {
 	return fmt.Sprintf(" %s=%.2fs,%sfps,%.2fMbps", name, seconds, w.fps(), float64(w.bytes)*8/(1e6*seconds))
 }
 
-// Foreground windows near 60 draws/s include hands-off video. These
-// browser estimates never feed congestion control or contact expiry.
+// Compare continuous foreground playback at the two frame rates separately.
+// These estimates never feed congestion control or contact expiry.
 type pacingSample struct {
-	DurationMS, Drawn, Updated, Over25MS, UpdateMaxMS int
+	DurationMS, Drawn, Ticks, Updated         int
+	HostGaps, ReceiveGaps, DrawGaps, TickGaps int
+	Over25MS, Over42MS, UpdateMaxMS           int
+}
+
+type pacingTotals struct {
+	ms, drawn, ticks, updated, peak           int64
+	host, receive, draw, tick, over25, over42 int64
 }
 
 type pacingWindow struct {
-	ms, drawn, updated, over25, peak int64
+	normal, fast pacingTotals
 }
 
 func (w *pacingWindow) add(p pacingSample) {
-	if p.DurationMS < 800 || p.DurationMS > 1250 || p.Drawn < 50 || p.Drawn > 70 ||
-		p.Updated < 1 || p.Updated > 120 || p.Over25MS < 0 || p.Over25MS > 60 ||
+	if p.DurationMS < 800 || p.DurationMS > 1250 || p.Ticks < 1 || p.Ticks > 400 ||
+		p.Updated < 1 || p.Updated > 160 || p.Over42MS > p.Over25MS ||
 		p.UpdateMaxMS < 0 || p.UpdateMaxMS > 65535 {
 		return
 	}
-	w.ms += int64(p.DurationMS)
-	w.drawn += int64(p.Drawn * p.DurationMS)
-	w.updated += int64(p.Updated * p.DurationMS)
-	w.over25 += int64(p.Over25MS)
-	w.peak = max(w.peak, int64(p.UpdateMaxMS))
+	for _, n := range []int{p.HostGaps, p.ReceiveGaps, p.DrawGaps, p.TickGaps, p.Over25MS, p.Over42MS} {
+		if n < 0 || n > 60 {
+			return
+		}
+	}
+	t := &w.normal
+	if p.Drawn >= 100 && p.Drawn <= 140 {
+		t = &w.fast
+	} else if p.Drawn < 50 || p.Drawn > 70 {
+		return
+	}
+	t.ms += int64(p.DurationMS)
+	t.drawn += int64(p.Drawn * p.DurationMS)
+	t.ticks += int64(p.Ticks)
+	t.updated += int64(p.Updated * p.DurationMS)
+	t.host += int64(p.HostGaps)
+	t.receive += int64(p.ReceiveGaps)
+	t.draw += int64(p.DrawGaps)
+	t.tick += int64(p.TickGaps)
+	t.over25 += int64(p.Over25MS)
+	t.over42 += int64(p.Over42MS)
+	t.peak = max(t.peak, int64(p.UpdateMaxMS))
+}
+
+func (t *pacingTotals) summary(rate int) string {
+	if t.ms == 0 {
+		return ""
+	}
+	seconds := float64(t.ms) / 1000
+	return fmt.Sprintf(" near%d=%.2fs,%.1f/%.1f/%.1ffps gaps%d_25ms=%d/%d/%d/%d/%d gaps%d_42ms=%d peak%d_ms=%d",
+		rate, seconds, float64(t.drawn)/float64(t.ms), float64(t.ticks)/seconds, float64(t.updated)/float64(t.ms),
+		rate, t.host, t.receive, t.draw, t.tick, t.over25, rate, t.over42, rate, t.peak)
 }
 
 func (w *pacingWindow) summary() string {
-	if w.ms == 0 {
-		return ""
-	}
-	return fmt.Sprintf(" near60=%.2fs,%.1f/%.1ffps over25ms=%d max_update_ms=%d",
-		float64(w.ms)/1000, float64(w.drawn)/float64(w.ms), float64(w.updated)/float64(w.ms), w.over25, w.peak)
+	return w.normal.summary(60) + w.fast.summary(120)
 }
 
 type sessionStats struct {

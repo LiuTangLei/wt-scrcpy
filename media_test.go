@@ -79,8 +79,81 @@ func TestScrcpy52FramesAndRotation(t *testing.T) {
 	}
 }
 
-// Simulate a slow sender. The queue is full when the third frame reaches
-// readVideo. A newer IDR must evict the stale group, with dimensions intact.
+// Feed a single frame in pieces. A slow ADB tail cannot hold back the
+// prefix, and an abandoned network writer cannot hold back the reader.
+func TestVideoPipeline(t *testing.T) {
+	for _, mode := range []string{"complete", "truncated", "abandoned"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				clock := &videoClock{start: time.Now()}
+				q := make(chan videoFrame, 1)
+				r, w := io.Pipe()
+				defer w.Close()
+				done := make(chan error, 1)
+				go func() { done <- readVideo(t.Context(), r, "h264", q, clock) }()
+
+				var wire videoWire
+				config := "\x00\x00\x01\x67\x42\xe0\x28"
+				data := bytes.Repeat([]byte{0, 13, 45}, videoChunk+1)
+				wire.record(0x80000000, 1080, 2400, "")
+				wire.record(0x40000000, 0, uint32(len(config)), config)
+				wire.record(0x20000000, 1, uint32(len(data)), string(data[:videoChunk]))
+				if _, err := wire.WriteTo(w); err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				if len(q) != 1 {
+					t.Fatal("held the first chunk waiting for the rest of the frame")
+				}
+				first := <-q
+				var out bytes.Buffer
+				sent := make(chan error, 1)
+				if mode != "abandoned" {
+					go func() {
+						var pacer burstPacer
+						sent <- pacer.write(t.Context(), &out, first)
+					}()
+					synctest.Wait()
+					header := 13 + int(first.data[12]) + 12
+					if out.Len() != header+len(config)+videoChunk || !bytes.HasSuffix(out.Bytes(), data[:videoChunk]) {
+						t.Fatalf("early write has %d bytes", out.Len())
+					}
+				}
+				if mode == "truncated" {
+					w.Close()
+					if err := <-done; err == nil {
+						t.Fatal("reader accepted a truncated frame")
+					}
+					if err := <-sent; err != io.ErrUnexpectedEOF {
+						t.Fatalf("writer accepted a truncated frame: %v", err)
+					}
+					return
+				}
+				for rest := data[videoChunk:]; len(rest) > 0; {
+					n := min(len(rest), videoChunk)
+					if _, err := w.Write(rest[:n]); err != nil {
+						t.Fatal(err)
+					}
+					rest = rest[n:]
+				}
+				w.Close()
+				if err := <-done; err != io.EOF {
+					t.Fatal(err)
+				}
+				if mode == "complete" {
+					if err := <-sent; err != nil {
+						t.Fatal(err)
+					}
+					body := out.Bytes()[13+int(first.data[12]):]
+					if int(be.Uint32(body[8:])) != len(body)-12 || !bytes.Equal(body[12:], append([]byte(config), data...)) {
+						t.Fatal("split key does not contain the exact configuration and payload")
+					}
+				}
+			})
+		})
+	}
+}
+
 func TestRelayPressureDoesNotWaitForWriter(t *testing.T) {
 	v := &videoClock{pressure: make(chan uint32, 1)}
 	v.relayPressure(0)
@@ -124,6 +197,8 @@ func TestRecoveryBurstBudget(t *testing.T) {
 	})
 }
 
+// Simulate a slow sender. The queue is full when the third frame reaches
+// readVideo. A newer IDR must evict the stale group, with dimensions intact.
 func TestVideoBackpressure(t *testing.T) {
 	var wire videoWire
 	wire.record(0x80000000, 738, 1600, "")
@@ -328,7 +403,7 @@ func TestSyncWhenMotionEnds(t *testing.T) {
 	if err := readVideo(t.Context(), &wire, "h264", make(chan videoFrame, 32), src); err != io.EOF {
 		t.Fatal(err)
 	}
-	if src.repeatBytes.Load() != 13 || src.deltaBytes.Load() != 17*13 || src.keyFrame.Load() != 1 {
+	if src.repeatBytes.Load() != 13 || src.deltaBytes.Load() != 17*13 {
 		t.Fatal("did not separate the initial key from motion and repeats")
 	}
 	r := newRateControl(profiles["fast"], 120)
@@ -445,42 +520,5 @@ func TestCaptureQueueCountsOnlyAddedTime(t *testing.T) {
 	}
 	if sample(2010, 43) != 0 {
 		t.Fatal("kept a discontinuity as encoder pressure")
-	}
-}
-
-func TestRepairWindow(t *testing.T) {
-	var v videoClock
-	if v.repairDelay(120) != 0 {
-		t.Fatal("no previous key")
-	}
-	for _, fps := range []int{60, 120} {
-		v.keyFrame.Store(1)
-		next := uint64(1 + fps*keyIntervalSeconds)
-		for i := uint64(1); i <= next; i++ {
-			v.frames.Store(i)
-			want := i < next && next-i <= uint64(fps/30)
-			if (v.repairDelay(fps) != 0) != want {
-				t.Fatalf("at %d fps frame %d: want %v", fps, i, want)
-			}
-		}
-		v.keyFrame.Store(next)
-		if v.repairDelay(fps) != 0 {
-			t.Fatal("repair survived a new group")
-		}
-		v.recoveryRate.Store(700_000)
-		if v.repairDelay(fps) != time.Second/30 {
-			t.Fatal("immediate key request would race the rate change")
-		}
-		v.keyAt.Store(1_000_000)
-		v.latest.Store(1_000_000 + keyIntervalSeconds*1_000_000 - 125_000)
-		v.frames.Store(next + uint64(fps*keyIntervalSeconds-fps/8))
-		if v.repairDelay(fps) != time.Second/8 {
-			t.Fatal("expected a bounded wait for the upcoming key")
-		}
-		v.latest.Store(1_000_000 + keyIntervalSeconds*1_000_000 + 200_000)
-		if v.repairDelay(fps) != time.Second/30 {
-			t.Fatal("waited for motion on a slow or still screen")
-		}
-		v.recoveryRate.Store(0)
 	}
 }

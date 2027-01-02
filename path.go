@@ -16,9 +16,17 @@ func withMediaPath(ctx context.Context, conn *quic.Conn) context.Context {
 	return context.WithValue(ctx, mediaPathKey{}, conn)
 }
 
-func mediaPath(ctx context.Context) *pathDelay {
+func mediaConn(ctx context.Context) *quic.Conn {
 	conn, _ := ctx.Value(mediaPathKey{}).(*quic.Conn)
-	return &pathDelay{conn: conn}
+	return conn
+}
+
+func mediaPath(ctx context.Context) *pathDelay {
+	conn := mediaConn(ctx)
+	if conn == nil {
+		return &pathDelay{}
+	}
+	return &pathDelay{stats: conn.ConnectionStats}
 }
 
 // Relay-to-device hints convey path measurements. Normal delivery
@@ -44,7 +52,7 @@ func pauseVideo(ctx context.Context, duration time.Duration) {
 // A route change or idle screen starts a new baseline.
 type pathDelay struct {
 	mu                 sync.Mutex
-	conn               *quic.Conn
+	stats              func() quic.ConnectionStats
 	last, quiet        time.Time
 	base, latest, peak time.Duration
 	excess             time.Duration
@@ -53,7 +61,7 @@ type pathDelay struct {
 }
 
 func (p *pathDelay) inspect(ctx context.Context) (bool, uint32) {
-	if p.conn == nil || !p.mu.TryLock() {
+	if p.stats == nil || !p.mu.TryLock() {
 		return false, 0
 	}
 	defer p.mu.Unlock()
@@ -61,19 +69,30 @@ func (p *pathDelay) inspect(ctx context.Context) (bool, uint32) {
 	if now.Sub(p.last) < 7*time.Millisecond {
 		return false, 0
 	}
-	q := p.conn.ConnectionStats()
+	q := p.stats()
+	lost := p.lost
 	rate := p.afterLoss(now, q)
-	if p.sample(now, q.LatestRTT, q.SmoothedRTT) {
-		return true, 0
+	rising := p.sample(now, q.LatestRTT, q.SmoothedRTT)
+	if p.brake {
+		// At 120 FPS two more frames can fill the path before the next
+		// ACK confirms a sudden rise. Give those ACKs time to catch up.
+		pauseVideo(ctx, 16*time.Millisecond)
+		q = p.stats()
+		rising = p.sample(time.Now(), q.LatestRTT, q.SmoothedRTT)
 	}
-	if !p.brake {
-		return false, rate
+	// A batch of delayed ACKs can raise both RTT readings at once.
+	// Check for recovery within the drain budget. The more delay
+	// already accrued, the less we can wait for a fresh ACK.
+	check := burstPause - (q.LatestRTT - p.base)
+	if rising && q.PacketsLost <= lost && check > 0 {
+		pauseVideo(ctx, min(16*time.Millisecond, check))
+		next := p.stats()
+		if next.PacketsLost <= q.PacketsLost && next.LatestRTT > 0 && next.LatestRTT-p.base < 12*time.Millisecond {
+			p.quiet = time.Time{}
+			return false, rate
+		}
 	}
-	// At 120 FPS two more frames can fill the path before the next
-	// ACK confirms a sudden rise. Give those ACKs time to catch up.
-	pauseVideo(ctx, 16*time.Millisecond)
-	q = p.conn.ConnectionStats()
-	return p.sample(time.Now(), q.LatestRTT, q.SmoothedRTT), rate
+	return rising, rate
 }
 
 // Estimate on a fresh loss that actually contracted the QUIC window.

@@ -45,6 +45,30 @@ func TestDeviceModeFlags(t *testing.T) {
 	}
 }
 
+func TestRelayRetiresOnlyTheNamedVideoWrite(t *testing.T) {
+	var active, other relayVideo
+	var stopped int
+	active.writes.Store(uint64(10), func() { stopped++ })
+	active.writes.Store(uint64(14), func() { t.Fatal("retired the replacement stream") })
+	other.writes.Store(uint64(10), func() { t.Fatal("crossed session boundary") })
+	packet := retirePacket(10)
+	if string(packet) != "\x74\x00\x00\x00\x00\x00\x00\x00\x0a" {
+		t.Fatalf("unexpected device packet %x", packet)
+	}
+	for _, p := range [][]byte{nil, packet[:8], append([]byte{0}, packet[1:]...), retirePacket(6)} {
+		if active.fromDevice(p, true) || stopped != 0 {
+			t.Fatal("invalid or unrelated packet reached the browser or sender")
+		}
+	}
+	if active.fromDevice(packet, false) || active.fromDevice(packet, true) || stopped != 1 {
+		t.Fatal("retirement must work without audio, remain local and act only once")
+	}
+	aac := make([]byte, audioDatagram)
+	if active.fromDevice(aac, false) || !active.fromDevice(aac, true) || active.fromDevice(append(aac, 0), true) {
+		t.Fatal("audio filtering changed")
+	}
+}
+
 func TestRelayAccess(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()

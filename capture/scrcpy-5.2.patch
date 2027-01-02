@@ -387,7 +387,7 @@
 +        try {
 +            runningMediaCodec.setParameters(params);
 +        } catch (RuntimeException e) {
-+            // The scheduled key frame and explicit reset remain available.
++            // The browser can still request a capture reset on stalled video.
 +            Ln.w("Encoder rejected sync frame request");
 +        }
 +    }
@@ -1030,3 +1030,24 @@ new file mode 100644
      public static String buildVideoEncoderListMessage() {
          return buildEncoderListMessage("video", VideoCodec.values());
      }
+--- a/java/com/genymobile/scrcpy/device/Streamer.java
++++ b/java/com/genymobile/scrcpy/device/Streamer.java
+@@ -1 +1,2 @@
++// Modified by wt-scrcpy contributors in 2027 to overlap AV1 transfer and delivery.
+ package com.genymobile.scrcpy.device;
+@@ -5,2 +6,3 @@
+ import com.genymobile.scrcpy.util.IO;
++import com.genymobile.scrcpy.video.VideoCodec;
+ 
+@@ -80,2 +82,11 @@
+ 
++        // A large AV1 buffer can take several milliseconds to leave the
++        // encoder. Give the host a useful prefix for its first network write.
++        final int chunk = 12 * 1024;
++        if (codec == VideoCodec.AV1 && buffer.remaining() > 3 * chunk) {
++            int end = buffer.limit();
++            buffer.limit(buffer.position() + chunk);
++            IO.writeFully(fd, buffer);
++            buffer.limit(end);
++        }
+         IO.writeFully(fd, buffer);

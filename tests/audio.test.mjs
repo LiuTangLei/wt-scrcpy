@@ -286,12 +286,12 @@ test('late packets use a bounded matched tail without a pitch jump or stereo dri
   }
   assert.equal(queue.underruns,0)
   assert(queue.extended > 0 && queue.extended <= 1920)
-  const prior = queue.extended
+  const prior = queue.extended, remaining = queue.reserve
   assert(Math.abs(crossings - 931*(192*128-1152)/48000) < 2)
   assert(largest < .15)
   for(let i=0;i<80;i++)play()
   assert.equal(queue.length,0)
-  assert(queue.extended - prior <= 1920 + 1024)
+  assert(queue.extended - prior <= remaining + 1024)
   assert(play()[0].every(x => x===0))
 })
 
@@ -346,6 +346,29 @@ test('only a sustained stereo packet can bridge a longer delay, within a shared 
       assert.equal(queue.length,0)
       assert(queue.reserve >= -1024 && queue.reserve < 0)
     }
+  }
+})
+
+test('a sustained period can use the remaining reserve once across a long delivery gap', () => {
+  for (const interrupted of [false, true]) {
+    const {queue, play} = setup()
+    const sink = new AudioSink({postMessage:data => queue.port.onmessage({data})})
+    for (let k = 0; k < 10; k++) {
+      const hz = interrupted && k === 7 ? 440 : 931
+      sink.forward({numberOfFrames:1024, numberOfChannels:2, sampleRate:48000,
+        copyTo(out) {
+          for (let i = 0; i < 1024; i++) out[i] = .5 * Math.sin(2*Math.PI*hz*(k*1024+i)/48000)
+        }})
+      if (k < 9) for (let i = 0; i < 8; i++) play()
+    }
+    assert.equal(queue.extended, 0)
+    for (let i = 0; i < 51; i++) play()
+    assert.equal(queue.length === 0, interrupted)
+    for (let i = 0; i < 40; i++) play()
+    assert.equal(queue.length, 0)
+    assert(queue.extended <= (interrupted ? 1920 : 3840) + 1024)
+    assert(queue.reserve >= -1024)
+    assert(play()[0].every(x => x === 0))
   }
 })
 

@@ -25,6 +25,13 @@ export class PictureGuard {
       clearTimeout(this.timer)
       if (marker <= this.drawn) return this.reset()
     }
+    // A resize can absorb the first reset even when its own key was
+    // lost. Retry once after the host cooldown, only if a fresh pong
+    // still confirms the gap. Keep the original disconnect deadline.
+    if (this.goal && this.retryAt && marker >= this.goal && performance.now() >= this.retryAt) {
+      this.retryAt = 0
+      this.refresh()
+    }
     if (this.goal || marker <= this.drawn) return
     this.goal = marker
     // An independent reliable reply can pass a frame still in flight.
@@ -35,6 +42,7 @@ export class PictureGuard {
       if (!this.blocked) this.locked(true)
       this.blocked = true
       this.repairs++
+      this.retryAt = performance.now() + 1000
       this.refresh()
       this.timer = setTimeout(() => this.expired(), 3000)
     }, timeout)
@@ -50,7 +58,7 @@ export class PictureGuard {
     this.awaiting = false
     clearTimeout(this.syncTimer)
     clearTimeout(this.timer)
-    this.goal = 0
+    this.goal = this.retryAt = 0
     if (this.blocked) {
       this.blocked = false
       this.locked(false)
@@ -155,27 +163,46 @@ export class Cadence {
   reset(changes) {
     this.changes = changes
     this.points = []
-    this.lastUpdate = null
-    this.updateCount = this.over25 = 0
+    this.lastStamp = this.lastArrival = this.lastTick = this.lastUpdate = null
+    this.clearGaps()
     this.previous = null
-    this.count = 0
-    this.long = 0
+  }
+
+  clearGaps() {
+    this.hostGaps = this.receiveGaps = this.drawGaps = this.tickGaps = 0
+    this.count = this.long = this.ticks = this.updateCount = this.over25 = this.over42 = 0
+  }
+
+  // These are independent counts. A single pause can cross several stages.
+  arrive(stamp, now) {
+    if (this.lastStamp != null) {
+      if (stamp - this.lastStamp > 25000) this.hostGaps++
+      if (now - this.lastArrival > 25) this.receiveGaps++
+    }
+    this.lastStamp = stamp
+    this.lastArrival = now
   }
 
   draw(now) {
     if (this.previous != null) {
       const dt = now - this.previous
+      if (dt > 25) this.drawGaps++
       if (dt > 100) this.long++
       this.gaps[this.count++ % this.gaps.length] = Math.min(65535, Math.round(dt))
     }
     this.previous = now
   }
 
-  update(now) {
+  tick(now, changed) {
+    this.ticks++
+    if (this.lastTick != null && now - this.lastTick > 25) this.tickGaps++
+    this.lastTick = now
+    if (!changed) return
     if (this.lastUpdate != null) {
-      const gap = Math.round(now - this.lastUpdate)
-      this.updateGaps[this.updateCount++ % this.updateGaps.length] = Math.min(65535, gap)
+      const gap = now - this.lastUpdate
+      this.updateGaps[this.updateCount++ % this.updateGaps.length] = Math.min(65535, Math.round(gap))
       if (gap > 25) this.over25++
+      if (gap > 42) this.over42++
     }
     this.lastUpdate = now
   }
@@ -189,7 +216,8 @@ export class Cadence {
       mbps: Number(stats.mbps), targetBps: limits?.bitrate, longEdge: limits?.size, drawnEdge: stats.drawnEdge,
       captureQueueMs: limits?.fps ? limits.captureQueueMs : null,
       updateP95Ms: updates.length ? updates[Math.ceil(updates.length * .95) - 1] : null,
-      updateMaxMs: updates.at(-1) ?? null, over25Ms: this.over25,
+      updateMaxMs: updates.at(-1) ?? null, over25Ms: this.over25, over42Ms: this.over42,
+      ticks: this.ticks, hostGaps: this.hostGaps, receiveGaps: this.receiveGaps, drawGaps: this.drawGaps, tickGaps: this.tickGaps,
       rttMs: stats.rtt, p95Ms: gaps.length ? gaps[Math.ceil(gaps.length * .95) - 1] : null, over100Ms: this.long,
     })
     if (limits?.changes != null) {
@@ -201,7 +229,7 @@ export class Cadence {
       this.changes = limits.changes
     }
     if (this.points.length > 30) this.points.shift()
-    this.count = this.long = this.updateCount = this.over25 = 0
+    this.clearGaps()
     return this.points.at(-1)
   }
 }
@@ -252,6 +280,7 @@ export class MotionRun {
   }
 
   arrive(stamp, now) {
+    this.cadence.arrive(stamp, now)
     const i = this.next++ % this.stamps.length
     this.stamps[i] = stamp
     this.arrivals[i] = now

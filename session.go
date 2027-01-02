@@ -412,7 +412,7 @@ func serveMirror(parent context.Context, s *wt.Session, m *mirror, stream *wt.St
 	rates := newRateControl(m.captureProfile(q), m.fps)
 	end := "control_write"
 	if m.sessionStats {
-		rates.stats = &sessionStats{quality: q, conn: mediaPath(ctx).conn}
+		rates.stats = &sessionStats{quality: q, conn: mediaConn(ctx)}
 		defer func() { rates.stats.report(m, clock, rates, end) }()
 	}
 	c := controller{out: m.control, stats: rates.stats, fingers: make(map[uint32]input)}
@@ -423,8 +423,8 @@ func serveMirror(parent context.Context, s *wt.Session, m *mirror, stream *wt.St
 	// A lost path must not leave a long press on Android. While a contact
 	// is down the browser confirms it every 50 ms, even on a still screen.
 	const holdLimit = 400 * time.Millisecond
-	// Never block input waiting for a scheduled key. If the encoder
-	// misses its cadence, request one after a single bounded wait.
+	// After a deep cut, give the encoder two 60 Hz ticks to apply the
+	// lower bitrate before requesting a large key. Keep input live.
 	var syncDue <-chan time.Time
 	var syncGroup uint32
 	repairGroup := func() error {
@@ -432,9 +432,9 @@ func serveMirror(parent context.Context, s *wt.Session, m *mirror, stream *wt.St
 	}
 	requestKey := func(repair bool) error {
 		group := clock.group.Load()
-		if delay := clock.repairDelay(m.fps); repair && delay > 0 {
+		if repair && clock.recoveryRate.Load() != 0 {
 			if syncDue == nil || syncGroup != group {
-				syncGroup, syncDue = group, time.After(delay)
+				syncGroup, syncDue = group, time.After(time.Second/30)
 			}
 			return nil
 		}
