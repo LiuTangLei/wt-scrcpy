@@ -2380,6 +2380,27 @@ func TestMotionReservationAtFirstContact(t *testing.T) {
 	}
 }
 
+func TestMotionReservationYieldsToPathWarning(t *testing.T) {
+	r := newRateControl(profiles["detail"], 120)
+	r.target.bitrate = 24_000_000
+	r.checked = time.Second
+	r.previous = delivery{Mark: 980_000, TransferBps: 32_000_000}
+	src := &videoClock{audio: true}
+	r.trackMotion(50*time.Millisecond, 3, 150_000, true)
+	if !r.startMotion(time.Second, src) || r.target.bitrate != 16_000_000 {
+		t.Fatal("expected temporary headroom at first contact")
+	}
+	if !r.early(time.Second+50*time.Millisecond, src) {
+		t.Fatal("temporary headroom masked the first path warning")
+	}
+	if r.lastAdjustment != "path" || !r.flushed || r.target.bitrate != 3_300_000 {
+		t.Fatalf("expected one repair from the pre-contact budget, got %+v", r)
+	}
+	if r.early(time.Second+75*time.Millisecond, src) {
+		t.Fatal("a duplicate warning cut the repair budget twice")
+	}
+}
+
 func TestMotionReservationRequiresDemand(t *testing.T) {
 	for _, tc := range []struct {
 		name          string

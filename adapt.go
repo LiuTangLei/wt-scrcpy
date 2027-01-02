@@ -234,12 +234,18 @@ func (r *rateControl) probing(now time.Duration) bool {
 
 // Reserve room for audio and a new key frame. The 120 FPS quality
 // premium cannot be assumed on a newly congested path.
-func (r *rateControl) repairBudget(audio bool) int {
+func (r *rateControl) repairBudget(now time.Duration, audio bool) int {
 	cut := 4
 	if r.fps == 120 {
 		cut = 6
 	}
-	budget := r.target.bitrate / cut
+	// A temporary reservation makes room for the first frames of a
+	// swipe. Apply one path repair to the rate before that reservation.
+	rate := r.target.bitrate
+	if r.lastAdjustment == "contact" && now-r.changed < probeInterval {
+		rate = r.beforePress
+	}
+	budget := rate / cut
 	if audio {
 		budget = budget*9/10 - audioReserve
 	}
@@ -279,13 +285,14 @@ func (r *rateControl) early(now time.Duration, src *videoClock) bool {
 		r.resumeProbing = now + 4*time.Second
 		r.flushed = false
 	} else {
-		// A lower idle budget has not tested the path under motion.
-		// Let a fresh queue signal through as soon as motion resumes.
-		if r.probeFrom == 0 && now-r.changed < probeInterval && (r.lastAdjustment != "still" || src.repeatBytes.Load() != 0) {
+		// Neither a first press nor an idle reduction has tested the
+		// path under motion. Accept the first real queue signal.
+		resumed := r.lastAdjustment == "still" && src.repeatBytes.Load() == 0
+		if r.probeFrom == 0 && now-r.changed < probeInterval && !resumed && r.lastAdjustment != "contact" {
 			return false
 		}
 		prior := r.target.bitrate
-		r.target.bitrate = r.repairBudget(src.audio)
+		r.target.bitrate = r.repairBudget(now, src.audio)
 		r.probeLimit = r.target.bitrate * 5 / 4
 		r.resumeProbing = now + 3*time.Second
 		r.flushed = r.target.bitrate*2 <= prior
@@ -945,7 +952,7 @@ func (r *rateControl) observe(now time.Duration, src *videoClock, d delivery, id
 			rate = min(rate, max(next.bitrate/4, measured))
 		}
 		if failedWrite || starved {
-			rate = min(rate, r.repairBudget(src.audio))
+			rate = min(rate, r.repairBudget(now, src.audio))
 			if received > 0 {
 				partialBps = r.lastBps
 			}
