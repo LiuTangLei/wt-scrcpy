@@ -378,11 +378,15 @@ func TestUltraOverrunDuringBackToBackSwipes(t *testing.T) {
 		bytes   uint64
 		advance int64
 		reports int
-		resize  bool
+		edge    int
+		drain   uint32
 	}{
-		{"overshoot", 32000, 5000, 7, true},
-		{"compliant encoder", 3000, 5000, 7, false},
-		{"advancing at 80 percent", 32000, 40000, 22, false},
+		{"overshoot", 16000, 5000, 7, 1024, 0},
+		{"oversized frames", 32000, 15000, 5, 800, 0},
+		{"lighter frames can wait", 16000, 15000, 5, 0, 0},
+		{"repair still in flight", 32000, 1000, 7, 800, 3},
+		{"compliant encoder", 3000, 5000, 7, 0, 0},
+		{"advancing at 80 percent", 32000, 40000, 22, 0, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRateControl(profiles["detail"], 120)
@@ -390,7 +394,9 @@ func TestUltraOverrunDuringBackToBackSwipes(t *testing.T) {
 			s.step(r, 20*time.Millisecond, 15, true)
 			s.clock.longEdge.Store(2400)
 			r.target.bitrate = minVideoRate
-			r.lastCut, r.changed = s.now, s.now
+			r.lastCut, r.changed, r.flushed = s.now, s.now, true
+			s.clock.group.Store(3)
+			s.clock.keyAt.Store(s.now.Microseconds() + 15_000)
 			// The screen never repeats. Keep the previous finger down
 			// until the final report, then release into a fling.
 			for i := 1; i <= tc.reports; i++ {
@@ -407,11 +413,14 @@ func TestUltraOverrunDuringBackToBackSwipes(t *testing.T) {
 				s.report.Drawn++
 				s.report.Bytes += 5000
 				_, resized := r.observe(s.now, &s.clock, s.report, released)
-				if r.checked != s.now || resized != (released && tc.resize) {
+				if r.checked != s.now || resized != (released && tc.edge != 0) {
 					t.Fatalf("report %d got %+v", i, r.target)
 				}
 			}
-			if tc.resize && (r.target.size != 1024 || r.limit.size != 2400 || r.fps != 120 || !s.clock.flush.Load()) {
+			if group := s.clock.drainGroup.Load(); group != tc.drain {
+				t.Fatalf("draining group %d, want %d", group, tc.drain)
+			}
+			if tc.edge != 0 && (r.target.size != tc.edge || r.limit.size != 2400 || r.fps != 120 || !s.clock.flush.Load()) {
 				t.Fatalf("wrong recovery target %+v ceiling %+v FPS %d", r.target, r.limit, r.fps)
 			}
 		})
@@ -553,6 +562,83 @@ func TestUltraCombinesRecoveryDuringABandwidthClimb(t *testing.T) {
 	}
 	if _, resize := s.step(r, 20*time.Millisecond, 15, true); !resize || r.target != (profile{2400, 4_600_000}) {
 		t.Fatalf("expected one restart at native resolution, got %+v", r)
+	}
+}
+
+func TestUltraRestoresTheDeliveredDisplayAfterADeepCut(t *testing.T) {
+	r := newRateControl(profiles["detail"], 120)
+	r.limit.size = 2400
+	r.target = profile{640, 900_000}
+	var s motionSample
+	s.now = 8 * time.Second
+	s.clock.audio = true
+	s.clock.longEdge.Store(640)
+	s.report.KeyBps = 12_000_000
+	s.step(r, 20*time.Millisecond, 15, false)
+	r.resized, r.stable, r.changed = time.Second, 4*time.Second, 7*time.Second
+	for _, rate := range []int{3_600_000, 7_200_000} {
+		if changed, resize := s.step(r, 20*time.Millisecond, 15, false); !changed || resize || r.target != (profile{640, rate}) {
+			t.Fatalf("expected in-place probe to %d, got %+v", rate, r.target)
+		}
+		for range 3 {
+			if changed, _ := s.step(r, 20*time.Millisecond, 15, false); changed {
+				t.Fatal("did not wait for the probe to settle")
+			}
+		}
+	}
+	s.report.KeyBps = 24_000_000
+	r.scrollUntil = s.now + 500*time.Millisecond
+	if changed, _ := s.step(r, 20*time.Millisecond, 15, true); changed {
+		t.Fatal("extra probe delayed the ready surface")
+	}
+	if _, resize := s.step(r, 20*time.Millisecond, 15, true); !resize || r.target.size != 2400 {
+		t.Fatalf("missed the window after the fling, got %+v", r.target)
+	}
+}
+
+func TestUltraRecoveryNeedsCurrentCapacity(t *testing.T) {
+	r := newRateControl(profiles["detail"], 120)
+	r.target = profile{800, 1_400_000}
+	r.limit.size = 2400
+	r.stable, r.resized, r.lastCut = time.Second, time.Second, time.Second
+	r.keyRate, r.keyRateAt = 14_000_000, 1800*time.Millisecond
+	now := 2 * time.Second
+	if got := r.increase(now, 0, true, false); got != 4_500_000 {
+		t.Fatalf("probe must stop at the native budget, got %d", got)
+	}
+	r.resumeProbing = now + time.Second
+	if got := r.increase(now, 0, true, false); got != 2_800_000 {
+		t.Fatalf("accelerated during cooldown to %d", got)
+	}
+	r.tryLarger = time.Minute
+	if got := r.increase(now, 0, true, false); got != 2_800_000 || r.directRecovery() {
+		t.Fatal("accelerated an encoder retry")
+	}
+	r.target = profile{2400, 4_620_000}
+	r.changed, r.keyRate = time.Second, 5_735_000
+	if got := r.increase(3*time.Second, 0, true, false); got != r.target.bitrate {
+		t.Fatalf("blind probe near a measured bottleneck, got %d", got)
+	}
+}
+
+func TestUltraCoalescesAnIdleStepDuringRecovery(t *testing.T) {
+	r := newRateControl(profiles["detail"], 120)
+	r.limit.size = 2400
+	r.target = profile{1024, 3_590_000}
+	var s motionSample
+	s.now = 8 * time.Second
+	s.clock.longEdge.Store(1024)
+	s.clock.repeatBytes.Store(720)
+	s.step(r, 20*time.Millisecond, 15, true)
+	r.resized, r.stable, r.changed = time.Second, 4*time.Second, 7*time.Second
+	r.keyRateAt, r.keyRate = s.now, 8_596_000
+	for range 3 {
+		if changed, _ := s.step(r, 20*time.Millisecond, 15, true); changed {
+			t.Fatal("restarted capture on a repeat during a bandwidth climb")
+		}
+	}
+	if _, resize := s.step(r, 20*time.Millisecond, 15, true); !resize || r.target.size != 1920 {
+		t.Fatalf("stale estimate blocked available detail, got %+v", r.target)
 	}
 }
 

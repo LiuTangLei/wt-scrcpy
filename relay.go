@@ -236,8 +236,13 @@ func relayLine(to *wt.Stream, line []byte) error {
 }
 
 func relayMessages(from, to *wt.Stream, lines *bufio.Scanner, timeout time.Duration, process func([]byte) []byte) error {
+	// The browser cannot probe until Android sends ready. Device startup
+	// alone can consume the 12 s heartbeat allowance. Give both directions
+	// the page's opening deadline, then apply the normal per-line limit.
+	silence := 18 * time.Second
 	for {
-		from.SetReadDeadline(time.Now().Add(timeout))
+		from.SetReadDeadline(time.Now().Add(silence))
+		silence = timeout
 		if !lines.Scan() {
 			return lines.Err()
 		}

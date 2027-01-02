@@ -1,5 +1,23 @@
 # Release notes
 
+## v0.6.10
+
+[Downloads](README.md#downloads) · [中文下载](README.zh-CN.md#下载) · [Session summary](docs/design.md#usb-session-summary)
+
+### 弱网滑动与画质恢复
+
+- 带宽骤降时，给安卓编码器留出应用新码率的时间，尽量复用即将到来的关键帧。若实际输出仍过大并持续积压，超清会在手指抬起后降低分辨率，保留所选帧率上限。
+- 网络恢复后，超清根据最近三次关键帧的传输情况提高清晰度。码率稳定后，尽量一次回到之前的分辨率，减少滑动间隙的画面停顿。
+- 中继为设备启动和首次浏览器探测预留时间。USB 主机的可选会话摘要可以区分设备出帧、浏览器首次反馈和首次绘制，并按分辨率统计操作时间。
+- 请更新 USB 主机或独立版 APK。使用中继时请同时更新中继。采集 JAR 与 v0.6.9 相同，无需重新配对。
+
+### Swiping and picture recovery on variable connections
+
+- After a sharp rate cut, the host gives Android time to apply the new bitrate and can use an upcoming key frame. If the encoder still outruns the connection, Ultra can reduce resolution between gestures while keeping the chosen FPS limit.
+- Three recent key transfers help Ultra rebuild its video budget. Once it holds, the host can restore the previous resolution with fewer capture restarts.
+- The relay allows for device startup before the first browser probe. Optional USB session summaries separate the first encoded picture, arrival report and draw report, and show active time by capture size.
+- Update the USB host or standalone APK and any relay you run. The capture JAR is unchanged from v0.6.9. Pairing stays in place.
+
 ## v0.6.9
 
 [Downloads](README.md#downloads) · [中文下载](README.zh-CN.md#下载) · [Session summary](docs/design.md#usb-session-summary)

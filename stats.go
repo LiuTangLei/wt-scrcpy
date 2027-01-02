@@ -80,17 +80,19 @@ func (w *activeWindow) summary(name string) string {
 
 type sessionStats struct {
 	activeWindow
-	fast, balanced, detail activeWindow
-	drag                   activeWindow
-	moved, prevMoved       bool
-	reasons                map[string]int
-	resizes                int
-	firstDraw, hiddenSince time.Duration
-	activitySignals        int
-	quality                profile
-	conn                   *quic.Conn
-	rtt, hop, loop, queued timingSamples
-	minEdge, maxEdge       int
+	fast, balanced, detail  activeWindow
+	drag                    activeWindow
+	moved, prevMoved        bool
+	reasons                 map[string]int
+	resizes                 int
+	firstProbe, firstReport time.Duration
+	firstDraw, hiddenSince  time.Duration
+	activitySignals         int
+	quality                 profile
+	conn                    *quic.Conn
+	rtt, hop, loop, queued  timingSamples
+	minEdge, maxEdge        int
+	edgeTime                [3]time.Duration
 }
 
 func (s *sessionStats) sample(dt time.Duration, produced uint64, prev, d delivery, lag time.Duration, queueUS int64, edge int) {
@@ -127,6 +129,16 @@ func (s *sessionStats) sample(dt time.Duration, produced uint64, prev, d deliver
 				s.minEdge = edge
 			}
 			s.maxEdge = max(s.maxEdge, edge)
+			// Sample delivered capture geometry, including the time between
+			// a new size request and the first frame at that size.
+			switch {
+			case edge <= 1024:
+				s.edgeTime[0] += dt
+			case edge <= 1600:
+				s.edgeTime[1] += dt
+			default:
+				s.edgeTime[2] += dt
+			}
 		}
 	}
 }
@@ -149,12 +161,16 @@ func (s *sessionStats) changes() string {
 	return strings.Join(parts, ",")
 }
 
+func observedMS(d time.Duration) string {
+	if d == 0 {
+		return "-"
+	}
+	return strconv.FormatInt(d.Milliseconds(), 10)
+}
+
 func (s *sessionStats) report(m *mirror, clock *videoClock, r *rateControl, end string) {
 	elapsed := time.Since(clock.start)
-	firstDraw, lastReport := "-", "-"
-	if s.firstDraw != 0 {
-		firstDraw = strconv.FormatInt(s.firstDraw.Milliseconds(), 10)
-	}
+	lastReport := "-"
 	if r.checked != 0 {
 		lastReport = strconv.FormatInt((elapsed - r.checked).Milliseconds(), 10)
 	}
@@ -163,9 +179,12 @@ func (s *sessionStats) report(m *mirror, clock *videoClock, r *rateControl, end 
 		hiddenMS = (elapsed - s.hiddenSince).Milliseconds()
 	}
 	log.Printf("session stats codec=%s limit=%d duration=%.1fs frames=%d/%d/%d drops=%d burst_drops=%d adjustments=%d active=%.2fs active_fps=%s rtt_ms=%s host_quic_ms=%s frame_loop_ms=%s capture_queue_ms=%s capture_edge_px=%s%s%s%s%s"+
-		" triggers=%s resizes=%d first_draw_report_ms=%s report_age_ms=%s end=%s hidden=%t hidden_ms=%d activity_signals=%d",
+		" capture_edge_ms=%d/%d/%d triggers=%s resizes=%d source_frames=%d first_source_ms=%s first_probe_ms=%s first_report_ms=%s"+
+		" first_draw_report_ms=%s report_age_ms=%s end=%s hidden=%t hidden_ms=%d activity_signals=%d",
 		m.encoder.Codec, m.fps, elapsed.Seconds(), r.captured, r.previous.Received, r.previous.Drawn, r.drops, clock.burstDrops.Load(), r.changes,
 		s.active.Seconds(), s.fps(), &s.rtt, &s.hop, &s.loop, &s.queued, s.edges(),
 		s.fast.summary("fast"), s.balanced.summary("balanced"), s.detail.summary("detail"), s.drag.summary("drag"),
-		s.changes(), s.resizes, firstDraw, lastReport, end, clock.hideAt.Load() != 0, hiddenMS, s.activitySignals)
+		s.edgeTime[0].Milliseconds(), s.edgeTime[1].Milliseconds(), s.edgeTime[2].Milliseconds(),
+		s.changes(), s.resizes, clock.frames.Load(), observedMS(time.Duration(clock.firstSource.Load())*time.Microsecond),
+		observedMS(s.firstProbe), observedMS(s.firstReport), observedMS(s.firstDraw), lastReport, end, clock.hideAt.Load() != 0, hiddenMS, s.activitySignals)
 }

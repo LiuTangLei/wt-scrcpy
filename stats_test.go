@@ -32,6 +32,30 @@ func TestActiveSessionStats(t *testing.T) {
 	}
 }
 
+func TestStartupBeforeFirstDraw(t *testing.T) {
+	r := newRateControl(profiles["detail"], 120)
+	s := &sessionStats{}
+	r.stats = s
+	v := &videoClock{start: time.Now()}
+	var record [8]byte
+	for _, ms := range []int{90, 100} {
+		v.mark(record[:], v.start.Add(time.Duration(ms)*time.Millisecond), ms == 90)
+	}
+	if v.frames.Load() != 2 || v.firstSource.Load() != 90_000 || r.captured != 0 || observedMS(s.firstReport) != "-" {
+		t.Fatal("source counters require no feedback")
+	}
+	d := delivery{Mark: 90_000, Received: 1}
+	r.observe(120*time.Millisecond, v, d, true)
+	if observedMS(s.firstReport) != "120" || observedMS(s.firstDraw) != "-" {
+		t.Fatal("counted an arrival as a draw")
+	}
+	d.Mark, d.Received, d.Drawn = 100_000, 2, 1
+	r.observe(170*time.Millisecond, v, d, true)
+	if observedMS(s.firstReport) != "120" || observedMS(s.firstDraw) != "170" {
+		t.Fatal("first arrival and draw reports must remain independent")
+	}
+}
+
 func TestSessionTimingTail(t *testing.T) {
 	var samples timingSamples
 	if samples.String() != "-" {
@@ -62,6 +86,11 @@ func TestQualityWindowsTrackSelection(t *testing.T) {
 	if s.fps() != "60.0/55.0/50.0" || s.detail.summary("detail") != " detail=0.10s,60.0/50.0/40.0fps,10.00Mbps" ||
 		s.balanced.summary("balanced") != " balanced=0.10s,60.0/60.0/60.0fps,6.00Mbps" || s.fast.summary("fast") != "" {
 		t.Fatal("summary did not separate presets or counted cumulative bytes twice")
+	}
+	s.sample(50*time.Millisecond, 0, b, b, 0, 0, 640)
+	s.sample(40*time.Millisecond, 3, b, b, 0, 0, 1024)
+	if s.edgeTime != [3]time.Duration{40 * time.Millisecond, 100 * time.Millisecond, 100 * time.Millisecond} {
+		t.Fatalf("capture intervals by long edge %v", s.edgeTime)
 	}
 }
 

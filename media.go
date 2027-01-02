@@ -181,6 +181,7 @@ func (q *captureQueue) sample(now time.Time, pts int64) int64 {
 // Publish even a frame we skip: the last frame on an idle screen can be lost.
 type videoClock struct {
 	start         time.Time
+	firstSource   atomic.Int64 // first encoded picture on the USB host, in µs
 	latest        atomic.Int64
 	hideAt        atomic.Int64 // 0 visible, >0 cutoff in µs, -1 skipped video
 	refine        atomic.Int64
@@ -195,6 +196,7 @@ type videoClock struct {
 	longEdge      atomic.Uint32
 	frames, drops atomic.Uint64
 	flush         atomic.Bool
+	drainGroup    atomic.Uint32 // allow already sent bytes until the next key
 	pressure      chan uint32
 	recoveryRate  atomic.Uint32
 	relayed       atomic.Uint32
@@ -252,13 +254,27 @@ func (v *videoClock) breakGroup(group uint32) {
 	}
 }
 
-// Android is configured for one key every quarter second. When a
-// repair falls within the last 1/30 s of that group, a scheduled key
-// may already be in the encoder. The control loop bounds the wait.
-func (v *videoClock) keySoon(fps int) bool {
+// A forced key immediately after a deep cut can still be encoded at
+// the old bitrate. Give the hardware two 60 Hz ticks to apply it.
+// During fresh motion, a scheduled key in the second half of the
+// quarter-second group can replace the request. Bound the wait even
+// if motion stops or the encoder misses its cadence.
+func (v *videoClock) repairDelay(fps int) time.Duration {
+	const brief = time.Second / 30
 	key := v.keyFrame.Load()
 	left := int64(key) + int64(fps/4) - int64(v.frames.Load())
-	return key > 0 && left > 0 && left <= int64(fps/30)
+	upcoming := key > 0 && left > 0
+	if v.recoveryRate.Load() != 0 {
+		if upcoming && left <= int64(fps/8) && v.latest.Load()-v.keyAt.Load() < 250_000 {
+			due := time.Duration(left+2) * time.Second / time.Duration(fps)
+			return min(time.Second/8, max(brief, due))
+		}
+		return brief
+	}
+	if upcoming && left <= int64(fps/30) {
+		return brief
+	}
+	return 0
 }
 
 func (v *videoClock) needsKey() bool {
@@ -275,7 +291,9 @@ func (v *videoClock) mark(record []byte, at time.Time, opening bool) int64 {
 	if opening {
 		v.queueStart.Store(us)
 	}
-	v.frames.Add(1)
+	if v.frames.Add(1) == 1 {
+		v.firstSource.Store(us)
+	}
 	v.latest.Store(us)
 	return us
 }
@@ -414,6 +432,12 @@ func sendVideo(ctx context.Context, s *wt.Session, r io.Reader, codec string, fp
 	}
 	defer abandon()
 	var current, retiring uint32
+	stopGroup := func() {
+		if current != clock.drainGroup.Load() {
+			abandon()
+		}
+		current = 0
+	}
 	path := mediaPath(ctx)
 	var quiet time.Time
 	var recovery burstPacer
@@ -429,8 +453,7 @@ func sendVideo(ctx context.Context, s *wt.Session, r io.Reader, codec string, fp
 		// Stop feeding a congested path as soon as either hop or the
 		// receiver confirms a backlog. Retire old bytes before the key.
 		if !f.key && current != 0 && clock.flush.Load() {
-			abandon()
-			current = 0
+			stopGroup()
 			continue
 		}
 		hint := clock.relayed.Swap(0)
@@ -469,8 +492,7 @@ func sendVideo(ctx context.Context, s *wt.Session, r io.Reader, codec string, fp
 				}
 			}
 			if !f.key && clock.flush.Load() {
-				abandon()
-				current = 0
+				stopGroup()
 				continue
 			}
 		}

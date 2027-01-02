@@ -429,9 +429,9 @@ func serveMirror(parent context.Context, s *wt.Session, m *mirror, stream *wt.St
 	var syncGroup uint32
 	requestKey := func(repair bool) error {
 		group := clock.group.Load()
-		if repair && clock.keySoon(m.fps) {
+		if delay := clock.repairDelay(m.fps); repair && delay > 0 {
 			if syncDue == nil || syncGroup != group {
-				syncGroup, syncDue = group, time.After(time.Second/30)
+				syncGroup, syncDue = group, time.After(delay)
 			}
 			return nil
 		}
@@ -525,6 +525,9 @@ func serveMirror(parent context.Context, s *wt.Session, m *mirror, stream *wt.St
 			// A local drop breaks prediction even during the cooldown
 			// after a bitrate change. A newer key supersedes it.
 			missing := clock.needsKey() && !resize
+			if cut {
+				clock.recoveryRate.Store(uint32(rates.target.bitrate))
+			}
 			if rates.refineStill(now, clock, idle && !changed) || cut || missing {
 				m.control.SetWriteDeadline(time.Now().Add(time.Second))
 				if err := requestKey(cut || missing); err != nil {
@@ -558,6 +561,9 @@ func serveMirror(parent context.Context, s *wt.Session, m *mirror, stream *wt.St
 		}
 		if e.Type == "ping" {
 			now := time.Since(clock.start)
+			if s := rates.stats; s != nil && s.firstProbe == 0 {
+				s.firstProbe = now
+			}
 			if !e.Hidden && len(c.fingers) == 0 && rates.recoverStill(now, clock, e.StillUS) {
 				m.control.SetWriteDeadline(time.Now().Add(time.Second))
 				if err := c.setVideoLimits(rates.target, true); err != nil {

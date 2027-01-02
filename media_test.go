@@ -448,9 +448,9 @@ func TestCaptureQueueCountsOnlyAddedTime(t *testing.T) {
 	}
 }
 
-func TestUpcomingKeyWindow(t *testing.T) {
+func TestRepairWindow(t *testing.T) {
 	var v videoClock
-	if v.keySoon(120) {
+	if v.repairDelay(120) != 0 {
 		t.Fatal("no previous key")
 	}
 	for _, fps := range []int{60, 120} {
@@ -459,13 +459,28 @@ func TestUpcomingKeyWindow(t *testing.T) {
 		for i := uint64(1); i <= next; i++ {
 			v.frames.Store(i)
 			want := i < next && next-i <= uint64(fps/30)
-			if v.keySoon(fps) != want {
+			if (v.repairDelay(fps) != 0) != want {
 				t.Fatalf("at %d fps frame %d: want %v", fps, i, want)
 			}
 		}
 		v.keyFrame.Store(next)
-		if v.keySoon(fps) {
+		if v.repairDelay(fps) != 0 {
 			t.Fatal("repair survived a new group")
 		}
+		v.recoveryRate.Store(700_000)
+		if v.repairDelay(fps) != time.Second/30 {
+			t.Fatal("immediate key request would race the rate change")
+		}
+		v.keyAt.Store(1_000_000)
+		v.latest.Store(1_140_000)
+		v.frames.Store(next + uint64(fps/4-fps/8))
+		if v.repairDelay(fps) != time.Second/8 {
+			t.Fatal("expected a bounded wait for the upcoming key")
+		}
+		v.latest.Store(1_400_000)
+		if v.repairDelay(fps) != time.Second/30 {
+			t.Fatal("waited for motion on a slow or still screen")
+		}
+		v.recoveryRate.Store(0)
 	}
 }
