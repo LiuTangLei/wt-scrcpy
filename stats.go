@@ -85,7 +85,8 @@ type sessionStats struct {
 	moved, prevMoved       bool
 	reasons                map[string]int
 	resizes                int
-	firstDraw              time.Duration
+	firstDraw, hiddenSince time.Duration
+	activitySignals        int
 	quality                profile
 	conn                   *quic.Conn
 	rtt, hop, loop, queued timingSamples
@@ -157,10 +158,14 @@ func (s *sessionStats) report(m *mirror, clock *videoClock, r *rateControl, end 
 	if r.checked != 0 {
 		lastReport = strconv.FormatInt((elapsed - r.checked).Milliseconds(), 10)
 	}
+	var hiddenMS int64
+	if s.hiddenSince != 0 {
+		hiddenMS = (elapsed - s.hiddenSince).Milliseconds()
+	}
 	log.Printf("session stats codec=%s limit=%d duration=%.1fs frames=%d/%d/%d drops=%d burst_drops=%d adjustments=%d active=%.2fs active_fps=%s rtt_ms=%s host_quic_ms=%s frame_loop_ms=%s capture_queue_ms=%s capture_edge_px=%s%s%s%s%s"+
-		" triggers=%s resizes=%d first_draw_report_ms=%s report_age_ms=%s end=%s hidden=%t",
+		" triggers=%s resizes=%d first_draw_report_ms=%s report_age_ms=%s end=%s hidden=%t hidden_ms=%d activity_signals=%d",
 		m.encoder.Codec, m.fps, elapsed.Seconds(), r.captured, r.previous.Received, r.previous.Drawn, r.drops, clock.burstDrops.Load(), r.changes,
 		s.active.Seconds(), s.fps(), &s.rtt, &s.hop, &s.loop, &s.queued, s.edges(),
 		s.fast.summary("fast"), s.balanced.summary("balanced"), s.detail.summary("detail"), s.drag.summary("drag"),
-		s.changes(), s.resizes, firstDraw, lastReport, end, clock.hideAt.Load() != 0)
+		s.changes(), s.resizes, firstDraw, lastReport, end, clock.hideAt.Load() != 0, hiddenMS, s.activitySignals)
 }

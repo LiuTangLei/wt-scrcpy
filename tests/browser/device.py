@@ -156,7 +156,7 @@ def mirror(port, opts):
                 data += block
             while data:
                 kind = data[0]
-                size = {0: 14, 1: 5, 2: 32, 3: 21, 5: 1, 9: 14, 11: 1, 17: 1, 0x70: 7, 0x71: 1}[kind]
+                size = {0: 14, 1: 5, 2: 32, 3: 21, 5: 1, 9: 14, 11: 1, 17: 1, 0x70: 7, 0x71: 1, 0x72: 1, 0x73: 1}[kind]
                 if kind == 1 and len(data) >= size:
                     size += int.from_bytes(data[1:5], "big")
                 if kind == 9 and len(data) >= size:
@@ -201,6 +201,9 @@ def mirror(port, opts):
                         last = None
                         print("surface-reset", file=log)
                     print("repair", file=log)
+                elif kind in (0x72, 0x73):
+                    with (root / "activity").open("a") as signals:
+                        signals.write("resume " if kind == 0x73 else "active ")
                 elif kind == 0x71:
                     clip = None
                     # Start the next independent picture early, preserving

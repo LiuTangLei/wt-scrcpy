@@ -1,5 +1,21 @@
 # Release notes
 
+## v0.6.9
+
+[Downloads](README.md#downloads) · [中文下载](README.zh-CN.md#下载) · [Session summary](docs/design.md#usb-session-summary)
+
+### 前台保持亮屏
+
+- 投屏页面在前台时，即使停下来阅读，安卓也会保持亮屏。切到后台、页面挂起或连接中断后，安卓按原来的设置自动熄屏。无需修改系统超时或充电设置。
+- 从后台返回时，如果需要恢复画面且主屏已休眠，设备端会尝试唤醒一次。普通心跳不会反复点亮手动关闭的屏幕，锁屏仍由安卓管理。
+- USB 模式请同时更新程序和同包的采集 JAR。独立模式请更新 APK。无需重新配对或更换中继配置。
+
+### Keep Android awake while viewing
+
+- A live foreground page keeps Android awake while you read. Hiding the page, suspending the browser or disconnecting lets the normal screen timeout take effect. Screen timeout and charging settings stay unchanged.
+- When a returning page needs a fresh picture, the host can wake a sleeping main display once. Ordinary keep-alive messages leave a manually switched-off display alone. Android still handles screen locking.
+- USB users should update the executable and capture JAR together from the same ZIP. Standalone users can update the APK. Pairing and relay settings stay in place.
+
 ## v0.6.8
 
 [Downloads](README.md#downloads) · [中文下载](README.zh-CN.md#下载) · [Session summary](docs/design.md#usb-session-summary)

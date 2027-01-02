@@ -316,8 +316,11 @@ func checkMirrorLifecycle(t *testing.T, end string, reverse bool) {
 	if reverse != (msg.DeviceRTT != nil) {
 		t.Fatal("per-leg QUIC measurements must be sent only on the relay")
 	}
+	if got := read(control, 1)[0]; got != 0x72 {
+		t.Fatalf("expected foreground activity after first probe, got %x", got)
+	}
 	send(input{Type: "down", ID: 31, UntilUS: msg.ClockUs + 5_000_000, W: 1024, H: 480, X: 125, Y: 96})
-	if packet := read(control, 32); packet[1] != 0 || be.Uint64(packet[2:]) != 31 {
+	if packet := read(control, 32); packet[0] != 2 || packet[1] != 0 || be.Uint64(packet[2:]) != 31 {
 		t.Fatal("missing second down")
 	}
 	// Without a pointerup, send one cancellation for both fingers before ADB closes.

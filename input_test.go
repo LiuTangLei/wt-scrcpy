@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"testing"
+	"time"
 )
 
 func TestTouchCopiesKeepStreamOrder(t *testing.T) {
@@ -283,5 +284,38 @@ func TestSyncFrameIsCoalescedAndDoesNotInterruptGesture(t *testing.T) {
 	}
 	if !bytes.Equal(wire.Bytes(), []byte{0x71, 17}) || len(c.fingers) != 1 {
 		t.Fatalf("control %x, fingers %v", wire.Bytes(), c.fingers)
+	}
+}
+
+func TestForegroundActivity(t *testing.T) {
+	var wire bytes.Buffer
+	c := controller{out: &wire, stats: &sessionStats{}}
+	probe := func(ms int, hidden, resume bool) {
+		t.Helper()
+		if err := c.keepActive(time.Duration(ms)*time.Millisecond, hidden, resume); err != nil {
+			t.Fatal(err)
+		}
+	}
+	probe(10, true, false)
+	probe(100, true, false)
+	if wire.Len() != 0 || c.stats.hiddenSince != 10*time.Millisecond {
+		t.Fatal("hidden startup refreshed the screen or lost the transition")
+	}
+	probe(200, false, false)
+	probe(4199, false, false)
+	if !bytes.Equal(wire.Bytes(), []byte{0x72}) {
+		t.Fatalf("unexpected initial signals %x", wire.Bytes())
+	}
+	probe(4200, false, false)
+	probe(4250, true, false)
+	probe(4300, false, false)
+	probe(4400, true, false)
+	probe(38000, true, false)
+	if c.stats.hiddenSince != 4400*time.Millisecond || !bytes.Equal(wire.Bytes(), []byte{0x72, 0x72, 0x72}) {
+		t.Fatalf("background or resume signals %x, hidden since %s", wire.Bytes(), c.stats.hiddenSince)
+	}
+	probe(39000, false, true)
+	if c.stats.hiddenSince != 0 || c.stats.activitySignals != 4 || !bytes.Equal(wire.Bytes(), []byte{0x72, 0x72, 0x72, 0x73}) {
+		t.Fatal("foreground status not restored")
 	}
 }

@@ -2,8 +2,8 @@ package main
 
 // The release builder reads the same pins the gateway verifies.
 const (
-	appVersion    = "0.6.8"
+	appVersion    = "0.6.9"
 	scrcpyVersion = "5.2"
-	serverSHA256  = "4a8bf9d0c795f58f7c501aa8f08660f11ea16192d414af6a8493fa269695ed65"
+	serverSHA256  = "8457c98fd5f84cc1400699f3f5f308d57e9a39beb1050297cb8d4ad4f5e2b39e"
 	serverName    = "wt-server-v" + scrcpyVersion + ".jar"
 )

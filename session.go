@@ -572,8 +572,11 @@ func serveMirror(parent context.Context, s *wt.Session, m *mirror, stream *wt.St
 			if err := reply.Encode(pong); err != nil {
 				return fmt.Errorf("heartbeat: %w", err)
 			}
+			m.control.SetWriteDeadline(time.Now().Add(time.Second))
+			if err := c.keepActive(now, e.Hidden, resume != ""); err != nil {
+				return fmt.Errorf("foreground activity: %w", err)
+			}
 			if resume != "" {
-				m.control.SetWriteDeadline(time.Now().Add(time.Second))
 				if err := c.handle(input{Type: resume}); err != nil {
 					return fmt.Errorf("resume video: %w", err)
 				}

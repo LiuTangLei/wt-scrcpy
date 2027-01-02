@@ -576,11 +576,13 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
     await media.evaluate(() => { self.holdVideo = true })
     await visibility(true)
     await page.waitForTimeout(130)
+    const previousActivity = read('activity')
     const beforeReturn = read('events').split('touch 0').length
     await visibility(false)
     await page.touchscreen.tap(165, 262)
     await loc('#recovery').waitFor()
     assert.equal(read('events').split('touch 0').length, beforeReturn)
+    assert.notEqual(read('activity'), previousActivity, 'return did not renew Android activity')
     await media.evaluate(() => { self.holdVideo = false })
     await wait(() => !document.body.classList.contains('recovering'))
     assert.equal(read('events').split('start ').length-1,1)
@@ -601,14 +603,17 @@ async function exercise({page, origin, language, engine, codec, relay, dir, read
     await page.waitForTimeout(2100)
     const outputs = () => media.evaluate(() => self.outputs)
     const paused = await outputs()
+    const lastActivity = read('activity')
     const heard = await page.evaluate(() => window.analysis.matches)
     await page.waitForFunction(n => window.analysis.matches >= n + 15, heard)
     assert.equal(await outputs(), paused)
     const syncs = () => read('events').split('sync ').length
     const priorSyncs = syncs()
+    assert.equal(read('activity'), lastActivity, 'hidden page refreshed Android activity')
     await visibility(false)
     for (let i=0; i<80 && await outputs() === paused; i++) await page.waitForTimeout(15)
     assert(await outputs() > paused && syncs() > priorSyncs)
+    assert.equal(read('activity'), lastActivity + ' resume')
     assert.equal(read('events').split('start ').length-1,1)
   }
   const firstY = (await loc('#grip').boundingBox()).y

@@ -93,13 +93,44 @@ func (n *actionOrder) accept(e input) bool {
 const maxContacts = 10
 
 type controller struct {
-	stats     *sessionStats
-	out       io.Writer
-	fingers   map[uint32]input
-	lastPress uint32
-	early     [maxContacts]input
-	lastReset time.Time
-	lastSync  time.Time
+	stats        *sessionStats
+	out          io.Writer
+	fingers      map[uint32]input
+	lastPress    uint32
+	early        [maxContacts]input
+	lastReset    time.Time
+	lastSync     time.Time
+	nextActivity time.Duration
+}
+
+// Drive scrcpy's user activity signal only from authenticated foreground
+// probes. No timer survives a frozen tab, a lost connection or a disconnect.
+func (c *controller) keepActive(now time.Duration, hidden, resume bool) error {
+	if hidden {
+		c.nextActivity = 0
+		if c.stats != nil && c.stats.hiddenSince == 0 {
+			c.stats.hiddenSince = now
+		}
+		return nil
+	}
+	if now < c.nextActivity {
+		return nil
+	}
+	signal := byte(0x72)
+	// A suppressed background picture must be replaced before input
+	// resumes. A sleeping display cannot supply it until it wakes up.
+	if resume {
+		signal = 0x73
+	}
+	if _, err := c.out.Write([]byte{signal}); err != nil {
+		return err
+	}
+	c.nextActivity = now + 4*time.Second
+	if c.stats != nil {
+		c.stats.hiddenSince = 0
+		c.stats.activitySignals++
+	}
+	return nil
 }
 
 var keycodes = map[string]uint32{
